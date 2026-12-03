@@ -139,7 +139,7 @@ test('MM-02 e MM-05: derivação, JSON público e tamanhos', () => {
   for (const w of ['regra', 'pais_base', 'revisar', 'deduzido']) assert.equal(pub.includes(w), false, w);
   const dados = JSON.parse(pub);
   assert.equal(Object.keys(dados.paises).length, 32);
-  assert.equal(Object.values(dados.paises).reduce((n, p) => n + p.fichas.length, 0), 940);
+  assert.equal(Object.values(dados.paises).reduce((n, p) => n + p.fichas.length, 0), 1047);
   const h1 = execFileSync('shasum', ['-a', '256', 'mapa-mundi/dados-mundo.json'], { cwd: root, encoding: 'utf8' }).split(' ')[0];
   execFileSync('python3', ['mapa-mundi/derivar_paises.py'], { cwd: root, encoding: 'utf8' });
   const h2 = execFileSync('shasum', ['-a', '256', 'mapa-mundi/dados-mundo.json'], { cwd: root, encoding: 'utf8' }).split(' ')[0];
@@ -243,7 +243,7 @@ test('Mapa-múndi: toque, rotas, XP, CSP e carga sob demanda', { timeout: 240000
   const origin = `http://127.0.0.1:${server.address().port}`;
   const browser = await launch();
   fs.mkdirSync(prints, { recursive: true });
-  const proibir = /(?:^|[^\p{L}])(?:pendência|revisar|deduzido)(?=$|[^\p{L}])|1\.644/u;
+  const proibir = /(?:^|[^\p{L}])(?:pendência|revisar|deduzido)(?=$|[^\p{L}])|1\.(?:644|784)/u;
 
   async function contexto(opts) {
     const context = await browser.newContext(Object.assign({
