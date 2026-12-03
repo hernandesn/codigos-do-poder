@@ -99,7 +99,7 @@ test('abas Temas, Mapa completo e Mapa-múndi cabem de 360 a 430 px', { timeout:
     const { context, page, errors } = await abrir(width, 852);
     try {
       await mapaAberto(page);
-      await page.waitForFunction(() => document.getElementById('map-mode-count') && document.getElementById('map-mode-count').textContent === '1.644');
+      await page.waitForFunction(() => document.getElementById('map-mode-count') && document.getElementById('map-mode-count').textContent === '1.784');
       const relatorio = await page.evaluate(() => {
         const nav = document.getElementById('map-mode');
         const botoes = [...nav.querySelectorAll('button')];
@@ -119,7 +119,7 @@ test('abas Temas, Mapa completo e Mapa-múndi cabem de 360 a 430 px', { timeout:
         const meio = count.closest('button').getBoundingClientRect();
         const c = count.getBoundingClientRect();
         const dentro = c.width > 2 && c.left >= meio.left - 0.5 && c.right <= meio.right + 0.5 && c.top >= meio.top - 0.5 && c.bottom <= meio.bottom + 0.5;
-        if (count.textContent !== '1.644' || !dentro) falhas.push({ kind: 'contador', text: count.textContent, dentro, c: { x: c.x, y: c.y, w: c.width, h: c.height }, meio: { x: meio.x, w: meio.width, h: meio.height } });
+        if (count.textContent !== '1.784' || !dentro) falhas.push({ kind: 'contador', text: count.textContent, dentro, c: { x: c.x, y: c.y, w: c.width, h: c.height }, meio: { x: meio.x, w: meio.width, h: meio.height } });
         return {
           falhas,
           textos: botoes.map(b => (b.innerText || '').replace(/\s+/g, ' ').trim()),
@@ -131,7 +131,7 @@ test('abas Temas, Mapa completo e Mapa-múndi cabem de 360 a 430 px', { timeout:
       assert.equal(relatorio.textos.length, 3, JSON.stringify(relatorio.textos));
       assert.match(relatorio.textos[0], /^Temas$/);
       assert.match(relatorio.textos[1], /Mapa completo/);
-      assert.match(relatorio.textos[1], /1\.644/);
+      assert.match(relatorio.textos[1], /1\.784/);
       assert.match(relatorio.textos[2], /Mapa-múndi/);
       assert.deepEqual(errors, []);
     } finally { await context.close(); }
@@ -396,7 +396,7 @@ test('Shift+Enter no rótulo de RF expande Rockefeller e não Mauá', { timeout:
     });
     assert.equal(estado.id, 'rf', JSON.stringify({ id: estado.id, view: estado.view, n: estado.nos.length }));
     assert.equal(estado.view, 'custom');
-    assert.ok(estado.nos.includes('rf') && estado.nos.length > 1 && estado.nos.length < 1644, JSON.stringify({ n: estado.nos.length }));
+    assert.ok(estado.nos.includes('rf') && estado.nos.length > 1 && estado.nos.length < 1784, JSON.stringify({ n: estado.nos.length }));
     assert.notEqual(estado.id, 'maua');
     assert.deepEqual(errors, []);
   } finally { await context.close(); }
@@ -618,7 +618,7 @@ test('toque no fundo, arrasto e cancelamento não expandem o duplo toque', { tim
     const duplo = await ler();
     assert.equal(duplo.view, 'custom', JSON.stringify(duplo));
     assert.equal(duplo.id, 'kochpac', JSON.stringify(duplo));
-    assert.ok(duplo.n > 1 && duplo.n < 1644, JSON.stringify(duplo));
+    assert.ok(duplo.n > 1 && duplo.n < 1784, JSON.stringify(duplo));
     assert.deepEqual(errors, []);
   } finally { await context.close(); }
 });
@@ -854,7 +854,7 @@ test('pinça não dispara o expandir do duplo toque', { timeout: 180000 }, async
     const aberto = await ler();
     assert.equal(aberto.view, 'custom', JSON.stringify(aberto));
     assert.equal(aberto.id, 'kochpac', JSON.stringify(aberto));
-    assert.ok(aberto.n > 1 && aberto.n < 1644, JSON.stringify(aberto));
+    assert.ok(aberto.n > 1 && aberto.n < 1784, JSON.stringify(aberto));
     assert.deepEqual(errors, []);
   } finally { await context.close(); }
 });
@@ -952,7 +952,7 @@ test('pinça no cartão não deixa o toque seguinte expandir', { timeout: 180000
       const card = document.querySelector('#network .network-node.selected .node-card');
       const s = window.mural.getState();
       const c = window.__centroCartao && window.__centroCartao('kochpac');
-      if (!card || !s.selected || s.selected.id !== 'kochpac' || s.view !== 'all' || s.visibleNodes.length !== 1644 || !c) return false;
+      if (!card || !s.selected || s.selected.id !== 'kochpac' || s.view !== 'all' || s.visibleNodes.length !== 1784 || !c) return false;
       return c.dist <= 1.5 && c.x >= 40 && c.y >= 40 && c.x <= innerWidth - 40 && c.y <= innerHeight - 40;
     }, null, { timeout: 8000, polling: 'raf' });
     await assentar(page);
@@ -1001,11 +1001,11 @@ test('pinça no cartão não deixa o toque seguinte expandir', { timeout: 180000
     await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 80)));
     const estado = await ler();
     assert.equal(estado.view, 'all', JSON.stringify(estado));
-    assert.equal(estado.n, 1644, JSON.stringify(estado));
+    assert.equal(estado.n, 1784, JSON.stringify(estado));
     assert.equal(estado.id, 'kochpac', JSON.stringify(estado));
     await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 650)));
     assert.equal(await page.evaluate(() => window.mural.getState().view), 'all');
-    assert.equal(await page.evaluate(() => window.mural.getState().visibleNodes.length), 1644);
+    assert.equal(await page.evaluate(() => window.mural.getState().visibleNodes.length), 1784);
 
     const duplo = await sequencia('duplo');
     assert.ok(duplo && duplo.ok, JSON.stringify(duplo));
@@ -1013,7 +1013,7 @@ test('pinça no cartão não deixa o toque seguinte expandir', { timeout: 180000
     const aberto = await ler();
     assert.equal(aberto.view, 'custom', JSON.stringify(aberto));
     assert.equal(aberto.id, 'kochpac', JSON.stringify(aberto));
-    assert.ok(aberto.n > 1 && aberto.n < 1644, JSON.stringify(aberto));
+    assert.ok(aberto.n > 1 && aberto.n < 1784, JSON.stringify(aberto));
     assert.deepEqual(errors, []);
   } finally { await context.close(); }
 });
@@ -1028,7 +1028,7 @@ test('pinça entre cartão e palco não expande e duplo toque continua expandind
       const card = document.querySelector('#network .network-node.selected .node-card');
       const s = window.mural.getState();
       const c = window.__centroCartao && window.__centroCartao('kochpac');
-      if (!card || !s.selected || s.selected.id !== 'kochpac' || s.view !== 'all' || s.visibleNodes.length !== 1644 || !c) return false;
+      if (!card || !s.selected || s.selected.id !== 'kochpac' || s.view !== 'all' || s.visibleNodes.length !== 1784 || !c) return false;
       return c.dist <= 1.5 && c.x >= 40 && c.y >= 40 && c.x <= innerWidth - 40 && c.y <= innerHeight - 40;
     }, null, { timeout: 8000, polling: 'raf' });
     await esperarKochpacCentrado();
@@ -1101,11 +1101,11 @@ test('pinça entre cartão e palco não expande e duplo toque continua expandind
       await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 80)));
       const est = await ler();
       assert.equal(est.view, 'all', modo + ': ' + JSON.stringify(est));
-      assert.equal(est.n, 1644, modo + ': ' + JSON.stringify(est));
+      assert.equal(est.n, 1784, modo + ': ' + JSON.stringify(est));
       assert.equal(est.id, 'kochpac', modo + ': ' + JSON.stringify(est));
       await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 650)));
       assert.equal(await page.evaluate(() => window.mural.getState().view), 'all', modo);
-      assert.equal(await page.evaluate(() => window.mural.getState().visibleNodes.length), 1644, modo);
+      assert.equal(await page.evaluate(() => window.mural.getState().visibleNodes.length), 1784, modo);
     }
 
     const duplo = await executar('duplo');
@@ -1114,7 +1114,7 @@ test('pinça entre cartão e palco não expande e duplo toque continua expandind
     const aberto = await ler();
     assert.equal(aberto.view, 'custom', JSON.stringify(aberto));
     assert.equal(aberto.id, 'kochpac', JSON.stringify(aberto));
-    assert.ok(aberto.n > 1 && aberto.n < 1644, JSON.stringify(aberto));
+    assert.ok(aberto.n > 1 && aberto.n < 1784, JSON.stringify(aberto));
     assert.deepEqual(errors, []);
   } finally { await context.close(); }
 });
