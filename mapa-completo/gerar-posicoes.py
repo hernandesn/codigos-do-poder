@@ -5,10 +5,15 @@ Espelha insumos/ref/layout2.py: os nós e as ligações entram na ordem do
 arquivo (sem ordenar), o componente principal usa spring_layout com semente 3
 e 300 iterações, e o maior componente restante (KochPAC) vai para a direita.
 Não escreve em dados/, database/ nem nos JSON da base.
+
+Ligação com visibilidade «interna» não entra no layout. Qualquer outro valor
+de visibilidade reprova e a saída não é escrita.
 """
+import argparse
 import json
 import math
 import pathlib
+import sys
 
 import networkx as nx
 import numpy as np
@@ -67,12 +72,37 @@ def layout(dados):
     return pos
 
 
-def main():
-    dados = json.loads(ENTRADA.read_text(encoding='utf-8'))
-    pos = layout(dados)
+def exigir_conexoes_publicas(lista):
+    """Descarta visibilidade interna. Outro valor reprova sem escrever a saída."""
+    saida = []
+    for aresta in lista or []:
+        if not isinstance(aresta, dict) or 'visibilidade' not in aresta:
+            saida.append(aresta)
+            continue
+        if aresta.get('visibilidade') == 'interna':
+            continue
+        raise ValueError(
+            f'visibilidade inválida {aresta.get("visibilidade")!r}; saída não escrita.')
+    return saida
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description='Gera posicoes.json a partir do núcleo.')
+    parser.add_argument('--entrada', type=pathlib.Path, default=ENTRADA)
+    parser.add_argument('--saida', type=pathlib.Path, default=SAIDA)
+    args = parser.parse_args(argv)
+    dados = json.loads(args.entrada.read_text(encoding='utf-8'))
+    try:
+        dados = dict(dados)
+        dados['conexoes'] = exigir_conexoes_publicas(dados.get('conexoes'))
+        pos = layout(dados)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
     faltam = [no['id'] for no in dados['nos'] if no['id'] not in pos]
     if faltam:
-        raise SystemExit(f'sem posição: {faltam[:8]}')
+        print(f'sem posição: {faltam[:8]}', file=sys.stderr)
+        return 1
     documento = {
         'gerado_por': 'mapa-completo/gerar-posicoes.py',
         'algoritmo': 'networkx.spring_layout',
@@ -84,11 +114,14 @@ def main():
         'nos': len(pos),
         'pos': pos,
     }
-    SAIDA.write_text(json.dumps(documento, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
-    print(f'escrito {SAIDA} nos={len(pos)}')
+    args.saida.write_text(
+        json.dumps(documento, ensure_ascii=False, separators=(',', ':')),
+        encoding='utf-8')
+    print(f'escrito {args.saida} nos={len(pos)}')
     for chave in ('kochpac', 'ipes', 'rf', 'papacy'):
         print(chave, pos.get(chave))
+    return 0
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

@@ -12,7 +12,7 @@ const { arquivoDoSite } = require('./site_files.cjs');
 
 const root = path.resolve(__dirname, '..');
 const read = name => fs.readFileSync(path.join(root, name), 'utf8');
-const SHA_MAPA = '22a06ed434f26dc45ef19e0fc728e7eb1be8f956da57299edcbf22a5efc26014';
+const SHA_MAPA = '600e99ffa799994f5516f252fefd50adb92e3044ce414dd15974525aafd7103f';
 
 test('raiz serve a landing e /mapa/index.html é o arquivo gerado', () => {
   const landing = read('index.html');
@@ -21,7 +21,7 @@ test('raiz serve a landing e /mapa/index.html é o arquivo gerado', () => {
   assert.match(landing, /<title>Códigos do Poder — o mapa que a manchete não monta<\/title>/);
   assert.match(landing, /href="\/landing\.css"/);
   assert.doesNotMatch(landing, /id="research-data"|src="\/config\.js"/);
-  assert.match(read('mapa/index.html'), /data-nucleo-nos="1784"/);
+  assert.match(read('mapa/index.html'), /data-nucleo-nos="1833"/);
   assert.match(read('mapa/index.html'), /id="total-count"/);
   assert.equal(fs.existsSync(path.join(root, 'mapa', 'dados-nucleo.json')), false);
   assert.equal(fs.existsSync(path.join(root, 'mapa', 'dados-extensao.json')), false);
@@ -211,7 +211,7 @@ describe('rotas no Chromium', { timeout: 180000 }, () => {
     return { context, page };
   }
 
-  test('a raiz mostra a landing e /mapa/ mostra 1784', async () => {
+  test('a raiz mostra a landing e /mapa/ mostra 1833', async () => {
     const { context, page } = await open();
     try {
       await page.goto(origin + '/');
@@ -220,10 +220,10 @@ describe('rotas no Chromium', { timeout: 180000 }, () => {
       assert.equal(await page.locator('a.marca').getAttribute('href'), '/');
       assert.equal(await page.locator('a', { hasText: 'Entrar' }).getAttribute('href'), '/mapa/');
       await page.goto(origin + '/mapa/');
-      await page.waitForFunction(() => window.mural && document.getElementById('total-count')?.textContent === '1784');
-      assert.equal(await page.locator('#map-mode-count').textContent(), (1784).toLocaleString('pt-BR'));
+      await page.waitForFunction(() => window.mural && document.getElementById('total-count')?.textContent === '1833');
+      assert.equal(await page.locator('#map-mode-count').textContent(), (1833).toLocaleString('pt-BR'));
       assert.equal(await page.locator('#map-mode-count').isVisible(), true);
-      assert.equal(await page.locator('#total-count').textContent(), '1784');
+      assert.equal(await page.locator('#total-count').textContent(), '1833');
     } finally { await context.close(); }
   });
 

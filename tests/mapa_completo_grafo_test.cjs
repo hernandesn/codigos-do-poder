@@ -94,11 +94,11 @@ test('a base carregada cabe inteira na cena, com posições finitas', () => {
   const contagem = grafo.contagemDesenhada(cena);
   assert.equal(contagem.nos, dados.nos.length);
   assert.equal(contagem.ligacoes, dados.conexoes.length);
-  assert.equal(contagem.nos, 1784);
-  assert.equal(contagem.ligacoes, 2650);
+  assert.equal(contagem.nos, 1833);
+  assert.equal(contagem.ligacoes, 2744);
   const conf = grafo.contagemConfianca(cena);
-  assert.equal(conf.alta, 2279);
-  assert.equal(conf.media, 354);
+  assert.equal(conf.alta, 2352);
+  assert.equal(conf.media, 375);
   assert.equal(conf.baixa, 17);
   assert.equal(cena.nos.find(n => n.id === 'ipes').grau, 166);
   assert.equal(cena.nos.find(n => n.id === 'rf').grau, 54);
