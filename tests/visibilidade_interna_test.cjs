@@ -99,6 +99,38 @@ function fontesSoInternas(doc) {
   return so;
 }
 
+test('fonte citada por conexão interna não leva localizador na extensão', () => {
+  if (!fs.existsSync(basePath)) return;
+  const base = JSON.parse(fs.readFileSync(basePath, 'utf8'));
+  const citadas = new Set();
+  for (const conexao of base.conexoes || []) {
+    if (!conexao || typeof conexao !== 'object' || conexao.visibilidade !== 'interna') continue;
+    for (const id of citarFontes(conexao)) citadas.add(id);
+  }
+  assert.ok(citadas.size > 0);
+  const extTexto = ler('dados-extensao.json');
+  const ext = JSON.parse(extTexto);
+  const porId = new Map((ext.fontes || []).filter(f => f && f.id).map(f => [f.id, f]));
+  const catalogo = new Map((base.fontes || []).filter(f => f && f.id).map(f => [f.id, f]));
+  let publicadas = 0;
+  for (const id of citadas) {
+    const fonte = porId.get(id);
+    if (!fonte) continue;
+    publicadas += 1;
+    assert.equal(Object.hasOwn(fonte, 'localizador'), false, id);
+    const original = catalogo.get(id);
+    if (original && typeof original.localizador === 'string' && original.localizador.length >= 40) {
+      assert.equal(extTexto.includes(original.localizador), false, id);
+    }
+  }
+  assert.ok(publicadas > 0);
+  for (const edge of ext.conexoes || []) {
+    const locs = edge && edge.localizadores_fontes;
+    if (!locs || typeof locs !== 'object' || Array.isArray(locs)) continue;
+    for (const id of Object.keys(locs)) assert.equal(citadas.has(id), false, edge.id);
+  }
+});
+
 test('fontes citadas só por conexão interna não aparecem no público', () => {
   if (!fs.existsSync(basePath)) return;
   const base = JSON.parse(fs.readFileSync(basePath, 'utf8'));

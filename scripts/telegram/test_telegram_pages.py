@@ -10,7 +10,7 @@ class TelegramPagesTest(unittest.TestCase):
         expected = {
             'index.html': INDEX_SHA,
             'mapa/index.html': MAPA_SHA,
-            'dados-extensao.json': '274c4eee20d2522d2183b597718a2785d4f3d79d83271888f84ecef1da55cd46',
+            'dados-extensao.json': 'c47bfd910de34d1c1d8ed525d66b965015f3396c5465706fb7cf0afcf558a0ea',
             'dados-nucleo.json': '68f7fca361f8f5e06d6714ca4cfcc52f19981a042e39e39b28f224ae81cc77ce',
             'config.js': 'e80fe3275cabe130387a5f2fc96023f0337c6104d13259418861314bb61c65af',
         }
