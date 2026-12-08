@@ -2,7 +2,25 @@
 // O modelo só pode escrever ganchos de título e a pergunta final; sua prosa não vira Fato.
 import type { ChatContextPayload, ChatContextRelation, ChatContextFonte, ChatDb, SanitizedAnswer } from './chat_core.ts'
 
-const fold = (text: string) => text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
+const PAUTA_FOLD_CAP = 5000
+const pautaFoldCache = new Map<string, string>()
+const RE_PAUTA_M = /\p{M}/gu
+const fold = (text: string) => {
+  if (text.length <= 400) {
+    const hit = pautaFoldCache.get(text)
+    if (hit !== undefined) return hit
+  }
+  RE_PAUTA_M.lastIndex = 0
+  const out = text.normalize('NFKD').replace(RE_PAUTA_M, '').toLowerCase()
+  if (text.length <= 400) {
+    if (pautaFoldCache.size >= PAUTA_FOLD_CAP) {
+      const oldest = pautaFoldCache.keys().next().value
+      if (oldest !== undefined) pautaFoldCache.delete(oldest)
+    }
+    pautaFoldCache.set(text, out)
+  }
+  return out
+}
 const OFF_TOPIC = /\b(receita|bolo|cozinhar|futebol|esporte|placar|horoscopo|clima|previsao do tempo|sentido da vida)\b/
 export function isPautaRequest(text: string): boolean {
   const q = fold(text)
@@ -42,16 +60,43 @@ const MONTH_EN: Record<string, string> = {
   july: '07', august: '08', september: '09', october: '10', november: '11', december: '12',
 }
 
+const INTERNAL_CAP = 4000
+const internalTextCache = new Map<string, boolean>()
+const internalFonteCache = new WeakMap<object, boolean>()
+const internalRelCache = new WeakMap<object, boolean>()
+
 export function isInternalText(...parts: Array<string | null | undefined>): boolean {
-  return INTERNAL.test(fold(parts.filter((p): p is string => !!p).join(' ')))
+  let joined = ''
+  for (const p of parts) {
+    if (!p) continue
+    if (joined) joined += ' '
+    joined += p
+  }
+  const hit = internalTextCache.get(joined)
+  if (hit !== undefined) return hit
+  const v = INTERNAL.test(fold(joined))
+  if (internalTextCache.size >= INTERNAL_CAP) {
+    const oldest = internalTextCache.keys().next().value
+    if (oldest !== undefined) internalTextCache.delete(oldest)
+  }
+  internalTextCache.set(joined, v)
+  return v
 }
 
 export function isInternalSource(f: ChatContextFonte): boolean {
-  return isInternalText(f.tipo, f.titulo, f.acesso)
+  const hit = internalFonteCache.get(f)
+  if (hit !== undefined) return hit
+  const v = isInternalText(f.tipo, f.titulo, f.acesso)
+  internalFonteCache.set(f, v)
+  return v
 }
 
 export function isInternalRelation(r: ChatContextRelation): boolean {
-  return isInternalText(r.tipo, r.estado)
+  const hit = internalRelCache.get(r)
+  if (hit !== undefined) return hit
+  const v = isInternalText(r.tipo, r.estado)
+  internalRelCache.set(r, v)
+  return v
 }
 
 const UNVERIFIED_FONTES = new WeakSet<ChatContextFonte>()

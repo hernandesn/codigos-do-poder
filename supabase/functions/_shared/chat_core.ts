@@ -6,7 +6,7 @@ export { isPautaRequest, isIllegalPressure, pautaSearchQuery } from './pauta.ts'
 
 import { idKind, normalizeCitations } from './citation_ids.ts'
 import { lacunasEntreRaizes, mesmaFamilia, type LacunaEntreRaizes } from './lacunas.ts'
-import { citacoesForaDasAspas, corrigirOrtografia, corrigirTildeSolto, dividirFrases, fraseDependeDeSujeito, fraseNegaLigacao, idsNaFrase, reporSujeito, reescreverAberturaOrfa, semAspasTruncadas, semCopiaDeTrechoCortado, sujeitoUnico, trocarFormulas, verificarLigacoes, verificarOrtografia } from './verificador.ts'
+import { citacoesForaDasAspas, corrigirOrtografia, corrigirTildeSolto, dividirFrases, fraseDependeDeSujeito, fraseNegaLigacao, idsNaFrase, reporSujeito, reescreverAberturaOrfa, semAspasTruncadas, semCopiaDeTrechoCortado, sujeitoUnico, substituirPalavra, trocarFormulas, verificarLigacoes, verificarOrtografia } from './verificador.ts'
 
 export const CHAT_CREDITS = { basico: 1, avancado: 8 } as const
 export const CHAT_FREE_DAILY_BASICO = 20
@@ -757,13 +757,15 @@ export function exceedsBudget(spent: number, estimate: number, budget: number): 
   return spent + estimate > budget + 1e-9
 }
 
+const FMT_SP_DAY = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/Sao_Paulo',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+})
+
 export function saoPauloDay(now: Date): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'America/Sao_Paulo',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(now)
+  return FMT_SP_DAY.format(now)
 }
 
 export function saoPauloNextMidnightUtc(day: string): Date {
@@ -772,8 +774,11 @@ export function saoPauloNextMidnightUtc(day: string): Date {
   return new Date(start + 24 * 60 * 60 * 1000)
 }
 
+const RE_COMBINING = /\p{M}/gu
+
 export function normalizeQuery(input: string): string {
-  return input.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().trim()
+  RE_COMBINING.lastIndex = 0
+  return input.normalize('NFKD').replace(RE_COMBINING, '').toLowerCase().trim()
 }
 
 const SAUDACOES = ['ola', 'oi', 'oie', 'opa', 'hello', 'hi', 'hey', 'bom dia', 'boa tarde', 'boa noite', 'good morning', 'good afternoon', 'good evening', 'good night', 'boa madrugada', 'alo', 'salve']
@@ -876,8 +881,31 @@ export function onlyGenericRootMatch(
   return tokens.some((token) => nameWords.has(token) || (/^[a-z]{4,}s$/.test(token) && nameWords.has(token.slice(0, -1))))
 }
 
+const FOLD_NAME_CAP = 4000
+const foldNameCache = new Map<string, string>()
+const RE_FOLD_NAME = /[^\p{L}\p{N}\s&-]/gu
+const RE_FOLD_SPACE = /\s+/g
+const RE_ACENTO = /[\u0300-\u036f]/g
+const RE_CURTOS_PONTO = / · [^.,;:()]+/g
+const RE_PALAVRA_ORT = /\p{L}+/gu
+const RE_URL_PARTES = /(https?:\/\/\S+)/g
+
 function foldName(value: string): string {
-  return normalizeQuery(value).replace(/[^\p{L}\p{N}\s&-]/gu, ' ').replace(/\s+/g, ' ').trim()
+  if (value.length <= 300) {
+    const hit = foldNameCache.get(value)
+    if (hit !== undefined) return hit
+  }
+  RE_FOLD_NAME.lastIndex = 0
+  RE_FOLD_SPACE.lastIndex = 0
+  const out = normalizeQuery(value).replace(RE_FOLD_NAME, ' ').replace(RE_FOLD_SPACE, ' ').trim()
+  if (value.length <= 300) {
+    if (foldNameCache.size >= FOLD_NAME_CAP) {
+      const oldest = foldNameCache.keys().next().value
+      if (oldest !== undefined) foldNameCache.delete(oldest)
+    }
+    foldNameCache.set(value, out)
+  }
+  return out
 }
 
 function containsWhole(hay: string, needle: string): boolean {
@@ -2322,8 +2350,16 @@ function compatibilizarCitacoes(texto: string, ctx: ChatContextPayload): { texto
 }
 
 /** Só marcadores públicos de fontes presentes são preservados; o conteúdo continua passando pela guarda. */
+const citacoesPublicasCache = new WeakMap<object, { fontes?: readonly unknown[]; n: number; els: readonly unknown[]; set: Set<string> }>()
+
 function citacoesPublicas(ctx?: ChatContextPayload): Set<string> {
-  return new Set((ctx?.fontes ?? []).filter((f) => idKind(f.id) === 'fonte' && !isInternalSource(f)).map((f) => `[${f.id}]`))
+  if (!ctx) return new Set()
+  const fontes = ctx.fontes as readonly unknown[] | undefined
+  const hit = citacoesPublicasCache.get(ctx)
+  if (hit && mesmosArr(fontes, hit.fontes, hit.n, hit.els)) return hit.set
+  const set = new Set((ctx.fontes ?? []).filter((f) => idKind(f.id) === 'fonte' && !isInternalSource(f)).map((f) => `[${f.id}]`))
+  citacoesPublicasCache.set(ctx, { fontes, n: fontes ? fontes.length : 0, els: elsDe(fontes), set })
+  return set
 }
 
 function comCitacoesPublicas(texto: string, ctx: ChatContextPayload | undefined, fn: (t: string) => string): string {
@@ -2603,14 +2639,101 @@ function expandirApelidosNoTexto(raw: unknown, apelidos: Record<string, string>,
   return record
 }
 
+interface SaneHit { answer: SanitizedAnswer; removed: boolean; logs: string[] }
+interface SaneSlot {
+  map: Map<string, SaneHit>
+  raizes?: readonly unknown[]
+  entidades?: readonly unknown[]
+  relacoes?: readonly unknown[]
+  fontes?: readonly unknown[]
+  ligacoes?: readonly unknown[]
+  nR: number
+  nE: number
+  nRel: number
+  nF: number
+  nL: number
+  eR: readonly unknown[]
+  eE: readonly unknown[]
+  eRel: readonly unknown[]
+  eF: readonly unknown[]
+  eL: readonly unknown[]
+}
+const sanePorCtx = new WeakMap<object, SaneSlot>()
+const SANE_CAP = 8
+
+function slotSanear(ctx: ChatContextPayload): SaneSlot {
+  const raizes = ctx.raizes as readonly unknown[] | undefined
+  const entidades = ctx.entidades as readonly unknown[] | undefined
+  const relacoes = ctx.relacoes as readonly unknown[] | undefined
+  const fontes = ctx.fontes as readonly unknown[] | undefined
+  const ligacoes = ctx.ligacoes_entre_raizes as readonly unknown[] | undefined
+  const hit = sanePorCtx.get(ctx)
+  if (hit
+    && mesmosArr(raizes, hit.raizes, hit.nR, hit.eR)
+    && mesmosArr(entidades, hit.entidades, hit.nE, hit.eE)
+    && mesmosArr(relacoes, hit.relacoes, hit.nRel, hit.eRel)
+    && mesmosArr(fontes, hit.fontes, hit.nF, hit.eF)
+    && mesmosArr(ligacoes, hit.ligacoes, hit.nL, hit.eL)) return hit
+  const slot: SaneSlot = {
+    map: new Map(),
+    raizes, entidades, relacoes, fontes, ligacoes,
+    nR: raizes ? raizes.length : 0,
+    nE: entidades ? entidades.length : 0,
+    nRel: relacoes ? relacoes.length : 0,
+    nF: fontes ? fontes.length : 0,
+    nL: ligacoes ? ligacoes.length : 0,
+    eR: elsDe(raizes),
+    eE: elsDe(entidades),
+    eRel: elsDe(relacoes),
+    eF: elsDe(fontes),
+    eL: elsDe(ligacoes),
+  }
+  sanePorCtx.set(ctx, slot)
+  return slot
+}
+
+function lembrarSane(map: Map<string, SaneHit>, key: string, value: SaneHit) {
+  if (!map.has(key) && map.size >= SANE_CAP) {
+    const oldest = map.keys().next().value
+    if (oldest !== undefined) map.delete(oldest)
+  }
+  map.set(key, value)
+}
+
 export function sanearModelo(
   raw: unknown,
   ctx: ChatContextPayload,
   apelidos: Record<string, string> = {},
 ): { answer: SanitizedAnswer; removed: boolean } {
-  const traduzido = traduzirApelidos(raw, apelidos, ctx)
-  const comTexto = expandirApelidosNoTexto(traduzido, apelidos, ctx)
-  return sanitizeAnswer(normalizeCitations(reatribuirPorNome(comTexto, ctx), ctx).raw, ctx)
+  const slot = slotSanear(ctx)
+  let key = ''
+  try { key = JSON.stringify([raw, apelidos]) } catch { key = '' }
+  if (key) {
+    const hit = slot.map.get(key)
+    if (hit) {
+      for (const line of hit.logs) console.info(line)
+      return { removed: hit.removed, answer: structuredClone(hit.answer) }
+    }
+  }
+  const logs: string[] = []
+  const prev = console.info
+  console.info = (...args: unknown[]) => {
+    logs.push(args.map((item) => typeof item === 'string' ? item : JSON.stringify(item)).join(' '))
+    prev.apply(console, args)
+  }
+  try {
+    const traduzido = traduzirApelidos(raw, apelidos, ctx)
+    const comTexto = expandirApelidosNoTexto(traduzido, apelidos, ctx)
+    const result = sanitizeAnswer(normalizeCitations(reatribuirPorNome(comTexto, ctx), ctx).raw, ctx)
+    if (key) {
+      try {
+        lembrarSane(slot.map, key, { answer: structuredClone(result.answer), removed: result.removed, logs })
+      } catch { /* resultado não clonável: segue sem memo */ }
+    }
+    return result
+  } finally {
+    console.info = prev
+  }
 }
 
 const CJK_VISIVEL = /\p{Script=Han}|\p{Script=Hiragana}|\p{Script=Katakana}|\p{Script=Hangul}/u
@@ -2646,7 +2769,7 @@ const PALAVRAS_TRADUZIDAS = new Set([
   'votação', 'acionistas', 'acionista', 'porém', 'embora', 'fortemente',
 ])
 
-function nomesProtegidos(ctx?: ChatContextPayload): string[] {
+function montarNomes(ctx?: ChatContextPayload): string[] {
   const nomes = [...NOMES_PROPRIOS_IDIOMA]
   if (ctx) {
     for (const item of [...(ctx.raizes ?? []), ...(ctx.entidades ?? [])]) {
@@ -2659,6 +2782,93 @@ function nomesProtegidos(ctx?: ChatContextPayload): string[] {
     }
   }
   return [...new Set(nomes)].sort((a, b) => b.length - a.length)
+}
+
+function prefixosDeNomes(nomes: readonly string[]): string[] {
+  const prefixos: string[] = []
+  for (const nome of nomes) {
+    const palavras = nome.split(/\s+/).filter(Boolean)
+    for (let n = palavras.length - 1; n >= 2; n--) prefixos.push(palavras.slice(0, n).join(' '))
+  }
+  prefixos.sort((a, b) => b.length - a.length)
+  return prefixos
+}
+
+interface NomesSlot {
+  nomes: string[]
+  prefixos: string[]
+  res: Map<string, RegExp>
+  raizes?: readonly unknown[]
+  entidades?: readonly unknown[]
+  fontes?: readonly unknown[]
+  nR: number
+  nE: number
+  nF: number
+  eR: readonly unknown[]
+  eE: readonly unknown[]
+  eF: readonly unknown[]
+}
+
+function mesmosArr(arr: readonly unknown[] | undefined, guardado: readonly unknown[] | undefined, n: number, els: readonly unknown[]): boolean {
+  if (arr !== guardado) return false
+  const len = arr ? arr.length : 0
+  if (len !== n) return false
+  for (let i = 0; i < len; i++) if (arr[i] !== els[i]) return false
+  return true
+}
+
+function elsDe(arr: readonly unknown[] | undefined): readonly unknown[] {
+  return arr && arr.length ? arr.slice() : []
+}
+
+const NOMES_ESTATICOS = montarNomes()
+const SLOT_SEM_CTX: NomesSlot = {
+  nomes: NOMES_ESTATICOS,
+  prefixos: prefixosDeNomes(NOMES_ESTATICOS),
+  res: new Map(),
+  nR: 0, nE: 0, nF: 0, eR: [], eE: [], eF: [],
+}
+const nomesPorCtx = new WeakMap<object, NomesSlot>()
+
+function slotNomes(ctx?: ChatContextPayload): NomesSlot {
+  if (!ctx) return SLOT_SEM_CTX
+  const raizes = ctx.raizes as readonly unknown[] | undefined
+  const entidades = ctx.entidades as readonly unknown[] | undefined
+  const fontes = ctx.fontes as readonly unknown[] | undefined
+  const hit = nomesPorCtx.get(ctx)
+  if (hit
+    && mesmosArr(raizes, hit.raizes, hit.nR, hit.eR)
+    && mesmosArr(entidades, hit.entidades, hit.nE, hit.eE)
+    && mesmosArr(fontes, hit.fontes, hit.nF, hit.eF)) return hit
+  const nomes = montarNomes(ctx)
+  const slot: NomesSlot = {
+    nomes,
+    prefixos: prefixosDeNomes(nomes),
+    res: new Map(),
+    raizes, entidades, fontes,
+    nR: raizes ? raizes.length : 0,
+    nE: entidades ? entidades.length : 0,
+    nF: fontes ? fontes.length : 0,
+    eR: elsDe(raizes),
+    eE: elsDe(entidades),
+    eF: elsDe(fontes),
+  }
+  nomesPorCtx.set(ctx, slot)
+  return slot
+}
+
+function nomesProtegidos(ctx?: ChatContextPayload): string[] {
+  return slotNomes(ctx).nomes
+}
+
+function reNomeProtegido(slot: NomesSlot, nome: string): RegExp {
+  let re = slot.res.get(nome)
+  if (!re) {
+    re = new RegExp(`(?<![\\p{L}\\p{N}])${escapeReg(nome)}(?![\\p{L}\\p{N}])`, 'gu')
+    slot.res.set(nome, re)
+  }
+  re.lastIndex = 0
+  return re
 }
 
 /** doação é feminino: artigo e particípio imediatamente ao lado concordam. */
@@ -2688,6 +2898,58 @@ function concordarDoacao(t: string): string {
   })
 }
 
+const RE_CITACAO_IDIOMA = /"[^"\n]*"|“[^”\n]*”|«[^»\n]*»|(?<!\p{L})'[^'\n]{1,400}'(?!\p{L})/gu
+const RE_NOME_BOARD = /\p{Lu}[\p{L}\p{N}'’.-]*(?:\s+\p{Lu}[\p{L}\p{N}'’.-]*)*\s+(?:Boards?|Funds?|Foundations?|Trusts?)\b/gu
+const RE_HAVIAO = /\bhav[aã]o\b/g
+const RE_MEMBER_SOLTO = /(?<!\p{L})(é|era|foi) member (d[aoe]s?)\b/gu
+const RE_AND_TRAD = /\b(\p{L}+)\s+and\s+(\p{L}+)\b/giu
+const RE_ASPAS_PROTEGE = /"[^"\n]*"|“[^”\n]*”|«[^»\n]*»/g
+const RE_ASPAS_SIMPLES_PROTEGE = /(?:^|(?<=\s))['‘’][^'’\n]*['’](?=\s|[,.;:!?)\]}]|$)/g
+const RE_URL_PROTEGE = /https?:\/\/\S+/g
+const RE_MASCARA_CIT = /\u0001C(\d+)\u0001/g
+const RE_MASCARA_NOME = /\u0000(\d+)\u0000/g
+
+const FRASES_IDIOMA: ReadonlyArray<readonly [RegExp, string, string]> = [
+  [/\bownership and management\b/gi, 'controle e gestão', 'ownership'],
+  [/\bfunding loan\b/gi, 'empréstimo de consolidação', 'funding'],
+  [/\bfinanciamento loan\b/gi, 'empréstimo', 'loan'],
+  [/\bquadratic voting\b/gi, 'votação quadrática', 'quadratic'],
+  [/\bquadratic votação\b/gi, 'votação quadrática', 'quadratic'],
+  [/\bvotação quadratic\b/gi, 'votação quadrática', 'quadratic'],
+]
+
+const TROCAS_IDIOMA: ReadonlyArray<readonly [RegExp, string, boolean, string]> = [
+  [/\bdecades\b/gi, 'décadas', false, 'decade'],
+  [/\bdecade\b/gi, 'década', false, 'decade'],
+  [/\bcenturies\b/gi, 'séculos', false, 'centur'],
+  [/\bcentury\b/gi, 'século', false, 'centur'],
+  [/\bmembers\b/gi, 'membros', false, 'member'],
+  [/\bmember\b/gi, 'membro', false, 'member'],
+  [/\bvoting\b/gi, 'votação', false, 'voting'],
+  [/\bsharply\b/gi, 'fortemente', false, 'sharply'],
+  [/\bhowever\b/gi, 'porém', false, 'however'],
+  [/\balthough\b/gi, 'embora', false, 'although'],
+  [/\bmeanwhile\b/gi, 'enquanto isso', false, 'meanwhile'],
+  [/\bchairman\b/gi, 'presidente do conselho', false, 'chairman'],
+  [/\bshareholders\b/gi, 'acionistas', false, 'shareholder'],
+  [/\bshareholder\b/gi, 'acionista', false, 'shareholder'],
+  [/\bfunding\b/gi, 'financiamento', false, 'funding'],
+  [/\bgrants\b/g, 'doações', true, 'grants'],
+  [/\bgrant\b/g, 'doação', true, 'grant'],
+  [/\bownership\b/gi, 'controle', false, 'ownership'],
+  [/\bmanagement\b/gi, 'gestão', false, 'management'],
+  [/\bowners\b/gi, 'donos', false, 'owner'],
+  [/\bowner\b/gi, 'dono', false, 'owner'],
+  [/\bloans\b/gi, 'empréstimos', false, 'loan'],
+  [/\bloan\b/gi, 'empréstimo', false, 'loan'],
+  [/\bbonds\b/gi, 'títulos', false, 'bond'],
+  [/\bbond\b/gi, 'título', false, 'bond'],
+  [/\btrusts\b/gi, 'fundos fiduciários', false, 'trust'],
+  [/\btrust\b/gi, 'fundo fiduciário', false, 'trust'],
+  [/\bboard\b/gi, 'conselho', false, 'board'],
+  [/\bstake\b/gi, 'participação', false, 'stake'],
+]
+
 /** Palavra inteira. Nome próprio conhecido, do recorte, ou entre duas maiúsculas fica. grant(s) só minúsculo. Não mexe em URL (o chamador separa). */
 function deslizesDeIdioma(t: string, ctx?: ChatContextPayload): string {
   const mascaras: string[] = []
@@ -2699,81 +2961,51 @@ function deslizesDeIdioma(t: string, ctx?: ChatContextPayload): string {
   }
   // Aspas saem do mapa e voltam byte a byte. A segunda aplicação não reescreve o que a primeira já traduziu.
   const citacoes: string[] = []
-  t = t.replace(/"[^"\n]*"|“[^”\n]*”|«[^»\n]*»|(?<!\p{L})'[^'\n]{1,400}'(?!\p{L})/gu, (trecho: string) => {
+  t = t.replace(RE_CITACAO_IDIOMA, (trecho: string) => {
     citacoes.push(trecho)
     return `\u0001C${citacoes.length - 1}\u0001`
   })
-  const protegidos = nomesProtegidos(ctx)
-  for (const nome of protegidos) mascara(nome)
-  const prefixos: string[] = []
-  for (const nome of protegidos) {
-    const palavras = nome.split(/\s+/).filter(Boolean)
-    for (let n = palavras.length - 1; n >= 2; n--) prefixos.push(palavras.slice(0, n).join(' '))
+  const slot = slotNomes(ctx)
+  for (const nome of slot.nomes) mascara(nome)
+  for (const prefixo of slot.prefixos) mascara(prefixo)
+  if (t.includes('Board') || t.includes('Fund') || t.includes('Foundation') || t.includes('Trust')) {
+    t = t.replace(RE_NOME_BOARD, (nome: string) => {
+      const token = `\u0000${mascaras.length}\u0000`
+      mascaras.push(nome)
+      return token
+    })
   }
-  prefixos.sort((a, b) => b.length - a.length)
-  for (const prefixo of prefixos) mascara(prefixo)
-  t = t.replace(/\p{Lu}[\p{L}\p{N}'’.-]*(?:\s+\p{Lu}[\p{L}\p{N}'’.-]*)*\s+(?:Boards?|Funds?|Foundations?|Trusts?)\b/gu, (nome: string) => {
-    const token = `\u0000${mascaras.length}\u0000`
-    mascaras.push(nome)
-    return token
-  })
-  const frase = (de: string, para: string) => {
-    t = t.replace(new RegExp(`\\b${de}\\b`, 'gi'), (w: string, offset: number, todo: string) => {
+  const low = t.toLowerCase()
+  for (const [re, para, agulha] of FRASES_IDIOMA) {
+    if (!low.includes(agulha)) continue
+    t = t.replace(re, (w: string, offset: number, todo: string) => {
       if (entreDoisCapitais(todo, offset, w.length)) return w
       return palavraComInicialMaiuscula(w) ? para[0].toUpperCase() + para.slice(1) : para
     })
   }
-  frase('ownership and management', 'controle e gestão')
-  frase('funding loan', 'empréstimo de consolidação')
-  frase('financiamento loan', 'empréstimo')
-  frase('quadratic voting', 'votação quadrática')
-  frase('quadratic votação', 'votação quadrática')
-  frase('votação quadratic', 'votação quadrática')
-  const troca = (de: string, para: string, soMinusculo = false) => {
-    t = t.replace(new RegExp(`\\b${de}\\b`, soMinusculo ? 'g' : 'gi'), (w: string, offset: number, todo: string) => {
+  for (const [re, para, soMinusculo, agulha] of TROCAS_IDIOMA) {
+    if (soMinusculo ? !t.includes(agulha) : !low.includes(agulha)) continue
+    t = t.replace(re, (w: string, offset: number, todo: string) => {
       if (entreDoisCapitais(todo, offset, w.length)) return w
       if (soMinusculo) return para
       return palavraComInicialMaiuscula(w) ? para[0].toUpperCase() + para.slice(1) : para
     })
   }
-  troca('decades', 'décadas')
-  troca('decade', 'década')
-  troca('centuries', 'séculos')
-  troca('century', 'século')
-  troca('members', 'membros')
-  troca('member', 'membro')
-  troca('voting', 'votação')
-  troca('sharply', 'fortemente')
-  troca('however', 'porém')
-  troca('although', 'embora')
-  troca('meanwhile', 'enquanto isso')
-  troca('chairman', 'presidente do conselho')
-  troca('shareholders', 'acionistas')
-  troca('shareholder', 'acionista')
-  troca('funding', 'financiamento')
-  troca('grants', 'doações', true)
-  troca('grant', 'doação', true)
-  troca('ownership', 'controle')
-  troca('management', 'gestão')
-  troca('owners', 'donos')
-  troca('owner', 'dono')
-  troca('loans', 'empréstimos')
-  troca('loan', 'empréstimo')
-  troca('bonds', 'títulos')
-  troca('bond', 'título')
-  troca('trusts', 'fundos fiduciários')
-  troca('trust', 'fundo fiduciário')
-  troca('board', 'conselho')
-  troca('stake', 'participação')
-  t = t.replace(/\bhav[aã]o\b/g, 'haviam').replace(/(?<!\p{L})(é|era|foi) member (d[aoe]s?)\b/gu, '$1 membro $2')
-  t = t.replace(/\b(\p{L}+)\s+and\s+(\p{L}+)\b/giu, (full: string, a: string, b: string, offset: number, todo: string) => {
+  if (low.includes('hav')) t = t.replace(RE_HAVIAO, 'haviam')
+  if (low.includes('member')) t = t.replace(RE_MEMBER_SOLTO, '$1 membro $2')
+  if (!low.includes('and')) {
+    t = concordarDoacao(t)
+    t = t.replace(RE_MASCARA_CIT, (_m, i: string) => citacoes[Number(i)] ?? '')
+    return t.replace(RE_MASCARA_NOME, (_m, i: string) => mascaras[Number(i)] ?? '')
+  }
+  t = t.replace(RE_AND_TRAD, (full: string, a: string, b: string, offset: number, todo: string) => {
     if (entreDoisCapitais(todo, offset, full.length)) return full
     if (PALAVRAS_TRADUZIDAS.has(a.toLowerCase()) && PALAVRAS_TRADUZIDAS.has(b.toLowerCase())) return `${a} e ${b}`
     return full
   })
   t = concordarDoacao(t)
-  t = t.replace(/\u0001C(\d+)\u0001/g, (_m, i: string) => citacoes[Number(i)] ?? '')
-  return t.replace(/\u0000(\d+)\u0000/g, (_m, i: string) => mascaras[Number(i)] ?? '')
+  t = t.replace(RE_MASCARA_CIT, (_m, i: string) => citacoes[Number(i)] ?? '')
+  return t.replace(RE_MASCARA_NOME, (_m, i: string) => mascaras[Number(i)] ?? '')
 }
 
 const MARCADOR_INGLES = /\b(?:the|and|which|with|from|that|this|these|between|through|during|after|before|while|would|could|should|been|have|has|their|there|where|when|also|into|over|under|against|because|about|were|they|them|its|than|then|those|being|since|until)\b/gi
@@ -2856,14 +3088,99 @@ function fraseInterrogativaSolta(frase: string): boolean {
 }
 
 const SNAKE_NOME = /\b[A-Za-z0-9]+(?:_[A-Za-z0-9]+)+\b/
+const RE_SNAKE_G = new RegExp(SNAKE_NOME.source, 'g')
 /** Códigos de ficha, colchete e F/R. O genérico 2–4 maiúsculas + dígitos entra no mesmo detector. */
 const CODIGO_FIXO_SRC = String.raw`\b(?:AP_E\d+|OP\d+(?:_R\d+)?|BR\d+_H\d+|PR\d+-(?:E|NF)\d+|F\d+\s*/\s*R\d+)\b|\[(?:[1-9]\d{0,2})\]`
 const CODIGO_GENERICO_SRC = String.raw`\b[A-Z]{2,4}\d+\b`
 const CODIGO_INTERNO = new RegExp(`${CODIGO_FIXO_SRC}|${CODIGO_GENERICO_SRC}`)
+const RE_CODIGO_FIXO_I = new RegExp(CODIGO_FIXO_SRC, 'i')
+const RE_CODIGO_FIXO_GI = new RegExp(CODIGO_FIXO_SRC, 'gi')
+const RE_CODIGO_GENERICO_G = new RegExp(CODIGO_GENERICO_SRC, 'g')
+
+function mixToken(box: { h1: number; h2: number }, s: string) {
+  let h1 = box.h1
+  let h2 = box.h2
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i)
+    h1 = Math.imul(h1 ^ c, 16777619)
+    h2 = Math.imul(h2 ^ c, 2246822519)
+  }
+  box.h1 = Math.imul(h1 ^ 31, 16777619)
+  box.h2 = Math.imul(h2 ^ 31, 2246822519)
+}
+
+function assinaturaTokens(ctx: ChatContextPayload): string {
+  const box = { h1: 2166136261, h2: 0x811c9dc5 }
+  for (const item of [...(ctx.raizes ?? []), ...(ctx.entidades ?? [])]) {
+    mixToken(box, item?.nome || '')
+    mixToken(box, item?.nota || '')
+  }
+  for (const fonte of ctx.fontes ?? []) {
+    mixToken(box, fonte?.titulo || '')
+    mixToken(box, fonte?.editor || '')
+    mixToken(box, fonte?.localizador || '')
+  }
+  for (const rel of ctx.relacoes ?? []) {
+    mixToken(box, rel?.afirmacao || '')
+    mixToken(box, rel?.tipo || '')
+  }
+  return (box.h1 >>> 0).toString(16) + (box.h2 >>> 0).toString(16)
+}
+
+interface TokenSlot {
+  sig: string
+  set: Set<string>
+  raizes?: readonly unknown[]
+  entidades?: readonly unknown[]
+  fontes?: readonly unknown[]
+  relacoes?: readonly unknown[]
+  nR: number
+  nE: number
+  nF: number
+  nRel: number
+  eR: readonly unknown[]
+  eE: readonly unknown[]
+  eF: readonly unknown[]
+  eRel: readonly unknown[]
+}
+const tokenCache = new WeakMap<ChatContextPayload, TokenSlot>()
+
+function gravarTokens(slot: TokenSlot, ctx: ChatContextPayload) {
+  const raizes = ctx.raizes as readonly unknown[] | undefined
+  const entidades = ctx.entidades as readonly unknown[] | undefined
+  const fontes = ctx.fontes as readonly unknown[] | undefined
+  const relacoes = ctx.relacoes as readonly unknown[] | undefined
+  slot.raizes = raizes
+  slot.entidades = entidades
+  slot.fontes = fontes
+  slot.relacoes = relacoes
+  slot.nR = raizes ? raizes.length : 0
+  slot.nE = entidades ? entidades.length : 0
+  slot.nF = fontes ? fontes.length : 0
+  slot.nRel = relacoes ? relacoes.length : 0
+  slot.eR = elsDe(raizes)
+  slot.eE = elsDe(entidades)
+  slot.eF = elsDe(fontes)
+  slot.eRel = elsDe(relacoes)
+}
+
+function refsTokens(slot: TokenSlot, ctx: ChatContextPayload): boolean {
+  return mesmosArr(ctx.raizes as readonly unknown[] | undefined, slot.raizes, slot.nR, slot.eR)
+    && mesmosArr(ctx.entidades as readonly unknown[] | undefined, slot.entidades, slot.nE, slot.eE)
+    && mesmosArr(ctx.fontes as readonly unknown[] | undefined, slot.fontes, slot.nF, slot.eF)
+    && mesmosArr(ctx.relacoes as readonly unknown[] | undefined, slot.relacoes, slot.nRel, slot.eRel)
+}
 
 function tokensDoRecorte(ctx?: ChatContextPayload): Set<string> {
+  if (!ctx) return new Set()
+  const hit = tokenCache.get(ctx)
+  if (hit && refsTokens(hit, ctx)) return hit.set
+  const sig = assinaturaTokens(ctx)
+  if (hit && hit.sig === sig) {
+    gravarTokens(hit, ctx)
+    return hit.set
+  }
   const set = new Set<string>()
-  if (!ctx) return set
   const partes: string[] = []
   for (const item of [...(ctx.raizes ?? []), ...(ctx.entidades ?? [])]) partes.push(item?.nome || '', item?.nota || '')
   for (const fonte of ctx.fontes ?? []) partes.push(fonte?.titulo || '', fonte?.editor || '', fonte?.localizador || '')
@@ -2873,6 +3190,13 @@ function tokensDoRecorte(ctx?: ChatContextPayload): Set<string> {
   for (const achado of blob.matchAll(/\b[A-Z]{2,4}\d+\b/g)) set.add(achado[0])
   for (const achado of blob.matchAll(/\b\d[A-Z]{1,3}\b/g)) set.add(achado[0])
   for (const achado of blob.matchAll(/\b(?:1[5-9]\d{2}|20\d{2})\b/g)) set.add(achado[0])
+  const slot: TokenSlot = hit ?? {
+    sig, set, nR: 0, nE: 0, nF: 0, nRel: 0, eR: [], eE: [], eF: [], eRel: [],
+  }
+  slot.sig = sig
+  slot.set = set
+  gravarTokens(slot, ctx)
+  if (!hit) tokenCache.set(ctx, slot)
   return set
 }
 
@@ -2928,10 +3252,10 @@ function protegerUrls(texto: string, fn: (semUrl: string) => string): string {
 
 function casaCodigo(texto: string, ctx?: ChatContextPayload): boolean {
   const corpo = comCitacoesPublicas(texto, ctx, (t) => t.replace(/\u0007\d+\u0007/g, '')).replace(/https?:\/\/\S+/g, ' ')
-  if (new RegExp(CODIGO_FIXO_SRC, 'i').test(corpo)) return true
-  const re = new RegExp(CODIGO_GENERICO_SRC, 'g')
+  if (RE_CODIGO_FIXO_I.test(corpo)) return true
+  RE_CODIGO_GENERICO_G.lastIndex = 0
   let achado: RegExpExecArray | null
-  while ((achado = re.exec(corpo))) {
+  while ((achado = RE_CODIGO_GENERICO_G.exec(corpo))) {
     if (!tokenProtegido(achado[0], ctx)) return true
   }
   return false
@@ -2941,11 +3265,14 @@ function casaCodigo(texto: string, ctx?: ChatContextPayload): boolean {
 function limparCodigosDoNome(value: string, ctx?: ChatContextPayload): string {
   return protegerUrls(value, (semUrl) => {
     const protegidos = tokensDoRecorte(ctx)
+    RE_SNAKE_G.lastIndex = 0
+    RE_CODIGO_FIXO_GI.lastIndex = 0
+    RE_CODIGO_GENERICO_G.lastIndex = 0
     return semUrl
       .replace(/\[[^\]]*\]/g, ' ')
-      .replace(new RegExp(SNAKE_NOME.source, 'g'), ' ')
-      .replace(new RegExp(CODIGO_FIXO_SRC, 'gi'), ' ')
-      .replace(new RegExp(CODIGO_GENERICO_SRC, 'g'), (m) => protegidos.has(m) ? m : ' ')
+      .replace(RE_SNAKE_G, ' ')
+      .replace(RE_CODIGO_FIXO_GI, ' ')
+      .replace(RE_CODIGO_GENERICO_G, (m) => protegidos.has(m) ? m : ' ')
       .replace(/[\[\]]/g, ' ')
       .replace(/(?:\s*[-–—]\s*)+$/g, '')
       .replace(/^(?:\s*[-–—]\s*)+/g, '')
@@ -2969,13 +3296,13 @@ function protegerTrechos(texto: string, ctx: ChatContextPayload | undefined, mas
     return token
   }
   let t = texto
-  t = t.replace(/"[^"\n]*"|“[^”\n]*”|«[^»\n]*»/g, (m) => guarda(m))
-  t = t.replace(/(?:^|(?<=\s))['‘’][^'’\n]*['’](?=\s|[,.;:!?)\]}]|$)/g, (m) => guarda(m))
-  t = t.replace(/https?:\/\/\S+/g, (m) => guarda(m))
-  for (const nome of nomesProtegidos(ctx)) {
+  t = t.replace(RE_ASPAS_PROTEGE, (m) => guarda(m))
+  t = t.replace(RE_ASPAS_SIMPLES_PROTEGE, (m) => guarda(m))
+  t = t.replace(RE_URL_PROTEGE, (m) => guarda(m))
+  const slot = slotNomes(ctx)
+  for (const nome of slot.nomes) {
     if (nome.length < 3 || !t.includes(nome)) continue
-    const re = new RegExp(`(?<![\\p{L}\\p{N}])${escapeReg(nome)}(?![\\p{L}\\p{N}])`, 'gu')
-    t = t.replace(re, (m) => guarda(m))
+    t = substituirPalavra(t, nome, (m) => guarda(m))
   }
   return t
 }
@@ -3441,23 +3768,48 @@ function idsDeCodigo(ctx: ChatContextPayload): string[] {
   return [...new Set(ids)].sort((a, b) => b.length - a.length)
 }
 
+const idReCache = new WeakMap<ChatContextPayload, { key: string; reTest: RegExp | null; reReplace: RegExp | null }>()
+
+/** Alternância na ordem de idsDeCodigo (mais longo primeiro). O teste booleano equivale ao some() por id. */
+function regexDeIds(ctx: ChatContextPayload): { reTest: RegExp | null; reReplace: RegExp | null } {
+  const ids = idsDeCodigo(ctx)
+  const key = ids.join('\0')
+  const hit = idReCache.get(ctx)
+  if (hit && hit.key === key) return hit
+  const corpo = ids.map(escapeReg).join('|')
+  const slot = {
+    key,
+    reTest: ids.length ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${corpo})(?![\\p{L}\\p{N}])`, 'u') : null,
+    reReplace: ids.length ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${corpo})(?![\\p{L}\\p{N}])`, 'gu') : null,
+  }
+  idReCache.set(ctx, slot)
+  return slot
+}
+
 function casouVazamento(texto: string, ctx?: ChatContextPayload): boolean {
   const corpo = comCitacoesPublicas(texto, ctx, (t) => t.replace(/\u0007\d+\u0007/g, '')).replace(/https?:\/\/\S+/g, ' ')
   if (casaCodigo(corpo, ctx)) return true
-  if (new RegExp(SNAKE_NOME.source).test(corpo)) return true
+  if (SNAKE_NOME.test(corpo)) return true
   if (!ctx) return false
-  return idsDeCodigo(ctx).some((id) => new RegExp(`(?<![\\p{L}\\p{N}])${escapeReg(id)}(?![\\p{L}\\p{N}])`, 'u').test(corpo))
+  const re = regexDeIds(ctx).reTest
+  return !!re && re.test(corpo)
 }
 
 /** O mesmo padrão de casaCodigo. Código vazio junta as letras ao lado (`cri"AP_E777"me` → `cri""me`); a guarda vê a palavra. Não atua dentro de http(s). */
 function semCodigosInternos(t: string, ctx?: ChatContextPayload): string {
   return protegerUrls(t, (parte) => {
-    const ids = ctx ? idsDeCodigo(ctx) : []
+    const ids = ctx ? regexDeIds(ctx) : null
     const protegidos = tokensDoRecorte(ctx)
-    let pedaco = parte.replace(new RegExp(SNAKE_NOME.source, 'g'), ' ')
-    pedaco = pedaco.replace(new RegExp(CODIGO_FIXO_SRC, 'gi'), '')
-    pedaco = pedaco.replace(new RegExp(CODIGO_GENERICO_SRC, 'g'), (m) => protegidos.has(m) ? m : '')
-    if (ids.length) pedaco = pedaco.replace(new RegExp(`(?<![\\p{L}\\p{N}])(?:${ids.map(escapeReg).join('|')})(?![\\p{L}\\p{N}])`, 'gu'), '')
+    RE_SNAKE_G.lastIndex = 0
+    let pedaco = parte.replace(RE_SNAKE_G, ' ')
+    RE_CODIGO_FIXO_GI.lastIndex = 0
+    pedaco = pedaco.replace(RE_CODIGO_FIXO_GI, '')
+    RE_CODIGO_GENERICO_G.lastIndex = 0
+    pedaco = pedaco.replace(RE_CODIGO_GENERICO_G, (m) => protegidos.has(m) ? m : '')
+    if (ids?.reReplace) {
+      ids.reReplace.lastIndex = 0
+      pedaco = pedaco.replace(ids.reReplace, '')
+    }
     return pedaco
   })
 }
@@ -3521,8 +3873,10 @@ function sanearSemCitacoes(texto: string, ctx?: ChatContextPayload): string {
       mascaras.push(m)
       return token
     }
-    let t = semUrl.replace(new RegExp(CODIGO_FIXO_SRC, 'gi'), (m) => m.startsWith('[') ? m : guardar(m))
-    t = t.replace(new RegExp(CODIGO_GENERICO_SRC, 'g'), (m) => tokenProtegido(m, ctx) ? m : guardar(m))
+    RE_CODIGO_FIXO_GI.lastIndex = 0
+    let t = semUrl.replace(RE_CODIGO_FIXO_GI, (m) => m.startsWith('[') ? m : guardar(m))
+    RE_CODIGO_GENERICO_G.lastIndex = 0
+    t = t.replace(RE_CODIGO_GENERICO_G, (m) => tokenProtegido(m, ctx) ? m : guardar(m))
     if (ctx) t = ocultarIdsVisiveis(t, ctx)
     t = t.replace(/\u0005(\d+)\u0005/g, (_m, i: string) => mascaras[Number(i)] ?? '')
     t = semCodigosDeFicha(t, ctx)
@@ -3694,20 +4048,46 @@ export function corrigirConcordancia(texto: string): string {
       }))
 }
 
+const ctxTextoCache = new WeakMap<object, string>()
+
+function textoFoldDoCtx(ctx: ChatContextPayload): string {
+  const hit = ctxTextoCache.get(ctx)
+  if (hit !== undefined) return hit
+  RE_ACENTO.lastIndex = 0
+  const out = JSON.stringify(ctx).normalize('NFD').replace(RE_ACENTO, '').toLowerCase()
+  ctxTextoCache.set(ctx, out)
+  return out
+}
+
 export function sanitizeAnswer(raw: unknown, ctx: ChatContextPayload): { answer: SanitizedAnswer; removed: boolean } {
   const record = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {}
   const nomesLongos = [...(ctx.raizes ?? []), ...(ctx.entidades ?? [])].map((e) => e?.nome || '').filter((n) => n.includes(' · ')).sort((a, b) => b.length - a.length)
-  const curtos = (t: string) => { for (const n of nomesLongos) t = t.split(n).join(n.split(' · ')[0]); return t.replace(/ · [^.,;:()]+/g, '') }
-  const fold1 = (w: string) => w.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  const curtosPares = nomesLongos.map((n) => [n, n.split(' · ')[0]] as const)
+  const curtos = (t: string) => {
+    for (const [n, curto] of curtosPares) if (t.includes(n)) t = t.split(n).join(curto)
+    RE_CURTOS_PONTO.lastIndex = 0
+    return t.replace(RE_CURTOS_PONTO, '')
+  }
+  const fold1 = (w: string) => {
+    RE_ACENTO.lastIndex = 0
+    return w.normalize('NFD').replace(RE_ACENTO, '').toLowerCase()
+  }
   const acentuadas = new Map<string, string>()
   const textosCtx = [...(ctx.raizes ?? []), ...(ctx.entidades ?? [])].map((e) => (e?.nome || '').split(' · ')[0])
   for (const t of textosCtx) for (const w of t.match(/\p{L}+/gu) ?? []) if (w.length >= 4 && fold1(w) !== w.toLowerCase()) acentuadas.set(fold1(w), w.toLowerCase())
   const nomesFixos = [...new Set([...(ctx.raizes ?? []), ...(ctx.entidades ?? [])].map((e) => (e?.nome || '').split(' · ')[0]).filter((n) => n.split(' ').length >= 3))]
+  const resNomesFixos = nomesFixos.map((n) => new RegExp(n.split(' ').map((p) => escapeReg(p).replace(/[oa]$/, '[oa]')).join(' '), 'g'))
   const ortografia = (t: string) => {
-    t = t.replace(/\p{L}+/gu, (w) => { const a = acentuadas.get(w.toLowerCase()); if (!a || fold1(w) !== w.toLowerCase()) return w; return w[0] === w[0].toUpperCase() ? a[0].toUpperCase() + a.slice(1) : a })
+    RE_PALAVRA_ORT.lastIndex = 0
+    t = t.replace(RE_PALAVRA_ORT, (w) => { const a = acentuadas.get(w.toLowerCase()); if (!a || fold1(w) !== w.toLowerCase()) return w; return w[0] === w[0].toUpperCase() ? a[0].toUpperCase() + a.slice(1) : a })
     // Deslizes de idioma só no texto do bloco/pergunta; título de fonte e URL ficam de fora.
-    t = t.split(/(https?:\/\/\S+)/g).map((parte, i) => i % 2 === 1 ? parte : deslizesDeIdioma(parte, ctx)).join('')
-    for (const n of nomesFixos) { const re = new RegExp(n.split(' ').map((p) => escapeReg(p).replace(/[oa]$/, '[oa]')).join(' '), 'g'); t = t.replace(re, n) }
+    RE_URL_PARTES.lastIndex = 0
+    t = t.split(RE_URL_PARTES).map((parte, i) => i % 2 === 1 ? parte : deslizesDeIdioma(parte, ctx)).join('')
+    for (let i = 0; i < resNomesFixos.length; i++) {
+      const re = resNomesFixos[i]
+      re.lastIndex = 0
+      t = t.replace(re, nomesFixos[i])
+    }
     return corrigirConcordancia(t)
   }
   const semRecorte = (t: string) => t
@@ -3750,7 +4130,7 @@ export function sanitizeAnswer(raw: unknown, ctx: ChatContextPayload): { answer:
     .replace(/\bremonta(m)? (aos|ao|às|à|a)(?=\s)/g, (_m, pl, art) => `começa${pl ? 'm' : ''} ${({ a: 'em', 'à': 'na', ao: 'no', aos: 'nos', 'às': 'nas' } as Record<string, string>)[art]}`)
     .replace(/\bassalto\b/gi, 'lance').replace(/^(\p{Ll})/u, (m) => m.toUpperCase())
   // Termos que o modelo costuma inventar: a frase cai se o termo não está em nenhum texto do recorte.
-  const ctxTexto = fold1(JSON.stringify(ctx))
+  const ctxTexto = textoFoldDoCtx(ctx)
   // Nova York / New York só caem se o recorte não tiver o lugar. Wall Street, Faria Lima e superlativos caem sempre.
   const FORA = [/wall street/, /faria lima/, /manhattan/, /mais ric[oa]s?\b/, /maior(?:es)? banco/, /acionari/, /suborn/, /propina/, /nova york|nova-iorquin/, /new york/]
   const FORA_SEMPRE = 5
@@ -5995,12 +6375,28 @@ async function pontePrototipo(db: ChatDb, ctx: ChatContextPayload, restantes: nu
   return { ...ctx, relacoes: [...novas, ...(ctx.relacoes ?? []).filter((r) => !escolhidas.includes(r.id))], entidades, fontes: fs, lacunas_entre_raizes: undefined, pontes_entre_raizes: caminhos.slice(0, 4).map((c) => { let cur = A; const partes = [ents.get(A)?.nome ?? '']; for (const rid of c) { const r = rels.get(rid)!; const ida = r.origem === cur; cur = ida ? r.destino! : r.origem!; const rot = `${String(r.tipo ?? '').replace(/_/g, ' ')}${r.periodo ? ', ' + r.periodo : ''}`; partes.push(ida ? ` —(${rot})→ ` : ` ←(${rot})— `, ents.get(cur)?.nome ?? '?') } return { de: A, para: B, relacoes: c, texto: partes.join('') } }), ligacoes_entre_raizes: [...(ctx.ligacoes_entre_raizes ?? []), { de: A, para: B, via: 'caminho', relacoes: escolhidas }] } as ChatContextPayload
 }
 
+/** Sufixo P repetido ≥7 vezes, |P| em [12,80]. Unidades UTF-16, como /(.{12,80}?)\1{6,}$/s. */
+function sufixoRepetido(fim: string): boolean {
+  const n = fim.length
+  const maxL = Math.min(80, Math.floor(n / 7))
+  if (maxL < 12) return false
+  for (let L = 12; L <= maxL; L++) {
+    const ini = n - 6 * L
+    let ok = true
+    for (let i = n - 1; i >= ini; i--) {
+      if (fim.charCodeAt(i) !== fim.charCodeAt(i - L)) { ok = false; break }
+    }
+    if (ok) return true
+  }
+  return false
+}
+
 /** Laço de ids: 6+ apelidos iguais seguidos, ou lista com 25+ apelidos, no fim do texto. */
 export function saidaEmLaco(text: string): boolean {
   const fim = text.slice(-900)
   if (/("\[\d+\]"\s*,\s*){25,}/.test(fim)) return true
   if (/("\[\d+\]")(\s*,\s*\1){5,}/.test(fim)) return true
-  return /(.{12,80}?)\1{6,}$/s.test(fim)
+  return sufixoRepetido(fim)
 }
 
 function jsonCompleto(text: string): boolean {

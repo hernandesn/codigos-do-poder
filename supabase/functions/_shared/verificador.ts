@@ -92,12 +92,59 @@ const FORMULAS = [
   'quem mandou',
 ]
 
-function foldPreserve(value: string): string {
-  let out = ''
-  for (const ch of value) {
-    const base = ch.normalize('NFD').replace(/\p{M}/gu, '')
-    out += base.length === 1 ? base.toLowerCase() : ch.toLowerCase()
+// Igual ao laço por code point: base NFD sem marcas só entra se sobra 1 unidade UTF-16;
+// senão fica o toLowerCase daquele code point (Σ isolado → σ, não o sigma final do toLowerCase da string inteira).
+const FOLD_CAP = 5000
+const foldStrCache = new Map<string, string>()
+const foldCharCache = new Map<string, string>()
+const LATIN1 = new Array<string>(256)
+
+function foldCodePoint(ch: string): string {
+  const hit = foldCharCache.get(ch)
+  if (hit !== undefined) return hit
+  const base = ch.normalize('NFD').replace(/\p{M}/gu, '')
+  const folded = base.length === 1 ? base.toLowerCase() : ch.toLowerCase()
+  if (foldCharCache.size < FOLD_CAP) foldCharCache.set(ch, folded)
+  return folded
+}
+
+for (let cu = 0; cu < 256; cu++) LATIN1[cu] = foldCodePoint(String.fromCharCode(cu))
+
+function rememberFold(key: string, out: string) {
+  if (key.length > 400) return
+  if (foldStrCache.size >= FOLD_CAP) {
+    const oldest = foldStrCache.keys().next().value
+    if (oldest !== undefined) foldStrCache.delete(oldest)
   }
+  foldStrCache.set(key, out)
+}
+
+export function foldPreserve(value: string): string {
+  if (!value) return ''
+  if (value.length <= 400) {
+    const cached = foldStrCache.get(value)
+    if (cached !== undefined) return cached
+  }
+  let max = 0
+  for (let i = 0; i < value.length; i++) {
+    const cu = value.charCodeAt(i)
+    if (cu > max) max = cu
+  }
+  let out: string
+  if (max < 128) out = value.toLowerCase()
+  else if (max < 256) {
+    const parts = new Array<string>(value.length)
+    for (let i = 0; i < value.length; i++) parts[i] = LATIN1[value.charCodeAt(i)]
+    out = parts.join('')
+  } else {
+    const parts: string[] = []
+    for (const ch of value) {
+      const cu = ch.charCodeAt(0)
+      parts.push(ch.length === 1 && cu < 256 ? LATIN1[cu] : foldCodePoint(ch))
+    }
+    out = parts.join('')
+  }
+  rememberFold(value, out)
   return out
 }
 
@@ -113,7 +160,7 @@ function padraoPalavras(folded: string): string {
   return folded.split(/\s+/).filter(Boolean).map(escapeReg).join('\\s+')
 }
 
-function entidadesDoRecorte(ctx: RecorteVerificacao): EntidadeNorm[] {
+function montarEntidades(ctx: RecorteVerificacao): EntidadeNorm[] {
   const map = new Map<string, EntidadeNorm>()
   for (const item of [...(ctx.raizes ?? []), ...(ctx.entidades ?? [])]) {
     if (!item?.id) continue
@@ -124,6 +171,10 @@ function entidadesDoRecorte(ctx: RecorteVerificacao): EntidadeNorm[] {
     map.set(item.id, { id: item.id, nome: nome || prev?.nome || '', tipo: tipo || prev?.tipo || '', folded: foldPreserve(nome || prev?.nome || '') })
   }
   return [...map.values()].filter((item) => item.folded.length >= 2)
+}
+
+function entidadesDoRecorte(ctx: RecorteVerificacao): EntidadeNorm[] {
+  return indiceDe(ctx).ents
 }
 
 function ehFamilia(ent: EntidadeNorm): boolean {
@@ -145,13 +196,324 @@ function tokenContidoEmNomeMaior(ent: EntidadeNorm, ents: EntidadeNorm[]): boole
   const tokens = ent.folded.split(/\s+/).filter(Boolean)
   if (tokens.length !== 1) return false
   const token = tokens[0]
-  const re = new RegExp(`(?<![\\p{L}\\p{N}])${escapeReg(token)}(?![\\p{L}\\p{N}])`, 'u')
-  return ents.some((outro) => outro.id !== ent.id && outro.folded !== ent.folded && re.test(outro.folded))
+  const outros = ents.filter((outro) => outro.id !== ent.id && outro.folded !== ent.folded && outro.folded.includes(token))
+  if (!outros.length) return false
+  return outros.some((outro) => temBorda(outro.folded, token))
 }
 
-function spansDe(frase: string, ctx: RecorteVerificacao): Span[] {
-  const folded = foldPreserve(frase)
-  const ents = entidadesDoRecorte(ctx)
+interface MarcaIdx { id: string; pattern: string; agulha: string; partes: string[]; pura: boolean; ord: number; re?: RegExp }
+interface ReLazy { pattern: string; agulha: string; flags: string; modo: 'borda' | 'cru'; re?: RegExp }
+interface TokRe { tok: string; re?: RegExp }
+interface IndiceRecorte {
+  ents: EntidadeNorm[]
+  rels: RelacaoRecorte[]
+  marcas: MarcaIdx[]
+  porAgulha: Map<string, MarcaIdx[]>
+  impuras: MarcaIdx[]
+  prefixosNome: { id: string; primeiro: string; sobre: string }[]
+  contagem: Map<string, string[]>
+  sobreRe: Map<string, RegExp>
+  ambiguos: { ids: string[]; sobre: string }[]
+  interiores: Map<string, TokRe[]>
+  busca: Map<string, TokRe[]>
+  alvos: Map<string, TokRe[]>
+  caminho: Map<string, ReLazy>
+  grupo: Map<string, ReLazy>
+  exato: Map<string, ReLazy>
+  porId: Map<string, EntidadeNorm>
+  spans: Map<string, Span[]>
+  ids: Map<string, Map<string, string[]>>
+}
+
+interface SlotRefs {
+  sig: string
+  raizes?: readonly unknown[]
+  entidades?: readonly unknown[]
+  relacoes?: readonly unknown[]
+  fontes?: readonly unknown[]
+  ligacoes?: readonly unknown[]
+  nR: number
+  nE: number
+  nRel: number
+  nF: number
+  nL: number
+  eR: readonly unknown[]
+  eE: readonly unknown[]
+  eRel: readonly unknown[]
+  eF: readonly unknown[]
+  eL: readonly unknown[]
+}
+interface SlotIdx extends SlotRefs { ind: IndiceRecorte }
+interface SlotLig extends SlotRefs { map: Map<string, ResultadoLigacoes> }
+
+const RE_PREFIXO_NOME = /(?<![\p{L}\p{N}])(\p{L}{5,})\s+(\p{L}{4,})(?![\p{L}\p{N}])/gu
+const PARTICULAS_NOME = ['de', 'da', 'do', 'das', 'dos', 'e', 'y', 'di', 'du', 'von', 'van', 'del']
+const slotsIdx = new WeakMap<object, SlotIdx>()
+const slotsLig = new WeakMap<object, SlotLig>()
+
+function copiarEls(arr: readonly unknown[] | undefined): readonly unknown[] {
+  return arr && arr.length ? arr.slice() : []
+}
+
+function mesmosEls(arr: readonly unknown[] | undefined, guardado: readonly unknown[] | undefined, n: number, els: readonly unknown[]): boolean {
+  if (arr !== guardado) return false
+  const len = arr ? arr.length : 0
+  if (len !== n) return false
+  for (let i = 0; i < len; i++) if (arr![i] !== els[i]) return false
+  return true
+}
+
+function gravarRefs(slot: SlotRefs, ctx: RecorteVerificacao, comLigacao: boolean) {
+  const raizes = ctx.raizes as readonly unknown[] | undefined
+  const entidades = ctx.entidades as readonly unknown[] | undefined
+  const relacoes = ctx.relacoes as readonly unknown[] | undefined
+  slot.raizes = raizes
+  slot.entidades = entidades
+  slot.relacoes = relacoes
+  slot.nR = raizes ? raizes.length : 0
+  slot.nE = entidades ? entidades.length : 0
+  slot.nRel = relacoes ? relacoes.length : 0
+  slot.eR = copiarEls(raizes)
+  slot.eE = copiarEls(entidades)
+  slot.eRel = copiarEls(relacoes)
+  if (!comLigacao) return
+  const fontes = ctx.fontes as readonly unknown[] | undefined
+  const ligacoes = ctx.ligacoes_entre_raizes as readonly unknown[] | undefined
+  slot.fontes = fontes
+  slot.ligacoes = ligacoes
+  slot.nF = fontes ? fontes.length : 0
+  slot.nL = ligacoes ? ligacoes.length : 0
+  slot.eF = copiarEls(fontes)
+  slot.eL = copiarEls(ligacoes)
+}
+
+function refsIndice(slot: SlotRefs, ctx: RecorteVerificacao): boolean {
+  return mesmosEls(ctx.raizes as readonly unknown[] | undefined, slot.raizes, slot.nR, slot.eR)
+    && mesmosEls(ctx.entidades as readonly unknown[] | undefined, slot.entidades, slot.nE, slot.eE)
+    && mesmosEls(ctx.relacoes as readonly unknown[] | undefined, slot.relacoes, slot.nRel, slot.eRel)
+}
+
+function refsLigacao(slot: SlotRefs, ctx: RecorteVerificacao): boolean {
+  return refsIndice(slot, ctx)
+    && mesmosEls(ctx.fontes as readonly unknown[] | undefined, slot.fontes, slot.nF, slot.eF)
+    && mesmosEls(ctx.ligacoes_entre_raizes as readonly unknown[] | undefined, slot.ligacoes, slot.nL, slot.eL)
+}
+
+function mixInto(box: { h1: number; h2: number }, s: string) {
+  let h1 = box.h1
+  let h2 = box.h2
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i)
+    h1 = Math.imul(h1 ^ c, 16777619)
+    h2 = Math.imul(h2 ^ c, 2246822519)
+  }
+  box.h1 = Math.imul(h1 ^ 31, 16777619)
+  box.h2 = Math.imul(h2 ^ 31, 2246822519)
+}
+
+function hashBox(): { h1: number; h2: number } {
+  return { h1: 2166136261, h2: 0x811c9dc5 }
+}
+
+function hashFim(box: { h1: number; h2: number }): string {
+  return (box.h1 >>> 0).toString(16) + (box.h2 >>> 0).toString(16)
+}
+
+function assinaturaIndice(ctx: RecorteVerificacao): string {
+  const box = hashBox()
+  for (const item of [...(ctx.raizes ?? []), ...(ctx.entidades ?? [])]) {
+    mixInto(box, item?.id || '')
+    mixInto(box, item?.nome || '')
+    mixInto(box, item?.tipo || '')
+  }
+  for (const rel of ctx.relacoes ?? []) {
+    mixInto(box, rel?.id || '')
+    mixInto(box, rel?.origem || '')
+    mixInto(box, rel?.destino || '')
+  }
+  return hashFim(box)
+}
+
+function assinaturaLigacao(ctx: RecorteVerificacao): string {
+  const box = hashBox()
+  mixInto(box, assinaturaIndice(ctx))
+  for (const rel of ctx.relacoes ?? []) {
+    mixInto(box, rel?.tipo || '')
+    mixInto(box, (rel?.fontes ?? []).join('\u0001'))
+  }
+  for (const fonte of ctx.fontes ?? []) {
+    mixInto(box, fonte?.id || '')
+    mixInto(box, fonte?.titulo || '')
+    mixInto(box, fonte?.localizador || '')
+    for (const ev of fonte?.evidencias ?? []) {
+      mixInto(box, ev?.relationship_id || '')
+      mixInto(box, ev?.passage_locator || '')
+      mixInto(box, ev?.excerpt_text || '')
+    }
+  }
+  for (const lig of ctx.ligacoes_entre_raizes ?? []) {
+    mixInto(box, lig?.de || '')
+    mixInto(box, lig?.para || '')
+    mixInto(box, lig?.via || '')
+    mixInto(box, (lig?.relacoes ?? []).join('\u0001'))
+  }
+  return hashFim(box)
+}
+
+function lembrarMap<K, V>(map: Map<K, V>, key: K, value: V, cap: number) {
+  if (!map.has(key) && map.size >= cap) {
+    const oldest = map.keys().next().value
+    if (oldest !== undefined) map.delete(oldest)
+  }
+  map.set(key, value)
+}
+
+function bordaPalavra(pattern: string, flags: string): RegExp {
+  return new RegExp(`(?<![\\p{L}\\p{N}])(?:${pattern})(?![\\p{L}\\p{N}])`, flags)
+}
+
+const RE_CLASSE_LN = /[\p{L}\p{N}]/u
+const RE_CLASSE_WS = /\s/u
+const classeLN = new Uint8Array(65536)
+
+function ehLetraOuNumero(cp: number): boolean {
+  if (cp < 0) return false
+  if (cp < 128) return (cp >= 48 && cp <= 57) || (cp >= 97 && cp <= 122) || (cp >= 65 && cp <= 90)
+  if (cp > 0xFFFF) return RE_CLASSE_LN.test(String.fromCodePoint(cp))
+  const marca = classeLN[cp]
+  if (marca) return marca === 1
+  const sim = RE_CLASSE_LN.test(String.fromCharCode(cp))
+  classeLN[cp] = sim ? 1 : 2
+  return sim
+}
+
+function ehEspaco(cp: number): boolean {
+  if (cp === 32 || cp === 9 || cp === 10 || cp === 13 || cp === 12 || cp === 11) return true
+  if (cp < 128) return false
+  return RE_CLASSE_WS.test(cp > 0xFFFF ? String.fromCodePoint(cp) : String.fromCharCode(cp))
+}
+
+function unidadeAntes(texto: string, i: number): number {
+  if (i <= 0) return -1
+  const cu = texto.charCodeAt(i - 1)
+  if (cu >= 0xDC00 && cu <= 0xDFFF && i >= 2) {
+    const hi = texto.charCodeAt(i - 2)
+    if (hi >= 0xD800 && hi <= 0xDBFF) return (hi - 0xD800) * 0x400 + (cu - 0xDC00) + 0x10000
+  }
+  return cu
+}
+
+function unidadeDepois(texto: string, i: number): number {
+  if (i >= texto.length) return -1
+  const cu = texto.charCodeAt(i)
+  if (cu >= 0xD800 && cu <= 0xDBFF && i + 1 < texto.length) {
+    const lo = texto.charCodeAt(i + 1)
+    if (lo >= 0xDC00 && lo <= 0xDFFF) return (cu - 0xD800) * 0x400 + (lo - 0xDC00) + 0x10000
+  }
+  return cu
+}
+
+function partePura(parte: string): boolean {
+  if (!parte) return false
+  for (let i = 0; i < parte.length;) {
+    const cp = parte.codePointAt(i)!
+    if (!ehLetraOuNumero(cp)) return false
+    i += cp > 0xFFFF ? 2 : 1
+  }
+  return true
+}
+
+/** Literais separados por \\s+. Null se o padrão não for só isso. */
+function partesDoPadrao(pattern: string): string[] | null {
+  const partes = pattern.split('\\s+').map(literalDoToken)
+  if (!partes.length || partes.some((parte) => !parte)) return null
+  if (partes.map(escapeReg).join('\\s+') !== pattern) return null
+  return partes
+}
+
+/** Mesmo casamento de bordaPalavra para literais unidos por \\s+. */
+function acharPartes(texto: string, partes: readonly string[], from: number): { index: number; end: number } | null {
+  const primeira = partes[0]
+  if (!primeira) return null
+  let j = texto.indexOf(primeira, from)
+  while (j >= 0) {
+    if (!ehLetraOuNumero(unidadeAntes(texto, j))) {
+      let p = j + primeira.length
+      let ok = true
+      for (let k = 1; k < partes.length; k++) {
+        if (p >= texto.length || !ehEspaco(texto.codePointAt(p)!)) { ok = false; break }
+        while (p < texto.length && ehEspaco(texto.codePointAt(p)!)) {
+          const cp = texto.codePointAt(p)!
+          p += cp > 0xFFFF ? 2 : 1
+        }
+        const tok = partes[k]
+        if (!texto.startsWith(tok, p)) { ok = false; break }
+        p += tok.length
+      }
+      if (ok && !ehLetraOuNumero(unidadeDepois(texto, p))) return { index: j, end: p }
+    }
+    j = texto.indexOf(primeira, j + 1)
+  }
+  return null
+}
+
+function temBorda(texto: string, literal: string): boolean {
+  return !!literal && acharPartes(texto, [literal], 0) !== null
+}
+
+export function substituirPalavra(texto: string, literal: string, fn: (trecho: string) => string): string {
+  const n = literal.length
+  if (!n || !texto.includes(literal)) return texto
+  let out = ''
+  let i = 0
+  let from = 0
+  while (from <= texto.length - n) {
+    const j = texto.indexOf(literal, from)
+    if (j < 0) break
+    if (!ehLetraOuNumero(unidadeAntes(texto, j)) && !ehLetraOuNumero(unidadeDepois(texto, j + n))) {
+      out += texto.slice(i, j) + fn(texto.slice(j, j + n))
+      i = j + n
+      from = i
+    } else from = j + 1
+  }
+  return i === 0 ? texto : out + texto.slice(i)
+}
+
+function literalDoToken(token: string): string {
+  return token.replace(/\\(.)/g, '$1')
+}
+
+/** Token literal mais longo exigido pelo padrão. A regex só casa se ele está no texto. */
+function agulhaDe(pattern: string): string {
+  const partes = pattern.split('\\s+').map(literalDoToken).filter(Boolean)
+  let melhor = ''
+  for (const parte of partes) if (parte.length > melhor.length) melhor = parte
+  return melhor
+}
+
+function usarRe(item: ReLazy): RegExp {
+  if (item.re) return item.re
+  item.re = item.modo === 'borda' ? bordaPalavra(item.pattern, item.flags) : new RegExp(item.pattern, item.flags)
+  return item.re
+}
+
+function usarTok(item: TokRe, flags: string): RegExp {
+  if (item.re) return item.re
+  item.re = bordaPalavra(escapeReg(item.tok), flags)
+  return item.re
+}
+
+function reSobre(ind: IndiceRecorte, sobre: string): RegExp {
+  let re = ind.sobreRe.get(sobre)
+  if (re) return re
+  re = bordaPalavra(escapeReg(sobre), 'gu')
+  ind.sobreRe.set(sobre, re)
+  return re
+}
+
+function calcularIndice(ctx: RecorteVerificacao): IndiceRecorte {
+  const ents = montarEntidades(ctx)
+  const rels = (ctx.relacoes ?? []).filter((rel) => rel && (rel.origem || rel.destino))
   const pessoas = ents.filter(ehPessoa)
   const contagem = new Map<string, string[]>()
   for (const pessoa of pessoas) {
@@ -159,27 +521,30 @@ function spansDe(frase: string, ctx: RecorteVerificacao): Span[] {
     if (!sobre) continue
     contagem.set(sobre, [...(contagem.get(sobre) ?? []), pessoa.id])
   }
-  const spans: Span[] = []
-  const marcar = (pattern: string, id: string) => {
+  const contido = new Map<string, boolean>()
+  for (const ent of ents) {
+    if (!ehFamilia(ent)) contido.set(ent.id, tokenContidoEmNomeMaior(ent, ents))
+  }
+  const marcas: MarcaIdx[] = []
+  const add = (pattern: string, id: string) => {
     if (!pattern) return
-    const re = new RegExp(`(?<![\\p{L}\\p{N}])(?:${pattern})(?![\\p{L}\\p{N}])`, 'gu')
-    let achado: RegExpExecArray | null
-    while ((achado = re.exec(folded))) spans.push({ start: achado.index, end: achado.index + achado[0].length, id })
+    const partes = partesDoPadrao(pattern) ?? []
+    const agulha = agulhaDe(pattern)
+    marcas.push({ pattern, id, agulha, partes, pura: partes.length > 0 && partePura(agulha), ord: marcas.length })
   }
   for (const ent of ents) {
     if (ehFamilia(ent)) {
       const nome = padraoPalavras(ent.folded)
-      marcar(`familia\\s+${nome}`, ent.id)
-      marcar(`os\\s+${nome}`, ent.id)
+      add(`familia\\s+${nome}`, ent.id)
+      add(`os\\s+${nome}`, ent.id)
       continue
     }
-    if (tokenContidoEmNomeMaior(ent, ents)) continue
-    marcar(padraoPalavras(ent.folded), ent.id)
+    if (contido.get(ent.id)) continue
+    add(padraoPalavras(ent.folded), ent.id)
   }
-  // «Fundo Brasil» casa «Fundo Brasil de Direitos Humanos» quando esse começo é único.
   const prefixos = new Map<string, string[]>()
   for (const ent of ents) {
-    if (ehFamilia(ent) || tokenContidoEmNomeMaior(ent, ents)) continue
+    if (ehFamilia(ent) || contido.get(ent.id)) continue
     const tokens = ent.folded.split(/\s+/).filter(Boolean)
     if (tokens.length < 3) continue
     const prefixo = tokens.slice(0, 2).join(' ')
@@ -188,14 +553,13 @@ function spansDe(frase: string, ctx: RecorteVerificacao): Span[] {
   for (const [prefixo, ids] of prefixos) {
     if (ids.length !== 1) continue
     const conflito = ents.some((ent) => !ids.includes(ent.id) && (ent.folded === prefixo || ent.folded.startsWith(`${prefixo} `)))
-    if (!conflito) marcar(padraoPalavras(prefixo), ids[0])
+    if (!conflito) add(padraoPalavras(prefixo), ids[0])
   }
+  const sobreRe = new Map<string, RegExp>()
   for (const [sobre, ids] of contagem) {
-    if (ids.length !== 1) continue
-    marcar(escapeReg(sobre), ids[0])
+    if (ids.length === 1) add(escapeReg(sobre), ids[0])
   }
-  // «Lula» não é o último token de «Luiz Inácio Lula da Silva», mas é alcunha única.
-  const particulas = new Set(['de', 'da', 'do', 'das', 'dos', 'e', 'y', 'di', 'du', 'von', 'van', 'del'])
+  const particulas = new Set(PARTICULAS_NOME)
   const alcunhas = new Map<string, string[]>()
   for (const pessoa of pessoas) {
     const tokens = pessoa.folded.split(/\s+/).map((t) => t.replace(/[^\p{L}\p{N}]/gu, '')).filter((t) => t.length >= 4 && !particulas.has(t))
@@ -207,17 +571,168 @@ function spansDe(frase: string, ctx: RecorteVerificacao): Span[] {
   }
   for (const [tok, ids] of alcunhas) {
     if (new Set(ids).size !== 1) continue
-    marcar(escapeReg(tok), ids[0])
+    add(escapeReg(tok), ids[0])
   }
-  // «Alexander Soros» casa «Alex Soros»: o primeiro nome é prefixo e o sobrenome fecha. Empate de tamanho fica de fora.
   const prefixosNome = pessoas.map((pessoa) => {
     const tokens = pessoa.folded.split(/\s+/).filter(Boolean)
     const primeiro = (tokens[0] || '').replace(/[^\p{L}\p{N}]/gu, '')
     return { id: pessoa.id, primeiro, sobre: sobrenome(pessoa) }
   }).filter((item) => item.primeiro.length >= 4 && item.sobre.length >= 4)
-  const rePrefixo = /(?<![\p{L}\p{N}])(\p{L}{5,})\s+(\p{L}{4,})(?![\p{L}\p{N}])/gu
+  const ambiguos: { ids: string[]; sobre: string }[] = []
+  for (const [sobre, ids] of contagem) {
+    if (ids.length < 2) continue
+    ambiguos.push({ ids, sobre })
+  }
+  const interiores = new Map<string, TokRe[]>()
+  const busca = new Map<string, TokRe[]>()
+  const alvos = new Map<string, TokRe[]>()
+  const caminho = new Map<string, ReLazy>()
+  const grupo = new Map<string, ReLazy>()
+  const exato = new Map<string, ReLazy>()
+  const particulasSujeito = new Set([...PARTICULAS_NOME, 'para', 'com'])
+  for (const ent of ents) {
+    if (!exato.has(ent.folded)) {
+      const pattern = padraoPalavras(ent.folded)
+      exato.set(ent.folded, { pattern, agulha: agulhaDe(pattern), flags: 'u', modo: 'borda' })
+    }
+    const nomeCaminho = padraoPalavras(ent.folded)
+    caminho.set(ent.id, {
+      pattern: `(?:sem\\s+passar\\s+por|nao\\s+passa(?:r)?\\s+por|nao\\s+por)\\s+(?:o|a|os|as)?\\s*${nomeCaminho}(?![\\p{L}\\p{N}])`,
+      agulha: agulhaDe(nomeCaminho) || 'por',
+      flags: 'u',
+      modo: 'cru',
+    })
+    if (ehFamilia(ent)) {
+      grupo.set(ent.id, {
+        pattern: `(?<![\\p{L}\\p{N}])(?:os|a familia|o cla) ${escapeReg(ent.folded)}(?![\\p{L}\\p{N}])`,
+        agulha: ent.folded,
+        flags: 'u',
+        modo: 'cru',
+      })
+    }
+    if (ehPessoa(ent)) {
+      const res: TokRe[] = []
+      for (const tok of tokensInterior(ent)) res.push({ tok })
+      interiores.set(ent.id, res)
+    }
+    const tokensBusca = new Set(ent.folded.split(/\s+/).map((t) => t.replace(/[^\p{L}\p{N}]/gu, '')).filter((t) => t.length >= 3 && !particulasSujeito.has(t)))
+    const sobre = sobrenome(ent)
+    if (sobre) tokensBusca.add(sobre)
+    const buscaRe: TokRe[] = []
+    for (const tok of tokensBusca) buscaRe.push({ tok })
+    if (buscaRe.length) busca.set(ent.id, buscaRe)
+    const toksAlvo = ent.folded.split(/\s+/).map((t) => t.replace(/[^\p{L}\p{N}]/gu, '')).filter((t) => t.length >= 5 && !TOKEN_PARADA.has(t))
+    if (toksAlvo.length) alvos.set(ent.id, toksAlvo.map((tok) => ({ tok })))
+  }
+  const porAgulha = new Map<string, MarcaIdx[]>()
+  const impuras: MarcaIdx[] = []
+  for (const marca of marcas) {
+    if (!marca.pura) { impuras.push(marca); continue }
+    const lista = porAgulha.get(marca.agulha)
+    if (lista) lista.push(marca)
+    else porAgulha.set(marca.agulha, [marca])
+  }
+  return {
+    ents, rels, marcas, porAgulha, impuras, prefixosNome, contagem, sobreRe, ambiguos, interiores, busca, alvos, caminho, grupo, exato,
+    porId: new Map(ents.map((ent) => [ent.id, ent])),
+    spans: new Map(), ids: new Map(),
+  }
+}
+
+function indiceDe(ctx: RecorteVerificacao): IndiceRecorte {
+  const slot = slotsIdx.get(ctx)
+  if (slot && refsIndice(slot, ctx)) return slot.ind
+  const sig = assinaturaIndice(ctx)
+  if (slot && slot.sig === sig) {
+    gravarRefs(slot, ctx, false)
+    return slot.ind
+  }
+  const ind = calcularIndice(ctx)
+  const novo: SlotIdx = slot ?? {
+    sig, ind, nR: 0, nE: 0, nRel: 0, nF: 0, nL: 0, eR: [], eE: [], eRel: [], eF: [], eL: [],
+  }
+  novo.sig = sig
+  novo.ind = ind
+  gravarRefs(novo, ctx, false)
+  if (!slot) slotsIdx.set(ctx, novo)
+  return ind
+}
+
+function mapaLigacoes(ctx: RecorteVerificacao): Map<string, ResultadoLigacoes> {
+  const slot = slotsLig.get(ctx)
+  if (slot && refsLigacao(slot, ctx)) return slot.map
+  const sig = assinaturaLigacao(ctx)
+  if (slot && slot.sig === sig) {
+    gravarRefs(slot, ctx, true)
+    return slot.map
+  }
+  const map = new Map<string, ResultadoLigacoes>()
+  const novo: SlotLig = slot ?? {
+    sig, map, nR: 0, nE: 0, nRel: 0, nF: 0, nL: 0, eR: [], eE: [], eRel: [], eF: [], eL: [],
+  }
+  novo.sig = sig
+  novo.map = map
+  gravarRefs(novo, ctx, true)
+  if (!slot) slotsLig.set(ctx, novo)
+  return map
+}
+
+function chaveAnteriores(anteriores?: ReadonlySet<string>): string {
+  if (!anteriores || anteriores.size === 0) return ''
+  return [...anteriores].sort().map((id) => id.length + ':' + id).join('|')
+}
+
+function spansComIndice(ind: IndiceRecorte, frase: string, ctx: RecorteVerificacao): Span[] {
+  const hit = ind.spans.get(frase)
+  if (hit) return hit
+  const folded = foldPreserve(frase)
+  const spans: Span[] = []
+  const coletar = (marca: MarcaIdx) => {
+    if (!marca.partes.length) {
+      if (!marca.re) marca.re = bordaPalavra(marca.pattern, 'gu')
+      const re = marca.re
+      re.lastIndex = 0
+      let achado: RegExpExecArray | null
+      while ((achado = re.exec(folded))) spans.push({ start: achado.index, end: achado.index + achado[0].length, id: marca.id })
+      return
+    }
+    let from = 0
+    for (;;) {
+      const achado = acharPartes(folded, marca.partes, from)
+      if (!achado) break
+      spans.push({ start: achado.index, end: achado.end, id: marca.id })
+      from = achado.end > achado.index ? achado.end : achado.index + 1
+    }
+  }
+  const tokens = new Set<string>()
+  let ini = -1
+  for (let i = 0; i <= folded.length;) {
+    const cp = i < folded.length ? folded.codePointAt(i)! : -1
+    if (cp >= 0 && ehLetraOuNumero(cp)) {
+      if (ini < 0) ini = i
+      i += cp > 0xFFFF ? 2 : 1
+    } else {
+      if (ini >= 0) tokens.add(folded.slice(ini, i))
+      ini = -1
+      if (cp < 0) break
+      i += cp > 0xFFFF ? 2 : 1
+    }
+  }
+  const achadas: MarcaIdx[] = []
+  for (const tok of tokens) {
+    const lista = ind.porAgulha.get(tok)
+    if (lista) for (const marca of lista) achadas.push(marca)
+  }
+  for (const marca of ind.impuras) {
+    if (marca.agulha && !folded.includes(marca.agulha)) continue
+    achadas.push(marca)
+  }
+  achadas.sort((a, b) => a.ord - b.ord)
+  for (const marca of achadas) coletar(marca)
+  const prefixosNome = ind.prefixosNome
+  RE_PREFIXO_NOME.lastIndex = 0
   let prefixo: RegExpExecArray | null
-  while ((prefixo = rePrefixo.exec(folded))) {
+  while ((prefixo = RE_PREFIXO_NOME.exec(folded))) {
     const palavra = prefixo[1]
     const sobre = prefixo[2]
     const hits = prefixosNome.filter((item) => item.sobre === sobre && palavra.startsWith(item.primeiro) && palavra.length > item.primeiro.length)
@@ -233,10 +748,9 @@ function spansDe(frase: string, ctx: RecorteVerificacao): Span[] {
     if (conflito) continue
     escolhidos.push(span)
   }
-  // Vários ids no mesmo trecho. Nome exato único fica. Nome igual em ≥2 entidades é conjunto de candidatos
-  // (quem contém o segmento), não uma menção de cada um. O span mais longo já venceu no filtro acima.
-  const rels = relacoesNorm(ctx)
-  const porId = new Map(ents.map((ent) => [ent.id, ent]))
+  const ents = ind.ents
+  const rels = ind.rels
+  const porId = ind.porId
   const grupos = new Map<string, Span[]>()
   for (const span of escolhidos) {
     const chave = `${span.start}:${span.end}`
@@ -249,9 +763,12 @@ function spansDe(frase: string, ctx: RecorteVerificacao): Span[] {
     const nomeComum = nomes.every((nome) => nome && nome === nomes[0]) ? nomes[0] : ''
     const exatos = nomeComum ? ents.filter((ent) => ent.folded === nomeComum) : []
     if (exatos.length >= 2 && nomeComum) {
-      const re = new RegExp(`(?<![\\p{L}\\p{N}])${padraoPalavras(nomeComum)}(?![\\p{L}\\p{N}])`, 'u')
+      const lazy = ind.exato.get(nomeComum)
+      const re = lazy ? usarRe(lazy) : bordaPalavra(padraoPalavras(nomeComum), 'u')
+      const agulha = lazy?.agulha ?? ''
       const candidatos: string[] = []
       for (const ent of ents) {
+        if (ent.folded !== nomeComum && agulha && !ent.folded.includes(agulha)) continue
         if ((ent.folded === nomeComum || re.test(ent.folded)) && !candidatos.includes(ent.id)) candidatos.push(ent.id)
       }
       saida.push({ start: grupo[0].start, end: grupo[0].end, id: '', candidatos })
@@ -267,7 +784,12 @@ function spansDe(frase: string, ctx: RecorteVerificacao): Span[] {
     const ligadosAoResto = grupo.filter((span) => outros.some((id) => ligados(span.id, id, ctx, rels)))
     saida.push(...(ligadosAoResto.length ? ligadosAoResto : grupo))
   }
+  lembrarMap(ind.spans, frase, saida, 2000)
   return saida
+}
+
+function spansDe(frase: string, ctx: RecorteVerificacao): Span[] {
+  return spansComIndice(indiceDe(ctx), frase, ctx)
 }
 
 /** Dois ids que só aparecem no mesmo trecho são o mesmo rótulo, não um par de atores. */
@@ -290,28 +812,29 @@ function tokensInterior(ent: EntidadeNorm): string[] {
 
 /** Menções da frase. `anteriores` desambigua sobrenome («Soros») quando a frase ou a anterior nomeia George ou Alex. */
 export function idsNaFrase(frase: string, ctx: RecorteVerificacao, anteriores?: ReadonlySet<string>): string[] {
-  const spans = spansDe(frase, ctx)
+  const ind = indiceDe(ctx)
+  const antKey = chaveAnteriores(anteriores)
+  let porFrase = ind.ids.get(frase)
+  const hit = porFrase?.get(antKey)
+  if (hit) return hit
+  let spans = spansComIndice(ind, frase, ctx)
   const folded = foldPreserve(frase)
-  const pessoas = entidadesDoRecorte(ctx).filter(ehPessoa)
-  const porId = new Map(pessoas.map((pessoa) => [pessoa.id, pessoa]))
-  const contagem = new Map<string, string[]>()
-  for (const pessoa of pessoas) {
-    const sobre = sobrenome(pessoa)
-    if (!sobre) continue
-    contagem.set(sobre, [...(contagem.get(sobre) ?? []), pessoa.id])
-  }
-  for (const [sobre, ids] of contagem) {
-    if (ids.length < 2) continue
-    const re = new RegExp(`(?<![\\p{L}\\p{N}])${escapeReg(sobre)}(?![\\p{L}\\p{N}])`, 'gu')
-    let achado: RegExpExecArray | null
-    while ((achado = re.exec(folded))) {
+  if (ind.ambiguos.length) spans = spans.slice()
+  for (const amb of ind.ambiguos) {
+    if (amb.sobre && !folded.includes(amb.sobre)) continue
+    const idsAmb = amb.ids
+    let from = 0
+    for (;;) {
+      const achado = acharPartes(folded, [amb.sobre], from)
+      if (!achado) break
+      from = achado.end > achado.index ? achado.end : achado.index + 1
       const start = achado.index
-      const end = start + achado[0].length
+      const end = achado.end
       if (spans.some((span) => start < span.end && end > span.start)) continue
       const janela = folded.slice(Math.max(0, start - 48), start)
-      const comNome = (trecho: string) => ids.filter((id) => {
-        const ent = porId.get(id)
-        return !!ent && tokensInterior(ent).some((tok) => new RegExp(`(?<![\\p{L}\\p{N}])${escapeReg(tok)}(?![\\p{L}\\p{N}])`, 'u').test(trecho))
+      const comNome = (trecho: string) => idsAmb.filter((id) => {
+        const res = ind.interiores.get(id)
+        return !!res && res.some((item) => trecho.includes(item.tok) && temBorda(trecho, item.tok))
       })
       const naJanela = comNome(janela)
       const naFrase = comNome(folded)
@@ -319,7 +842,7 @@ export function idsNaFrase(frase: string, ctx: RecorteVerificacao, anteriores?: 
       if (naJanela.length === 1) escolhido = naJanela[0]
       else if (naFrase.length === 1) escolhido = naFrase[0]
       else if (anteriores) {
-        const herdados = ids.filter((id) => anteriores.has(id))
+        const herdados = idsAmb.filter((id) => anteriores.has(id))
         if (herdados.length === 1) escolhido = herdados[0]
       }
       if (escolhido) spans.push({ start, end, id: escolhido })
@@ -330,6 +853,11 @@ export function idsNaFrase(frase: string, ctx: RecorteVerificacao, anteriores?: 
     if (span.candidatos && span.candidatos.length >= 2) continue
     if (span.id && !ids.includes(span.id)) ids.push(span.id)
   }
+  if (!porFrase) {
+    porFrase = new Map()
+    lembrarMap(ind.ids, frase, porFrase, 2000)
+  }
+  porFrase.set(antKey, ids)
   return ids
 }
 
@@ -437,7 +965,7 @@ export function citacoesForaDasAspas(texto: string): string {
 }
 
 function relacoesNorm(ctx: RecorteVerificacao): RelacaoRecorte[] {
-  return (ctx.relacoes ?? []).filter((rel) => rel && (rel.origem || rel.destino))
+  return indiceDe(ctx).rels
 }
 
 function relacaoDireta(a: string, b: string, rels: RelacaoRecorte[]): boolean {
@@ -452,12 +980,11 @@ function ligados(a: string, b: string, _ctx: RecorteVerificacao, rels: RelacaoRe
 /** «sem passar por X» / «não passa por X» nomeia o intermediário para negá-lo. */
 function caminhoNegado(frase: string | undefined, id: string, ctx: RecorteVerificacao): boolean {
   if (!frase) return false
-  const ent = entidadesDoRecorte(ctx).find((item) => item.id === id)
-  if (!ent?.folded) return false
-  const f = foldPreserve(frase)
-  const nome = padraoPalavras(ent.folded)
-  const re = new RegExp(`(?:sem\\s+passar\\s+por|nao\\s+passa(?:r)?\\s+por|nao\\s+por)\\s+(?:o|a|os|as)?\\s*${nome}(?![\\p{L}\\p{N}])`, 'u')
-  return re.test(f)
+  const item = indiceDe(ctx).caminho.get(id)
+  if (!item) return false
+  const folded = foldPreserve(frase)
+  if (item.agulha && !folded.includes(item.agulha)) return false
+  return usarRe(item).test(folded)
 }
 
 function viaIntermediario(a: string, b: string, ids: string[], ctx: RecorteVerificacao, rels: RelacaoRecorte[], frase?: string): boolean {
@@ -538,6 +1065,7 @@ function sujeitoPressupoeVinculo(f: string): boolean {
 /** Presente, passado e futuro. O acento já saiu em foldPreserve («financiará» → financiara). */
 const VERBO_LIG = 'financia(?:riam|ria|rao|ram|ra|m)?|financiou|liga(?:ram|rao|ra|m)?|ligou|ligaram|controla(?:ram|ria|ra|m)?|controlou|controlaram|paga(?:rao|ram|ra|m)?|pagou|pagaram|repassa(?:ram|ra|m)?|repassou|repassaram|integra(?:ram|ra|m)?|integrou|integraram|coordena(?:ram|ra|m)?|coordenou|coordenaram|apoia(?:ram|ra|m)?|apoiou|apoiaram|doa(?:rao|ram|ra|m)?|doou|doaram|comanda(?:ram|ra|m)?|comandou|comandaram|fundou|fundaram'
 const RE_VERBO_LIG = new RegExp(`\\b(?:${VERBO_LIG})\\b`)
+const RE_VERBO_LIG_INICIO = new RegExp(`^(?:${VERBO_LIG})\\b`)
 const RE_VERBO_LIG_NEGADO = new RegExp(`\\bnao\\s+(?:${VERBO_LIG}|passa\\s+por|prova|documenta|mostra|estabelece|registra)\\b`, 'g')
 const RE_E_VERBO = new RegExp(`^\\s+e\\s+(?=(?:${VERBO_LIG})\\b)`)
 
@@ -646,25 +1174,25 @@ export function fraseNegaLigacao(frase: string): boolean {
 
 function verboDeLigacaoNoInicio(oracao: string): boolean {
   const f = foldPreserve(oracao).replace(/^[^\p{L}]+/u, '').replace(/^(?:e|mas|sim)\s+/, '')
-  return new RegExp(`^(?:${VERBO_LIG})\\b`).test(f)
+  return RE_VERBO_LIG_INICIO.test(f)
 }
 
 /** Primeira pessoa (ou primeiro nome) da oração, para o predicado coordenado sem sujeito. */
 function sujeitoDaOracao(oracao: string, ctx: RecorteVerificacao): string | null {
   const ids = idsNaFrase(oracao, ctx)
   if (!ids.length) return null
-  const ents = entidadesDoRecorte(ctx).filter((ent) => ids.includes(ent.id))
+  const ind = indiceDe(ctx)
+  const ents = ind.ents.filter((ent) => ids.includes(ent.id))
   const pessoas = ents.filter((ent) => ehPessoa(ent))
   const pool = pessoas.length ? pessoas : ents
   const f = foldPreserve(oracao)
-  const particulas = new Set(['de', 'da', 'do', 'das', 'dos', 'e', 'y', 'di', 'du', 'von', 'van', 'del', 'para', 'com'])
   let melhor: { id: string; pos: number } | null = null
   for (const ent of pool) {
-    const tokens = new Set(ent.folded.split(/\s+/).map((t) => t.replace(/[^\p{L}\p{N}]/gu, '')).filter((t) => t.length >= 3 && !particulas.has(t)))
-    const sobre = sobrenome(ent)
-    if (sobre) tokens.add(sobre)
-    for (const tok of tokens) {
-      const pos = f.search(new RegExp(`(?<![\\p{L}\\p{N}])${escapeReg(tok)}(?![\\p{L}\\p{N}])`, 'u'))
+    const res = ind.busca.get(ent.id)
+    if (!res) continue
+    for (const item of res) {
+      if (!f.includes(item.tok)) continue
+      const pos = f.search(usarTok(item, 'u'))
       if (pos >= 0 && (!melhor || pos < melhor.pos)) melhor = { id: ent.id, pos }
     }
   }
@@ -702,6 +1230,7 @@ function extremoMencionado(rel: RelacaoRecorte, mencionados: Set<string>): boole
 
 function violacaoFamilia(frase: string, mencionados: string[], ctx: RecorteVerificacao, rels: RelacaoRecorte[]): ViolacaoLigacao | null {
   const folded = foldPreserve(frase)
+  if (!folded.includes('familia') && !folded.includes('ramo') && !/\bcla\b/.test(folded)) return null
   if (/\bramo\s+(?:[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*\s+){1,4}da\s+familia\b/u.test(folded)) {
     return { frase, motivo: 'ramo da família', pares: [] }
   }
@@ -722,21 +1251,18 @@ function violacaoFamilia(frase: string, mencionados: string[], ctx: RecorteVerif
 function violacaoSobrenomeAmbiguo(frase: string, ids: string[], ctx: RecorteVerificacao, rels: RelacaoRecorte[]): ViolacaoLigacao | null {
   if (fraseNegaLigacao(frase)) return null
   const folded = foldPreserve(frase)
-  const pessoas = entidadesDoRecorte(ctx).filter(ehPessoa)
-  const contagem = new Map<string, string[]>()
-  for (const pessoa of pessoas) {
-    const sobre = sobrenome(pessoa)
-    if (!sobre) continue
-    contagem.set(sobre, [...(contagem.get(sobre) ?? []), pessoa.id])
-  }
+  const ind = indiceDe(ctx)
   const spans = spansDe(frase, ctx)
-  for (const [sobre, candidatos] of contagem) {
+  for (const [sobre, candidatos] of ind.contagem) {
     if (new Set(candidatos).size < 2) continue
-    const re = new RegExp(`(?<![\\p{L}\\p{N}])${escapeReg(sobre)}(?![\\p{L}\\p{N}])`, 'gu')
-    let achado: RegExpExecArray | null
-    while ((achado = re.exec(folded))) {
+    if (!folded.includes(sobre)) continue
+    let from = 0
+    for (;;) {
+      const achado = acharPartes(folded, [sobre], from)
+      if (!achado) break
+      from = achado.end > achado.index ? achado.end : achado.index + 1
       const start = achado.index
-      const end = start + achado[0].length
+      const end = achado.end
       if (spans.some((span) => start < span.end && end > span.start)) continue
       if (ids.some((id) => candidatos.includes(id))) continue
       const outros = ids.filter((id) => !candidatos.includes(id))
@@ -764,21 +1290,28 @@ const PISTAS_LUGAR: Array<{ re: RegExp; fragmentos: string[] }> = [
 const ANAFORA_DECISAO = /\b(?:ess[ae]s|est[ae]s|aquel[ae]s|tais)\s+(?:decisoes|medidas|resolucoes|deliberacoes|registros|cotas|partidos|paises|atos)\b/
 
 function alvosPorToken(frase: string, ids: string[], ctx: RecorteVerificacao): Map<string, string[]> {
+  const ind = indiceDe(ctx)
   const folded = foldPreserve(frase)
   const spans = spansDe(frase, ctx)
   const coberto = (start: number, end: number) => spans.some((span) => start < span.end && end > span.start)
   const grupos = new Map<string, string[]>()
-  for (const ent of entidadesDoRecorte(ctx)) {
+  for (const ent of ind.ents) {
     if (ids.includes(ent.id)) continue
-    const tokens = ent.folded.split(/\s+/).map((t) => t.replace(/[^\p{L}\p{N}]/gu, '')).filter((t) => t.length >= 5 && !TOKEN_PARADA.has(t))
-    for (const tok of tokens) {
-      const re = new RegExp(`(?<![\\p{L}\\p{N}])${escapeReg(tok)}(?![\\p{L}\\p{N}])`, 'gu')
-      let achado: RegExpExecArray | null
-      while ((achado = re.exec(folded))) {
-        if (coberto(achado.index, achado.index + achado[0].length)) continue
-        const lista = grupos.get(tok) ?? []
+    const tokens = ind.alvos.get(ent.id)
+    if (!tokens) continue
+    for (const item of tokens) {
+      if (!folded.includes(item.tok)) continue
+      let from = 0
+      for (;;) {
+        const achado = acharPartes(folded, [item.tok], from)
+        if (!achado) break
+        if (coberto(achado.index, achado.end)) {
+          from = achado.end > achado.index ? achado.end : achado.index + 1
+          continue
+        }
+        const lista = grupos.get(item.tok) ?? []
         if (!lista.includes(ent.id)) lista.push(ent.id)
-        grupos.set(tok, lista)
+        grupos.set(item.tok, lista)
         break
       }
     }
@@ -894,10 +1427,11 @@ function violacaoGrupo(frase: string, ids: string[], ctx: RecorteVerificacao, re
   }
   const conduta = /\b(?:decidiu|decidiram|decide|decidem|financiou|financiaram|financia|financiam|controla|controlam|controlou|controlaram|comanda|comandam|comandou|comandaram|pagou|pagaram|doou|doaram|comprou|compraram|mandou|mandaram|ordenou|ordenaram|determinou|determinaram|criou|criaram|fundou|fundaram)\b/.test(f)
   if (!conduta) return null
-  for (const fam of entidadesDoRecorte(ctx).filter(ehFamilia)) {
-    const nome = escapeReg(fam.folded)
-    const sujeito = new RegExp(`(?<![\\p{L}\\p{N}])(?:os|a familia|o cla) ${nome}(?![\\p{L}\\p{N}])`, 'u').test(f)
-    if (!sujeito) continue
+  const ind = indiceDe(ctx)
+  for (const fam of ind.ents) {
+    if (!ehFamilia(fam)) continue
+    const sujeito = ind.grupo.get(fam.id)
+    if (!sujeito || (sujeito.agulha && !f.includes(sujeito.agulha)) || !usarRe(sujeito).test(f)) continue
     const outras = ids.filter((id) => id !== fam.id)
     const ok = outras.some((id) => parPermitido(fam.id, id, [fam.id, ...outras], ctx, rels, frase))
     if (!ok) return { frase, motivo: 'grupo sem relação no recorte', pares: outras.map((id) => [fam.id, id]) }
@@ -928,6 +1462,15 @@ function paresAmbiguos(spans: Span[], ids: string[], ctx: RecorteVerificacao, re
 }
 
 export function verificarLigacoes(texto: string, ctx: RecorteVerificacao): ResultadoLigacoes {
+  const mapa = mapaLigacoes(ctx)
+  const hit = mapa.get(texto)
+  if (hit) return hit
+  const resultado = ligacoesSemCache(texto, ctx)
+  lembrarMap(mapa, texto, resultado, 400)
+  return resultado
+}
+
+function ligacoesSemCache(texto: string, ctx: RecorteVerificacao): ResultadoLigacoes {
   const rels = relacoesNorm(ctx)
   const fontes = new Set((ctx.fontes ?? []).map((fonte) => fonte?.id).filter((id): id is string => !!id))
   const violacoes: ViolacaoLigacao[] = []
@@ -1026,6 +1569,8 @@ export function verificarOrtografia(texto: string): string[] {
 
 /** «Sãas»/«nãa» não existem; «irmãs», «mãos» e «cidadãos» ficam. */
 export function corrigirTildeSolto(texto: string): string {
+  if (!texto.includes('ã') && !texto.includes('Ã')) return texto
+  if (!texto.toLowerCase().includes('ãa')) return texto
   return texto
     .replace(/(?<![\p{L}\p{N}])(\p{L}*)ãas(?![\p{L}\p{N}])/gu, '$1ão as')
     .replace(/(?<![\p{L}\p{N}])(\p{L}*)ãa(?![\p{L}\p{N}])/gu, '$1ão a')
