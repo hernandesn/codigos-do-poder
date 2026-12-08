@@ -169,9 +169,9 @@ Deno.test('campo errado vai para o conjunto do recorte e o prefixo não veta', (
   const sanitized = sanitizeAnswer(infer.raw, ctx)
   assert(!sanitized.removed, 'fonte do recorte não é mais removida')
   const base = sanitized.answer.blocos[0]
-  // R2 (prosa corrida): inferência vira parágrafo com as relações-base e suas fontes.
-  assert(base.tipo === 'documentado', 'inferência vira parágrafo')
-  eq(JSON.stringify(base.relacoes), JSON.stringify(['E219']), 'relação da base vira citação')
+  // Inferência preserva sua classificação e as referências válidas.
+  assert(base.tipo === 'inferencia', 'inferência permanece inferência')
+  eq(JSON.stringify(base.base), JSON.stringify(['golpe64', 'E219']), 'relação continua na base da inferência')
   eq(JSON.stringify(sanitized.answer.fontes), JSON.stringify(['B10']), 'fonte da base vira fonte citada no topo')
 
   const caso = normalizeCitations({
@@ -232,7 +232,7 @@ Deno.test('F1b: correção de campo determinística só com ids do recorte', () 
   const infOut = sanitizeAnswer(inf.raw, ctx)
   assert(infOut.removed, 'B99 continua removido pelo sanitize')
   const ib = infOut.answer.blocos[0]
-  eq(ib.tipo === 'documentado' ? JSON.stringify(ib.relacoes) : '', JSON.stringify(['E219']), 'R2: só a relação do recorte vira citação')
+  eq(ib.tipo === 'inferencia' ? JSON.stringify(ib.base) : '', JSON.stringify(['E219']), 'só a relação do recorte permanece na base')
 })
 
 Deno.test('id inventado ou parcial continua removido', () => {
@@ -412,7 +412,7 @@ Deno.test('prompt pede id puro e a frase de lacuna sem crescer mais de 15%', () 
     assert(prompt.includes('só quando o recorte não sustenta nenhum dos temas'), 'sem_base preservado')
     assert(prompt.includes('sem_base true só com blocos vazios'), 'F1c(b): sem_base só com blocos vazios')
     // R2: em_aberto é a pergunta final provocativa; sem frase de lacuna; caminho indireto continua não sendo direto.
-    assert(prompt.includes('em_aberto: uma pergunta final provocativa'), 'F1c(b): em_aberto no prompt')
+    assert(prompt.includes('em_aberto: null. Termine em O que não está provado'), 'sem pergunta no contrato visível')
     assert(/caminho por intermediário|intermediário não é ligação direta/i.test(prompt), 'indireto não é direto')
   }
   assert(!JSON.stringify(RESPOSTA_JSON_SCHEMA).includes('pattern'), 'schema sem pattern')
@@ -485,7 +485,7 @@ Deno.test('streamPrepared normaliza antes do sanitize e manda lacunas ao modelo'
   const data = final.data as ChatFinal
   const doc = data.blocos[0]
   assert(doc.tipo === 'documentado', 'documentado')
-  eq(doc.texto, 'A documentação cita o golpe.\n\nQue documento detalharia a relação entre Golpe de 1964 e IPES?', 'texto do modelo e pergunta do código')
+  eq(doc.texto, 'A documentação cita o golpe.', 'texto do modelo sem pergunta do código')
   eq(JSON.stringify(doc.entidades), JSON.stringify(['golpe64']), 'id:golpe64 virou golpe64')
   eq(JSON.stringify(doc.relacoes), JSON.stringify(['E219']), 'relação saiu de entidades')
   eq(JSON.stringify(doc.fontes), JSON.stringify(['B10']), 'fonte saiu de entidades')

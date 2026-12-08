@@ -250,8 +250,8 @@ Deno.test('6 apelidos [n] no prompt e tradução n/#n/campo errado', () => {
   }
   const prompt = buildSystemPrompt('basico', ctx)
   assert(prompt.includes('[1]'), 'apelido no prompt')
-  assert(prompt.includes('Cite só "[n]".'), 'instrução de apelido')
-  assert(prompt.includes('Não ponha ids no texto.'), 'instrução de ids no texto')
+  assert(prompt.includes('Campos estruturais: só apelidos "[n]".'), 'instrução de apelido')
+  assert(prompt.includes('Não ponha ids internos no texto.'), 'instrução de ids no texto')
   proibido(prompt, ['zz_alpha', 'zz_rel_01', 'zz_fonte_01'])
   const { idPorNumero } = apelidarRecorte(ctx)
   const bruto = {
@@ -419,7 +419,7 @@ Deno.test('troca de id cru é uma passada só', () => {
   eq(ocultarIdsVisiveis('bb_inner sozinho', ctx), 'Nome Interno sozinho', 'o id interno ainda sai do texto original')
 })
 
-Deno.test('9 em_aberto fecha o último bloco em parágrafo próprio', async () => {
+Deno.test('9 em_aberto não é anexado ao último bloco', async () => {
   const store = createMemoryDb({ clock: CLOCK })
   const prepared = await preparar(store, 'Quais as conexões documentadas de Mauá e suas fontes?', ['maua'])
   const fluxo = await fluir(store, prepared, JSON.stringify({
@@ -441,7 +441,7 @@ Deno.test('9 em_aberto fecha o último bloco em parágrafo próprio', async () =
   const final = finalOf(fluxo.emitted)
   const ultimo = final.blocos.at(-1)
   assert(ultimo, 'último bloco')
-  assert(ultimo.texto.includes('\n\nQue documento detalharia o papel de Mauá?'), 'parágrafo próprio, pergunta do código')
+  assert(!ultimo.texto.includes('\n\nQue documento detalharia o papel de Mauá?'), 'sem pergunta do código')
   assert(!ultimo.texto.includes('novo. Que documento'), 'não fica na mesma frase')
   assert(!ultimo.texto.includes('deixa em aberto'), 'em_aberto do modelo não entra')
 })

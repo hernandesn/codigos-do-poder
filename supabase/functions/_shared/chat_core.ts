@@ -4,7 +4,7 @@
 import { isPautaRequest, isIllegalPressure, pautaSearchQuery, expandPautaContext, buildPautaAnswer, publicChatText, publicLocator, publicAccessNote, safePublicClaim, sanitizePublicContext, sanitizePublicFonte, isInternalSource, namesCitingFonte, type PautaPlan } from './pauta.ts'
 export { isPautaRequest, isIllegalPressure, pautaSearchQuery } from './pauta.ts'
 
-import { normalizeCitations } from './citation_ids.ts'
+import { idKind, normalizeCitations } from './citation_ids.ts'
 import { lacunasEntreRaizes, mesmaFamilia, type LacunaEntreRaizes } from './lacunas.ts'
 
 export const CHAT_CREDITS = { basico: 1, avancado: 8 } as const
@@ -51,12 +51,10 @@ export const CHAT_COST_ESTIMATE_USD = {
 } as const
 /** Duas chamadas no máximo, em qualquer retry (HTTP 429, qualidade, blocos, ids, Básico curto). A reserva cobre as duas. */
 export const CHAT_MAX_ATTEMPTS = 2
-/** Teto de ids por parágrafo no texto público. */
+/** Limite legado para bases curtas de inferência; a narrativa agrega os ids validados. */
 export const MAX_IDS_BLOCO = 5
-/** Teto duro de palavras do Básico (o prompt pede 450–700); corta parágrafos do meio, nunca o veredito. */
-export const CHAT_MAX_WORDS = { basico: 1000 } as const
-/** Protótipo: no caminho sem pauta, inferência vira parágrafo com as fontes das relações-base. */
-export const PROSA_CORRIDA = { ativo: true }
+/** Corpo narrativo: 180–300 palavras; lacunas à parte. Preserva abertura, fecho e lacunas. */
+export const CHAT_MAX_WORDS = { basico: 300, avancado: 300 } as const
 /** Envelope dos dois papéis e do template dos modelos textuais fixos DeepSeek/GLM.
  * 4096 tokens excede os delimitadores de duas mensagens e a instrução de JSON.
  * O schema completo também entra nos bytes abaixo. Não há ferramentas, mídia,
@@ -741,7 +739,7 @@ export const RESPOSTA_JSON_SCHEMA = {
       items: { oneOf: [BLOCO_DOCUMENTADO_SCHEMA, BLOCO_INFERENCIA_SCHEMA] },
     },
     sem_base: { type: 'boolean', description: 'true só com blocos vazios.' },
-    em_aberto: { type: ['string', 'null'], description: 'Pergunta em aberto que fecha a resposta.' },
+    em_aberto: { type: ['string', 'null'], description: 'Reservado para compatibilidade; use null, sem pergunta final visível.' },
   },
 } as const
 
@@ -775,7 +773,11 @@ export function normalizeQuery(input: string): string {
   return input.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().trim()
 }
 
+const SAUDACOES = ['ola', 'oi', 'oie', 'opa', 'hello', 'hi', 'hey', 'bom dia', 'boa tarde', 'boa noite', 'good morning', 'good afternoon', 'good evening', 'good night', 'boa madrugada', 'alo', 'salve']
+const TOKENS_SAUDACAO = SAUDACOES.flatMap((frase) => frase.split(' '))
+
 const CONTEXT_QUERY_STOPWORDS = new Set([
+  ...TOKENS_SAUDACAO,
   'que', 'quem', 'qual', 'quais', 'o', 'a', 'os', 'as', 'um', 'uma',
   'de', 'da', 'do', 'das', 'dos', 'e', 'em', 'no', 'na', 'nos', 'nas',
   'entre', 'sobre', 'fale', 'falar', 'me', 'conte', 'relacao', 'relacoes',
@@ -906,6 +908,7 @@ function raizNomeadaPorAno(nome: string, mensagem: string): boolean {
 }
 
 const PRIMEIRA_PALAVRA_COMUM = new Set([
+  ...TOKENS_SAUDACAO,
   'o', 'a', 'os', 'as', 'qual', 'quais', 'quem', 'que', 'existe', 'me', 'pq', 'por',
   'como', 'quando', 'onde', 'em', 'no', 'na',
 ])
@@ -914,6 +917,7 @@ const CABECA_GENERICA = new Set(['operacao', 'familia', 'casa', 'caso', 'jornal'
 const ROMANO = /^(?:i{1,3}|iv|vi{0,3}|ix|xi{0,3}|xiv|xv|xvi{0,3}|xix|xx)$/
 // Abertura de pedido. Não é nome próprio no início da frase nem depois de vírgula/ponto.
 const LOCUCAO_COMANDO = [
+  ...SAUDACOES,
   'me diga', 'me conte', 'me fala', 'me fale',
   'quem e', 'quem foi', 'quem era',
   'o que foi', 'o que e', 'o que',
@@ -922,6 +926,7 @@ const LOCUCAO_COMANDO = [
 ]
 // Minúsculas comuns que não são nome. Um token fora desta lista só entra se a raiz confirmar.
 const NAO_CONFIRMA = new Set([
+  ...TOKENS_SAUDACAO,
   'fale', 'fala', 'falar', 'diga', 'dizer', 'explique', 'explicar', 'conte', 'contar',
   'liste', 'listar', 'mostre', 'mostrar', 'resuma', 'resumir', 'descreva', 'descrever',
   'compare', 'comparar', 'apresente', 'apresentar', 'passe', 'passa', 'passar', 'sugira',
@@ -1200,6 +1205,14 @@ export function apelidarRecorte(context: ChatContextPayload): ApelidoRecorte {
     }
     return `[${numero}]`
   })
+  // Os campos estruturais continuam usando apelidos. A citação pública da fonte é explícita.
+  if (clone && typeof clone === 'object') {
+    for (const fonte of (clone as ChatContextPayload).fontes ?? []) {
+      const numero = fonte.id.match(/^\[(\d+)\]$/)?.[1]
+      const real = numero ? idPorNumero[numero] : ''
+      if (real && idKind(real) === 'fonte') Object.assign(fonte, { citacao: `[${real}]` })
+    }
+  }
   let json = JSON.stringify(clone)
   if (json.length > CHAT_CONTEXT_JSON_MAX && clone && typeof clone === 'object') {
     for (const max of [120, 80, 40, 20]) {
@@ -1648,11 +1661,26 @@ export function sanitizarAusentes(nomes: readonly string[]): string[] {
   const out: string[] = []
   for (const nome of nomes) {
     const limpo = nome.normalize('NFKC').replace(/[^\p{L}\p{N} &-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 60)
-    if (!limpo || out.includes(limpo)) continue
+    if (!limpo || SAUDACOES.includes(foldName(limpo)) || out.includes(limpo)) continue
     out.push(limpo)
     if (out.length >= 3) break
   }
   return out
+}
+
+/** Filtra frases preservando citações literais, nomes protegidos e espaçamento quando nada cai. */
+function filtrarFrasesDoParagrafo(texto: string, ctx: ChatContextPayload | undefined, manter: (f: string) => boolean): string {
+  const mascaras: string[] = []
+  const frases = frasesDe(protegerTrechos(texto, ctx, mascaras))
+  const kept = frases.filter((f) => manter(restaurarTrechos(f, mascaras).trim()))
+  if (kept.length === frases.length) return texto
+  return kept.map((f) => restaurarTrechos(f, mascaras).trim()).join(' ')
+}
+
+function ausenciaDeSaudacao(frase: string): boolean {
+  const f = foldName(frase)
+  const nome = f.match(/^(?:o nome |a saudacao )?(.+?) nao (?:esta|estao|consta|constam) (?:na base(?: do atlas)?|no atlas)$/)?.[1]
+  return !!nome && SAUDACOES.includes(nome)
 }
 
 export function fraseAusentes(nomes: readonly string[]): string {
@@ -1668,16 +1696,15 @@ export function mensagemForaDaBase(ausentes: readonly string[]): string {
 }
 
 export function buildSystemPrompt(modelo: Modelo, context: ChatContextPayload, pauta = false, ausentes: readonly string[] = []): string {
-  const limite = pauta ? 'Pauta compacta: 3 temas, 1 frase por campo; uma única pergunta de aprofundamento em em_aberto, só ao final.' : modelo === 'basico'
-    ? 'Entre 450 e 700 palavras no total.'
-    : 'Entre 700 e 1100 palavras no total.'
+  const limite = pauta ? 'Pauta compacta: 3 temas, 1 frase por campo; em_aberto: null.'
+    : 'Entre 180 e 300 palavras no corpo do texto, mais o bloco final de lacunas; nunca invente para atingir tamanho.'
   const faltam = sanitizarAusentes(ausentes)
   const extras = [
-    'Cite só "[n]".',
-    'Não ponha ids no texto.',
+    'Campos estruturais: só apelidos "[n]". Texto: citações públicas obrigatórias do campo citacao da fonte, como [SO05] ou [BP02], logo após nome, número, data ou afirmação sustentada. Nunca invente citação.',
+    'Não ponha ids internos no texto. Preserve as citações públicas de fontes.',
   ]
   if (faltam.length) {
-    extras.push(`Nomes da pergunta sem registro na base: ${faltam.join(', ')}. Diga literalmente '${fraseAusentes(faltam)}' em bloco hipotese (nunca documentado) e não invente nada sobre eles. Resuma o que a base tem sobre o outro nome no Brasil.`)
+    extras.push(`Nomes da pergunta sem registro na base: ${faltam.join(', ')}. Diga literalmente '${fraseAusentes(faltam)}' no bloco final inferencia (nunca documentado) e não invente nada sobre eles. Resuma o que a base tem sobre o outro nome no Brasil.`)
   }
   const estilo = pauta ? [
     'Responda em português do Brasil, só com o recorte do Atlas.',
@@ -1688,31 +1715,30 @@ export function buildSystemPrompt(modelo: Modelo, context: ChatContextPayload, p
   ] : [
     'Você é o promotor e jornalista de denúncia do Atlas Códigos do Poder. Escreva só em português do Brasil, sem caracteres de outros alfabetos e sem palavras em inglês. Acusa com os fatos.',
     'Um JSON no schema pedido. Sem markdown.',
-    'Formato: 5 a 8 blocos de 3 a 6 frases. Fatos do recorte usam bloco documentado { tipo, texto, entidades, relacoes, fontes } (até 5 relações e 5 fontes, sem repetir ids); lacuna de cobertura usa bloco hipotese, nunca documentado.',
-    'Voz de denúncia: verbos fortes (controlou, capturou, comprou, impôs, lucrou, dirigiu, financiou), nomes apontados, tese e veredito.',
-    'O 1º bloco abre com uma acusação-tese forte. Depois, ordem cronológica, com datas, valores e cargos. Fique no tema exato da pergunta; não puxe outros temas do recorte (doações, outros países, outras famílias) se a pergunta não pedir.',
-    'O ÚLTIMO bloco começa com "O que liga tudo:" e dá o veredito da tese em 3 a 5 frases. Nada depois dele além da pergunta em em_aberto. Não escreva parágrafo sobre as fontes ou sobre o que falta pesquisar.',
-    'em_aberto: uma pergunta final provocativa, que aponta o próximo alvo da investigação.',
-    'TRAVA LEGAL (inegociável): toda acusação vem como tese, com marca explícita na própria frase: "tudo indica", "o padrão denuncia", "a hipótese é", "isso sugere". Nunca afirme crime, corrupção, suborno, propina, fraude, lavagem ou ato ilícito como fato; não use essas palavras. Pessoa viva (nota "pessoa viva", ou sem morte registrada no recorte) não é acusada de nada, nem em hipótese: dela só os fatos do recorte. O alvo das teses é o poder, o dinheiro, as famílias como grupo e as instituições.',
-    'Fato só do recorte: nomes, datas, valores, cargos e o sentido de cada relação exatamente como estão. Datas como na relação ("em 2007" não vira "desde 2007"). Nunca invente fato para sustentar a tese (cidade, sede, valor, participação acionária, controle, cargo ou decisão que nenhuma relação diz). Contrato não é participação acionária; conselheiro não é dono.',
-    'Ausência no recorte não é prova de inexistência: nunca afirme que não há vínculo ou que circula sem lastro; se a base ainda não cobre o ponto pedido, diga isso em bloco hipotese e complemente com o que houver.',
-    'Nada de superlativo ou dado de fora ("a família mais rica", "o maior banco", sede, cidade). "Quem pagou a conta", "quem lucrou" e "quem mandou" exigem marca de tese na frase.',
-    'Não chame ninguém de membro, parente ou representante de uma família sem relação no recorte que diga isso (conselheiro de empresa com o nome da família não é da família). Não chame caminho por intermediários de vínculo direto: diga por quem passa.',
-    'Fundação, missão, banco ou empresa que leva o nome de uma família, ou que o recorte liga a ela, é a família agindo: trate como ligada. Nunca diga que falta ligação entre X e algo que leva o nome de X.',
-    'pontes_entre_raizes traz caminhos documentados entre os temas: esse caminho é a ligação. Conte cada elo com o verbo do tipo e respeite a seta.',
-    'Cargo em conselho se descreve exato: qual conselho, de qual entidade e em qual ano. Só use "hoje", "até hoje" ou "atualmente" se a relação tiver data de 2025 ou 2026. Calcule intervalos a partir dos anos reais. Nada de superlativo sem número no recorte. ' +
-    'A associação Itaú–Unibanco de 2008 não é compra nem absorção de um pelo outro; conselho de 2007 não é presença atual. ' +
-    'Cargo em conselho não é controle de ações nem de voto: só diga que alguém ou algum grupo controla, detém ou vota se a relação disser exatamente isso. A pergunta final só liga nomes que o recorte liga; nunca insinue controle, comando ou financiamento entre entidades sem relação no recorte. ' +
-    'A pergunta final só pergunta por uma ligação ou relação que o recorte sustenta, em aberto, sem afirmar fato novo. Não insinue ocultação, culpa, conhecimento prévio de fraude nem quem sabia sobre pessoas ou famílias nomeadas. Não afirme o que alguém nunca fez. ' +
-    'Não escreva os rótulos destas instruções ("acusação-tese", "veredito da tese", "tese:"), nem palavras como elo, ponte ou seta. Atribua cada pessoa só à instituição que a relação diz (quem é do Itaú não vira do Unibanco, e vice-versa). Revise a ortografia: nenhuma palavra inventada ou com acento errado.',
-    'A pergunta final pede só um documento ou detalhe que falta sobre uma relação já citada; nunca sugere ocultação, motivo escondido, contrato, lucro ou culpa.',
-    'O parágrafo "O que liga tudo" só junta relações já citadas acima; não cria ligação nova entre entidades.',
+    'Reportagem: um único bloco documentado { tipo, texto, entidades, relacoes, fontes }, com parágrafos internos.',
+    'Lacunas: no máximo um bloco final inferencia { tipo, texto, base, justificativa }: "O que não está provado", 1–3 linhas afirmativas. Externos aqui, rotulados como não verificados.',
+    'Gancho: primeira frase com personagem grande e ato mais forte: entrou, pagou, ocupou. Não abrir com data ou instituição como relatório. Primeiro parágrafo termina com número ou data e citação. Sem saudação.',
+    'Personagens: dois ou três no máximo: quem paga, quem recebe, quem decide. Nenhum parágrafo sem personagem. Desejo só como fato quando a fonte disser; senão, só no fechamento com tudo indica.',
+    'Tensão: anunciado vs executado, as duas pontas lado a lado, com o número mais forte. Sem choque documentado, não fabrique contradição.',
+    'Fechamento específico com e daí?: última frase afirmativa sobre o que muda para o Brasil, com no máximo um tudo indica. Sem repetir o gancho, pergunta ou fórmula de outra resposta. Só relações já citadas; nunca crie ligação. Sem listas, títulos internos ou rótulos de certeza.',
+    'Voz incisiva: financiou, dirigiu, controlou, impôs, só quando sustentados. Frases encadeadas de 15–30 palavras.',
+    'Toda afirmação factual no indicativo, com [SOxx], [BPxx] ou id público do recorte logo após número, data ou nome. Leitura só no fechamento. Toda ressalva e autocrítica de método vai depois dele, em O que não está provado, 1–3 linhas afirmativas. Preserve qualificações contábeis.',
+    'Não use as fórmulas "o contraste está em", "conforme as fontes", "a literatura atribui", "A hipótese é", "O padrão denuncia", "Quem pagou a conta", "quem lucrou", "quem mandou", "Siga o dinheiro", "O que liga tudo:", "acusação-tese", "veredito da tese", a palavra "tese" nem o fechamento "Quer saber mais?".',
+    'TRAVA LEGAL (inegociável): crime, corrupção ou ilegalidade sem fonte nunca é fato. Pessoa viva (ou sem morte registrada) não é acusada de nada, nem em hipótese: dela só fatos do recorte. O alvo da leitura acusatória é poder, dinheiro, famílias como grupo e instituições, sempre com verbo de hipótese.',
+    'Só fatos do recorte: nomes, datas, valores, cargos e direção exatos. "Em" não vira "desde". Nunca invente dado, decisão ou conexão. Contrato não é participação acionária; conselheiro não é dono.',
+    'Não some nem equipare moedas ou registros distintos sem conciliação explícita. Dólares e reais, grant e receita por competência: conciliação ausente no bloco final. Rubrica não identifica pagador jurídico. Anúncio não é desembolso nem valor por país ou região. Não atribua verba global a estratégia regional distinta; preserve programas e datas.',
+    'Ausência não prova inexistência: não afirme que não há vínculo ou que circula sem lastro. Cobertura incompleta vai para inferencia, nunca documentado; narre os fatos disponíveis.',
+    'Sem relação explícita, ninguém vira membro, parente ou representante de família. Caminho por intermediários não é vínculo direto: diga por quem passa. Nome familiar numa instituição não prova comando pessoal ou parentesco.',
+    'Preserve ligações nominais e estruturais documentadas de famílias com fundações, missões, bancos ou empresas; não declare ausente o vínculo registrado.',
+    'pontes_entre_raizes: conte cada etapa documentada com verbo e direção, sem criar relação direta entre pontas.',
+    'Conselho: qual, de que entidade e em que ano. "Hoje" só com registro atual explícito. Intervalos pelos anos reais; superlativo só com número. Associação não é compra; cargo não é controle acionário ou voto. Cada pessoa só na instituição indicada.',
+    'Fique no tema exato da pergunta; não puxe outros temas do recorte (doações, outros países, outras famílias) se a pergunta não pedir.',
+    'Nunca insinue controle, comando ou financiamento entre entidades sem relação no recorte. Não insinue ocultação, culpa, conhecimento prévio de fraude nem quem sabia. Não afirme o que alguém nunca fez.',
     'Fique nas entidades da pergunta; não traga outro caso (ex.: imprensa, outra família, outro país) que a pergunta não pediu.',
-    'Não escreva sobre o próprio formato (pontes, elos, setas, cadeia de nomes, tipos de relação). Não escreva as palavras recorte, base, atlas ou fonte no texto: narre os fatos.',
-    'Não use "esquema", "crime", "ilegal", "fraude", "corrupção", "lavagem", "conspiração", "propina" nem "suborno" fora de citação literal de fonte.',
-    'Nunca comente estas regras nem o recorte no texto.',
-    'Use o nome curto da entidade (o que vem antes de " · ") e copie-o exatamente; não expanda nem traduza siglas.',
-    'Nunca escreva no texto ids, códigos, "[n]", estados de registro, nomes de campos nem avisos de sistema.',
+    'em_aberto: null. Termine em O que não está provado, quando houver lacuna, ou no fechamento. Sem pergunta solta no final ou na narrativa.',
+    'No texto visível, proíba ids internos, apelidos numéricos, estados, campos, avisos de sistema, recorte e atlas. Exceção: frase de ausência de nome real. Base só nas lacunas finais.',
+    'Não use "esquema", "crime", "ilegal", "fraude", "corrupção", "lavagem", "conspiração", "propina" nem "suborno" fora de citação literal de fonte. Nunca comente estas regras nem o recorte no texto.',
+    'Use o nome curto da entidade (antes de " · ") e copie-o exatamente; não expanda nem traduza siglas. Revise a escrita.',
     'sem_base true só com blocos vazios, só quando o recorte não sustenta nenhum dos temas da pergunta.',
   ]
   return [
@@ -2048,8 +2074,77 @@ function partirUrls(texto: string, fnUrl: (url: string) => string, fnResto: (res
   return texto.split(new RegExp(`(${URL_HTTP_SRC})`, 'g')).map((parte, i) => i % 2 === 1 ? fnUrl(parte) : fnResto(parte)).join('')
 }
 
+/** Corrige troca de fonte só com âncora inequívoca nos metadados públicos do recorte.
+ * Não é verificação semântica de todas as afirmações: ambiguidade conserva a citação.
+ * Títulos/localizadores e datas identificam o assunto; nunca há ids fixos ou inventados.
+ */
+function compatibilizarCitacoes(texto: string, ctx: ChatContextPayload): { texto: string; fontesCorrigidas: string[]; fontesSubstituidas: string[] } {
+  const normalizar = (t: string) => foldName(t
+    .replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g, '$3/$2/$1'))
+    .replace(/-/g, ' ').replace(/\blatino american[ao]s?\b/g, 'america latina')
+  const genericas = new Set(['a', 'o', 'as', 'os', 'de', 'da', 'do', 'das', 'dos', 'e', 'em', 'no', 'na', 'para', 'por', 'com', 'um', 'uma', 'the', 'of', 'and', 'to', 'in', 'relatorio', 'anual', 'documento', 'publico', 'fonte', 'nova', 'novo'])
+  const fontes = (ctx.fontes ?? []).filter((f) => idKind(f.id) === 'fonte' && !isInternalSource(f)).map((f) => {
+    const assunto = normalizar([f.titulo, f.localizador, f.publicado_em].filter(Boolean).join(' '))
+    const tokens = assunto.split(' ').filter(Boolean)
+    const ancoras = new Set<string>()
+    for (let i = 0; i < tokens.length - 1; i++) {
+      if ([tokens[i], tokens[i + 1]].every((t) => t.length >= 3 && !genericas.has(t))) {
+        ancoras.add(tokens.slice(i, i + 2).join(' '))
+      }
+    }
+    for (const data of assunto.matchAll(/\b\d{2} \d{2} \d{4}\b/g)) ancoras.add(data[0])
+    return { id: f.id, assunto, ancoras }
+  })
+  const donos = new Map<string, string[]>()
+  for (const f of fontes) for (const a of f.ancoras) donos.set(a, [...(donos.get(a) ?? []), f.id])
+  const corrigidas: string[] = []
+  const substituidas: string[] = []
+  const marcador = String.raw`\[[A-Z][A-Za-z0-9_-]*\d[A-Za-z0-9_-]*\]`
+  const novo = partirUrls(texto, (url) => url, (prosa) => prosa.replace(
+    new RegExp(`([^.!?;\\n\\[\\]]*)(${marcador}(?:[ \\t]*${marcador})*)`, 'g'),
+    (original: string, trecho: string, grupo: string) => {
+      // Todas as citações consecutivas apontam para o mesmo trecho factual.
+      const ids = [...grupo.matchAll(new RegExp(marcador, 'g'))].map((m) => m[0].slice(1, -1))
+      const assunto = ` ${normalizar(trecho)} `
+      const candidatas = fontes.filter((f) => [...f.ancoras].some((a) => donos.get(a)?.length === 1 && assunto.includes(` ${a} `)))
+      const ajustados = unique(ids.map((id) => {
+        if (candidatas.length !== 1 || candidatas[0].id === id || !fontes.some((f) => f.id === id)) return id
+        const correta = candidatas[0].id
+        corrigidas.push(correta)
+        substituidas.push(id)
+        return correta
+      }))
+      if (ajustados.length === ids.length && ajustados.every((id, i) => id === ids[i])) return original
+      return `${trecho}${ajustados.map((id) => `[${id}]`).join('')}`
+    },
+  ))
+  return { texto: novo, fontesCorrigidas: unique(corrigidas), fontesSubstituidas: unique(substituidas) }
+}
+
+/** Só marcadores públicos de fontes presentes são preservados; o conteúdo continua passando pela guarda. */
+function citacoesPublicas(ctx?: ChatContextPayload): Set<string> {
+  return new Set((ctx?.fontes ?? []).filter((f) => idKind(f.id) === 'fonte' && !isInternalSource(f)).map((f) => `[${f.id}]`))
+}
+
+function comCitacoesPublicas(texto: string, ctx: ChatContextPayload | undefined, fn: (t: string) => string): string {
+  const permitidas = citacoesPublicas(ctx)
+  const guardadas: string[] = []
+  const sem = texto.replace(/\[[A-Za-z0-9_-]+\]/g, (m, offset: number) => {
+    // Uma citação no meio de uma palavra não pode esconder um termo da guarda jurídica.
+    if (/\p{L}$/u.test(texto.slice(0, offset)) && /^\p{L}/u.test(texto.slice(offset + m.length))) return m
+    if (!permitidas.has(m)) return m
+    guardadas.push(m)
+    return `\u0007${guardadas.length - 1}\u0007`
+  })
+  return fn(sem).replace(/\u0007(\d+)\u0007/g, (token, i: string) => guardadas[Number(i)] ?? token)
+}
+
 /** Tira id cru e apelido "[n]" do texto visível. Entidade vira o nome antes de "·". Uma passada só. */
 export function ocultarIdsVisiveis(texto: string, ctx: ChatContextPayload): string {
+  return comCitacoesPublicas(texto, ctx, (t) => ocultarIdsSemCitacoes(t, ctx))
+}
+
+function ocultarIdsSemCitacoes(texto: string, ctx: ChatContextPayload): string {
   // Código genérico não entra em http(s). Id do recorte e [n] saem também lá dentro.
   if (new RegExp(URL_HTTP_SRC).test(texto)) {
     return partirUrls(texto, (url) => tirarIdsNaUrl(url, ctx), (resto) => ocultarIdsVisiveis(resto, ctx))
@@ -2592,7 +2687,7 @@ function protegerUrls(texto: string, fn: (semUrl: string) => string): string {
 }
 
 function casaCodigo(texto: string, ctx?: ChatContextPayload): boolean {
-  const corpo = texto.replace(/https?:\/\/\S+/g, ' ')
+  const corpo = comCitacoesPublicas(texto, ctx, (t) => t.replace(/\u0007\d+\u0007/g, '')).replace(/https?:\/\/\S+/g, ' ')
   if (new RegExp(CODIGO_FIXO_SRC, 'i').test(corpo)) return true
   const re = new RegExp(CODIGO_GENERICO_SRC, 'g')
   let achado: RegExpExecArray | null
@@ -2687,6 +2782,16 @@ export function fraseInexistencia(frase: string): boolean {
   return PADROES_INEXISTENCIA.some((re) => re.test(fora))
 }
 
+/** Marcadores de fonte não alteram o sentido de uma lacuna nem tornam texto cobrável. */
+function semMarcadoresPublicos(texto: string): string {
+  return texto.replace(/\[[A-Z][A-Za-z_-]*\d+[A-Za-z0-9_-]*\]/g, '').replace(/[ \t]+([,.;:!?])/g, '$1')
+}
+
+/** Só o título no início da linha/frase; uma menção no meio de um fato continua intacta. */
+function semTituloAusencia(texto: string): string {
+  return texto.replace(/(^|\n)[ \t]*O que n[aã]o est[aá] provado[ \t]*(?:[:.!?;–—-][ \t]*)*/gi, '$1')
+}
+
 /** Frase legítima que admite cobertura incompleta da base ou marca fonte externa. */
 export function fraseCoberturaIncompleta(frase: string): boolean {
   const f = foldName(semAspasNemUrl(frase))
@@ -2697,7 +2802,7 @@ export function fraseCoberturaIncompleta(frase: string): boolean {
 
 /** Frase que conclui ausência ou cobertura incompleta na base/recorte. */
 export function fraseConclusaoAusencia(frase: string): boolean {
-  const limpa = frase.trim()
+  const limpa = semTituloAusencia(semMarcadoresPublicos(frase)).trim()
   if (!limpa) return false
   if (fraseAusenciaExata(limpa) || fraseCoberturaIncompleta(limpa) || fraseInexistencia(limpa)) return true
   const f = foldName(semAspasNemUrl(limpa))
@@ -2709,17 +2814,19 @@ export function fraseConclusaoAusencia(frase: string): boolean {
     || /\b(?:ausencia|falta|lacuna)\s+de\s+(?:registro|cobertura|documentacao|dados|fontes|ligacao\s+direta|vinculo\s+direto)\b/.test(f)
     || /\bcobertura\s+(?:da\s+base\s+)?(?:ainda\s+)?incompleta\b/.test(f)
     || /\bnao\s+ha\s+(?:registro|cobertura|documentacao|mencao|evidencia)\s+(?:na\s+base|no\s+atlas|na\s+documentacao|no\s+recorte)\b/.test(f)
+    || /\bnao\s+(?:foi|foram)\s+(?:obtid[oa]s?|encontrad[oa]s?|verificad[oa]s?|localizad[oa]s?)\b/.test(f)
 }
 
 /** Bloco cuja afirmação declarativa é conclusão de ausência ou cobertura incompleta: nunca pode sair como documentado. */
 export function ehConclusaoDeAusencia(texto: string): boolean {
   const mascaras: string[] = []
-  const mascarado = protegerTrechos(texto, undefined, mascaras)
-  const declarativas = frasesDe(mascarado)
+  const mascarado = protegerTrechos(semTituloAusencia(semMarcadoresPublicos(texto)), undefined, mascaras)
+  const declarativas = mascarado.split(/\n+/).flatMap(frasesDe)
     .map((f) => restaurarTrechos(f, mascaras).trim())
     .filter((f) => f && !terminaEmPergunta(f))
   if (!declarativas.length) return false
-  return declarativas.every((f) => fraseConclusaoAusencia(f))
+  return declarativas.some(fraseConclusaoAusencia)
+    && declarativas.every((f) => fraseConclusaoAusencia(f) || fraseRotuloAusencia(f))
 }
 
 /** Texto exato de fraseAusentes (um nome ou «A e B» / «A, B e C»). Eco mais longo continua caindo. */
@@ -2752,6 +2859,10 @@ function limparBuracos(t: string): string {
  * quando havia código. «ficha de compromisso» e o título da fonte ficam.
  */
 function semCodigosDeFicha(t: string, ctx?: ChatContextPayload): string {
+  return comCitacoesPublicas(t, ctx, (texto) => semCodigosDeFichaSemCitacoes(texto, ctx))
+}
+
+function semCodigosDeFichaSemCitacoes(t: string, ctx?: ChatContextPayload): string {
   const mascaras: string[] = []
   const mascara = (literal: string) => {
     if (!literal || !t.includes(literal)) return
@@ -2839,6 +2950,7 @@ function filtrarProsaVisivel(texto: string, preservar = '', ctx?: ChatContextPay
     const kept = semAnaforaPendente(frases, (f) => {
       const visivel = restaurarTrechos(f, mascaras)
       const chave = foldName(visivel)
+      if (ausenciaDeSaudacao(visivel)) return true
       if (!manterPergunta && fraseInexistencia(visivel)) return true
       if (fraseAusenciaExata(visivel) || fraseCoberturaIncompleta(visivel) || (alvo && chave === alvo) || (extra && chave === extra)) return false
       if (CJK_VISIVEL.test(f)) { tirouCjk += 1; return true }
@@ -2849,8 +2961,8 @@ function filtrarProsaVisivel(texto: string, preservar = '', ctx?: ChatContextPay
     })
     if (tirouCjk) console.info(JSON.stringify({ evento: 'chat_cjk_removido', n: tirouCjk }))
     return aposRestaurar(restaurarTrechos(semCodigosDeFicha(kept.join(' ').trim(), ctx), mascaras), ctx)
-  }).filter((linha) => linha.trim())
-  return linhas.join('\n').replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+([,.;:!?])/g, '$1').trim()
+  })
+  return linhas.join('\n').replace(/\n{3,}/g, '\n\n').replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+([,.;:!?])/g, '$1').trim()
 }
 
 function ultimaPerguntaValida(blocos: readonly { texto: string }[]): string {
@@ -3017,9 +3129,12 @@ export function perguntaEstrutural(blocos: readonly { entidades?: readonly strin
   return sanearPerguntaMontada(texto, ctx)
 }
 
-/** Rótulo de ausência: não é conteúdo. Variações de «Não consta nos documentos.», «A documentação é parcial.» e fraseAusenciaExata. */
+/** Rótulo de ausência ou título automático: não é conteúdo cobrável. */
 function fraseRotuloAusencia(frase: string): boolean {
-  const limpa = frase.trim()
+  const semMarcadores = semMarcadoresPublicos(frase).trim()
+  if (/^o que nao esta provado$/.test(foldName(semMarcadores.replace(/[\p{P}\p{S}\s]+$/gu, '')))) return true
+  const limpa = semTituloAusencia(semMarcadores).trim()
+  if (!limpa) return true
   if (fraseAusenciaExata(limpa)) return true
   const f = foldName(limpa)
   if (/^nao consta(?:m)?(?: no| nos)? documentos?$/.test(f)) return true
@@ -3033,7 +3148,9 @@ function palavrasComLetras(frase: string): number {
 }
 
 function frasesDeclarativas(texto: string): string[] {
-  return frasesDe(texto).map((frase) => frase.trim()).filter((frase) => frase && !terminaEmPergunta(frase) && !fraseRotuloAusencia(frase))
+  // Título e marcadores não tornam a lacuna cobrável, mesmo no mesmo parágrafo.
+  return semTituloAusencia(semMarcadoresPublicos(texto)).split(/\n+/).flatMap(frasesDe).map((frase) => frase.trim())
+    .filter((frase) => frase && !terminaEmPergunta(frase) && !fraseRotuloAusencia(frase) && !fraseConclusaoAusencia(frase))
 }
 
 /**
@@ -3056,7 +3173,7 @@ function idsDeCodigo(ctx: ChatContextPayload): string[] {
 }
 
 function casouVazamento(texto: string, ctx?: ChatContextPayload): boolean {
-  const corpo = texto.replace(/https?:\/\/\S+/g, ' ')
+  const corpo = comCitacoesPublicas(texto, ctx, (t) => t.replace(/\u0007\d+\u0007/g, '')).replace(/https?:\/\/\S+/g, ' ')
   if (casaCodigo(corpo, ctx)) return true
   if (new RegExp(SNAKE_NOME.source).test(corpo)) return true
   if (!ctx) return false
@@ -3119,6 +3236,12 @@ function fecharAspas(t: string): string {
 }
 
 function sanearRestaurado(texto: string, ctx?: ChatContextPayload): string {
+  return comCitacoesPublicas(texto, ctx, (t) => sanearSemCitacoes(t, ctx))
+}
+
+function sanearSemCitacoes(texto: string, ctx?: ChatContextPayload): string {
+  const citacoes = citacoesPublicas(ctx)
+  texto = texto.replace(/(?<=\p{L})\[[A-Za-z0-9_-]+\](?=\p{L})/gu, (m) => citacoes.has(m) ? '' : m)
   // Código genérico não entra na URL. Id do recorte sai depois que ela volta. A aspa fecha no texto já restaurado.
   const saida = protegerUrls(texto, (semUrl) => {
     // Esconde o código inteiro para o passo de id (F14, [n], E99) não partir PR13-E006 no meio.
@@ -3282,6 +3405,26 @@ function limparPergunta(texto: string, blocos: readonly { texto: string }[], ctx
   return ultimaPerguntaValida(blocos) || filtrada
 }
 
+/** Concordância local de determinante + substantivo, sem reescrever nomes, URLs ou a frase. */
+export function corrigirConcordancia(texto: string): string {
+  const familias = [
+    ['o', 'a', 'os', 'as'], ['do', 'da', 'dos', 'das'], ['no', 'na', 'nos', 'nas'],
+    ['pelo', 'pela', 'pelos', 'pelas'], ['este', 'esta', 'estes', 'estas'], ['esse', 'essa', 'esses', 'essas'],
+  ]
+  return protegerUrls(texto, (t) => t
+    .replace(/\bSãas(?=\s+doaç(?:ão|ões)\b)/gi, 'São as')
+    .replace(/\b(o|a|os|as|do|da|dos|das|no|na|nos|nas|pelo|pela|pelos|pelas|este|esta|estes|estas|esse|essa|esses|essas)([ \t]+)(doação|doações|receita|receitas|repasse|repasses|financiamento|financiamentos)\b/gi,
+      (_m, artigo: string, espaco: string, nome: string) => {
+        const familia = familias.find((f) => f.includes(artigo.toLowerCase()))!
+        const feminino = /^(?:doaç|receita)/i.test(nome)
+        const plural = /s$/i.test(nome)
+        let novo = familia[(plural ? 2 : 0) + (feminino ? 1 : 0)]
+        if (artigo === artigo.toUpperCase()) novo = novo.toUpperCase()
+        else if (artigo[0] === artigo[0].toUpperCase()) novo = novo[0].toUpperCase() + novo.slice(1)
+        return `${novo}${espaco}${nome}`
+      }))
+}
+
 export function sanitizeAnswer(raw: unknown, ctx: ChatContextPayload): { answer: SanitizedAnswer; removed: boolean } {
   const record = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {}
   const nomesLongos = [...(ctx.raizes ?? []), ...(ctx.entidades ?? [])].map((e) => e?.nome || '').filter((n) => n.includes(' · ')).sort((a, b) => b.length - a.length)
@@ -3296,7 +3439,7 @@ export function sanitizeAnswer(raw: unknown, ctx: ChatContextPayload): { answer:
     // Deslizes de idioma só no texto do bloco/pergunta; título de fonte e URL ficam de fora.
     t = t.split(/(https?:\/\/\S+)/g).map((parte, i) => i % 2 === 1 ? parte : deslizesDeIdioma(parte, ctx)).join('')
     for (const n of nomesFixos) { const re = new RegExp(n.split(' ').map((p) => escapeReg(p).replace(/[oa]$/, '[oa]')).join(' '), 'g'); t = t.replace(re, n) }
-    return t
+    return corrigirConcordancia(t)
   }
   const semRecorte = (t: string) => t.replace(/\s*,?\s*\b(?:no|neste|deste|do|pelo) recorte\b/gi, '').replace(/\bo recorte\b/gi, 'a documentação').replace(/\brecorte\b/gi, 'documentação').replace(/\s+([,.;:?])/g, '$1')
   const semRotulosDeCampo = (t: string) => {
@@ -3428,6 +3571,7 @@ export function sanitizeAnswer(raw: unknown, ctx: ChatContextPayload): { answer:
   }
 
   const blocos: ChatBloco[] = []
+  const fontesSubstituidas = new Set<string>()
   const rawBlocos = Array.isArray(record.blocos) ? record.blocos : []
   for (const bloco of rawBlocos) {
     if (!bloco || typeof bloco !== 'object') {
@@ -3439,7 +3583,14 @@ export function sanitizeAnswer(raw: unknown, ctx: ChatContextPayload): { answer:
       removed = true
       continue
     }
-    const fontesCitadas = asStringArray(row.fontes)
+    const compativel = compatibilizarCitacoes(row.texto, ctx)
+    row.texto = compativel.texto
+    for (const id of compativel.fontesSubstituidas) fontesSubstituidas.add(id)
+    const fontesCitadas = unique([
+      ...asStringArray(row.fontes).filter((id) => !compativel.fontesSubstituidas.includes(id) || compativel.texto.includes(`[${id}]`)),
+      ...compativel.fontesCorrigidas,
+    ])
+    if (row.tipo === 'documentado') row.fontes = fontesCitadas
     // Códigos saem, inclusive dentro da citação, antes da guarda. A palavra que o corte junta («crime») cai aqui.
     const publico = textoDepoisDaGuarda(row.texto, ctx, fontesCitadas)
     if (publico.caiu) removed = true
@@ -3450,7 +3601,7 @@ export function sanitizeAnswer(raw: unknown, ctx: ChatContextPayload): { answer:
       row.justificativa = justa.texto
     }
     row.texto = publico.texto
-    const textoVisivel = visivel(row.texto)
+    const textoVisivel = row.texto.split(/\n\s*\n/).map((p) => filtrarFrasesDoParagrafo(p, ctx, (f) => !ausenciaDeSaudacao(f))).map((p) => visivel(p)).filter(Boolean).join('\n\n')
     if (!textoVisivel.trim()) { removed = true; continue }
     const ehAusencia = ehConclusaoDeAusencia(row.texto) || ehConclusaoDeAusencia(textoVisivel)
     if (ehAusencia) {
@@ -3478,25 +3629,6 @@ export function sanitizeAnswer(raw: unknown, ctx: ChatContextPayload): { answer:
       })
       continue
     }
-    // Prosa corrida: hipótese e inferência viram parágrafo com as fontes das relações-base (a tese já vem marcada no texto).
-    if ((row.tipo === 'inferencia' || (row.tipo === 'hipotese' && !/a base n[aã]o mostra|\?/i.test(row.texto))) && PROSA_CORRIDA.ativo) {
-      const base = unique(asStringArray(row.base).concat(asStringArray(row.relacoes)))
-      let rels = base.filter((id) => allowedRelations.has(id)).slice(0, MAX_IDS_BLOCO)
-      if (base.some((id) => !allowedRelations.has(id) && !allowedEntities.has(id) && !fontesById.has(id))) removed = true
-      if (!rels.length) {
-        // Base com id cru ou inválido: reatribui pelas entidades citadas no texto (como reatribuirPorNome).
-        const citadas = new Set(entidadesNoTexto(row.texto, ctx))
-        const porNome = (ctx.relacoes ?? []).filter((r) => r?.id && allowedRelations.has(r.id) && (citadas.has(r.origem ?? '') || citadas.has(r.destino ?? '')))
-          .sort((a, b) => Number(citadas.has(b.origem ?? '') && citadas.has(b.destino ?? '')) - Number(citadas.has(a.origem ?? '') && citadas.has(a.destino ?? '')))
-        rels = porNome.map((r) => r.id).slice(0, MAX_IDS_BLOCO)
-        base.push(...[...citadas])
-        if (rels.length) console.info(JSON.stringify({ evento: 'chat_base_reatribuida', n: rels.length }))
-      }
-      const fs = unique(rels.flatMap((id) => relationsById.get(id)?.fontes ?? []).filter((id) => fontesById.has(id))).slice(0, MAX_IDS_BLOCO)
-      blocos.push({ tipo: 'documentado', texto: textoVisivel, entidades: base.filter((id) => allowedEntities.has(id)).slice(0, MAX_IDS_BLOCO), relacoes: rels, fontes: fs })
-      continue
-    }
-    if (row.tipo === 'hipotese' && !/a base n[aã]o mostra|\?/i.test(row.texto)) { removed = true; continue }
     if (row.tipo === 'inferencia' || row.tipo === 'hipotese') {
       const declared = asStringArray(row.base)
       const legacy = declared.length > 0
@@ -3519,12 +3651,12 @@ export function sanitizeAnswer(raw: unknown, ctx: ChatContextPayload): { answer:
       removed = true
       continue
     }
-    const entidades = unique(asStringArray(row.entidades).filter((id) => keep(id, allowedEntities))).slice(0, MAX_IDS_BLOCO)
-    const relacoes = unique(asStringArray(row.relacoes).filter((id) => keep(id, allowedRelations))).slice(0, MAX_IDS_BLOCO)
+    const entidades = unique(asStringArray(row.entidades).filter((id) => keep(id, allowedEntities)))
+    const relacoes = unique(asStringArray(row.relacoes).filter((id) => keep(id, allowedRelations)))
     const fontes = unique(asStringArray(row.fontes).map(fonteId).filter((id): id is string => {
       if (!id) return false
       return keep(id, new Set(fontesById.keys()))
-    })).slice(0, MAX_IDS_BLOCO)
+    }))
     const citaPessoa = entidades.some((id) => personIds.has(id))
     if (citaPessoa && fontes.length === 0) {
       removed = true
@@ -3536,6 +3668,12 @@ export function sanitizeAnswer(raw: unknown, ctx: ChatContextPayload): { answer:
 
   // Parágrafo esvaziado pelos filtros (tudo era fato de fora) sai da resposta.
   for (let i = blocos.length - 1; i >= 0; i--) if (!blocos[i].texto.trim()) { blocos.splice(i, 1); removed = true }
+  // Fonte substituída só continua nos metadados do bloco se outro fato visível ainda a citar.
+  for (const bloco of blocos) {
+    if (bloco.tipo === 'documentado') {
+      bloco.fontes = bloco.fontes.filter((id) => !fontesSubstituidas.has(id) || bloco.texto.includes(`[${id}]`))
+    }
+  }
   const entityIds: string[] = []
   const addEntity = (id: string) => {
     if (allowedEntities.has(id) && !entityIds.includes(id)) entityIds.push(id)
@@ -3553,6 +3691,7 @@ export function sanitizeAnswer(raw: unknown, ctx: ChatContextPayload): { answer:
 
   const fonteIds: string[] = []
   const addFonte = (id: string) => {
+    if (fontesSubstituidas.has(id) && !blocos.some((b) => b.texto.includes(`[${id}]`))) return
     if (fontesById.has(id) && !fonteIds.includes(id)) fonteIds.push(id)
   }
   for (const bloco of blocos) {
@@ -3899,25 +4038,90 @@ function querRetryCurto(explicito: boolean | undefined): boolean {
   return explicito !== false
 }
 
-export function capBasicWords(blocos: ChatBloco[], maxWords = 250): { blocos: ChatBloco[]; trimmed: boolean } {
-  // Corta por parágrafo inteiro, nunca no meio de frase, e preserva o primeiro (tese) e o último (veredito).
-  const n = (b: ChatBloco) => b.texto.split(/\s+/).filter(Boolean).length
-  let next = blocos.slice()
-  let total = next.reduce((acc, b) => acc + n(b), 0)
-  if (total <= maxWords) return { blocos: next, trimmed: false }
-  while (total > maxWords && next.length > 2) {
-    const [removido] = next.splice(next.length - 2, 1)
-    total -= n(removido)
+/** Agrega metadados já validados, sem reclassificar inferências como fatos. */
+export function compactarNarrativa(blocos: ChatBloco[], ctx?: ChatContextPayload): ChatBloco[] {
+  const docs: BlocoDocumentado[] = []
+  const lacunas: BlocoInferencia[] = []
+  for (const b of blocos) {
+    if (b.tipo !== 'documentado') { lacunas.push(b); continue }
+    const ressalvas: string[] = []
+    const paragrafos = b.texto.split(/\n\s*\n/).map((p) => filtrarFrasesDoParagrafo(p, ctx, (f) => {
+      if (!fraseConclusaoAusencia(f)) return true
+      ressalvas.push(f.trim())
+      return false
+    }).trim()).filter(Boolean)
+    if (paragrafos.length) docs.push({ ...b, texto: paragrafos.join('\n\n') })
+    if (ressalvas.length) lacunas.push({ tipo: 'inferencia', texto: ressalvas.join(' '), base: unique([...b.entidades, ...b.relacoes]), justificativa: 'Limites da documentação disponível.' })
   }
-  if (total > maxWords) {
-    next = next.map((b) => {
-      if (total <= maxWords) return b
-      const frases = b.texto.match(/[^.!?]+[.!?]+(?:\s+|$)|[^.!?]+$/g) ?? [b.texto]
-      while (frases.length > 1 && total > maxWords) total -= frases.pop()!.split(/\s+/).filter(Boolean).length
-      return { ...b, texto: frases.join('').trim() }
-    })
+  const textosLacunas = lacunas.slice()
+    .sort((a, b) => Number(a.texto.includes(EXTERNA_NAO_VERIFICADA)) - Number(b.texto.includes(EXTERNA_NAO_VERIFICADA)))
+    .map((b) => semTituloAusencia(b.texto).trim()).filter(Boolean)
+  return [
+    ...(docs.length ? [{
+      tipo: 'documentado' as const,
+      texto: docs.map((b) => b.texto.trim()).join('\n\n'),
+      entidades: unique(docs.flatMap((b) => b.entidades)),
+      relacoes: unique(docs.flatMap((b) => b.relacoes)),
+      fontes: unique(docs.flatMap((b) => b.fontes)),
+    }] : []),
+    ...(lacunas.length ? [{
+      tipo: 'inferencia' as const,
+      texto: 'O que não está provado\n\n' + textosLacunas.join('\n\n'),
+      base: unique(lacunas.flatMap((b) => b.base)),
+      justificativa: unique(lacunas.map((b) => b.justificativa).filter(Boolean)).join(' '),
+    }] : []),
+  ]
+}
+
+export function capBasicWords(blocos: ChatBloco[], maxWords = CHAT_MAX_WORDS.basico): { blocos: ChatBloco[]; trimmed: boolean } {
+  const n = (t: string) => t.split(/\s+/).filter(Boolean).length
+  const sentencas = (t: string) => {
+    const mascaras: string[] = []
+    return frasesDe(protegerTrechos(t, undefined, mascaras)).map((f) => restaurarTrechos(f, mascaras).trim())
   }
-  return { blocos: next.filter((b) => b.texto.length > 0), trimmed: true }
+  // Trabalha nos parágrafos internos também: um único bloco contém toda a reportagem.
+  const partes = blocos.map((b) => ({ ...b, paragrafos: b.texto.split(/\n\s*\n/).filter(Boolean) }))
+  const total = () => partes.filter((b) => b.tipo === 'documentado').reduce((acc, b) => acc + b.paragrafos.reduce((sum, p) => sum + n(p), 0), 0)
+  const original = total()
+  const temRessalva = (p: string) => sentencas(p).some(fraseConclusaoAusencia)
+  // Primeiro saem parágrafos do meio da narrativa, preservando abertura e fechamento.
+  while (total() > maxWords) {
+    const doc = partes.find((b) => b.tipo === 'documentado'
+      && b.paragrafos.some((p, i) => i > 0 && i < b.paragrafos.length - 1 && !temRessalva(p)))
+    if (doc) {
+      const indice = doc.paragrafos.findLastIndex((p, i) => i > 0 && i < doc.paragrafos.length - 1 && !temRessalva(p))
+      doc.paragrafos.splice(indice, 1)
+      continue
+    }
+    const docs = partes.filter((b) => b.tipo === 'documentado' && b.paragrafos.length)
+    const meio = docs.slice(1, -1).findLast((b) => !b.paragrafos.some(temRessalva))
+    if (meio) { meio.paragrafos = []; continue }
+    break
+  }
+  // Em parágrafo único, retire frases do meio. Gancho e fecho em parágrafos próprios ficam integrais.
+  while (total() > maxWords) {
+    const frases = partes.flatMap((b, bi) => b.paragrafos.flatMap((p, pi) =>
+      sentencas(p).map((texto, fi) => ({ bi, pi, fi, texto: texto.trim(), doc: b.tipo === 'documentado' }))))
+    const docs = frases.filter((f) => f.doc)
+    const abertura = docs[0]
+    const fecho = docs.at(-1)
+    const extremosSeparados = abertura && fecho && (abertura.bi !== fecho.bi || abertura.pi !== fecho.pi)
+    const candidato = docs.find((f) => (extremosSeparados
+      ? !(f.bi === abertura.bi && f.pi === abertura.pi) && !(f.bi === fecho.bi && f.pi === fecho.pi)
+      : f !== abertura && f !== fecho)
+      && !/^O que não está provado$/i.test(f.texto) && !fraseConclusaoAusencia(f.texto))
+    if (!candidato) break
+    const b = partes[candidato.bi]
+    const restantes = sentencas(b.paragrafos[candidato.pi])
+    restantes.splice(candidato.fi, 1)
+    b.paragrafos[candidato.pi] = restantes.join(' ')
+    b.paragrafos = b.paragrafos.filter(Boolean)
+  }
+
+  return {
+    blocos: partes.map(({ paragrafos, ...b }) => ({ ...b, texto: paragrafos.join('\n\n') }) as ChatBloco).filter((b) => b.texto.trim()),
+    trimmed: total() < original,
+  }
 }
 
 function errorEvent(code: ChatErrorCode, message: string, retry?: number): ChatSseEvent {
@@ -4803,22 +5007,16 @@ async function streamPreparedInner(input: {
   }
   // Filtros antes do crédito. Sem frase declarativa no texto final dos blocos: fora_da_base, sem débito.
   const avisoPrevisto = fraseAusentes(prepared.ausentes)
-  const emAbertoBruto = parsed && typeof parsed === 'object' && typeof (parsed as { em_aberto?: unknown }).em_aberto === 'string'
-    ? (parsed as { em_aberto: string }).em_aberto
-    : ''
-  // Eco do modelo não fecha a resposta. A pergunta válida que o teste antigo trava permanece no corpo.
-  const perguntaNoCorpo = !prepared.pauta && !prepared.pressure && fraseEco(emAbertoBruto)
-    ? ultimaPerguntaValida(answer.blocos)
-    : ''
   answer = {
     ...answer,
     blocos: answer.blocos.map((bloco) => {
-      const texto = filtrarProsaVisivel(bloco.texto, avisoPrevisto, prepared.context, false, perguntaNoCorpo)
+      const texto = filtrarProsaVisivel(bloco.texto, avisoPrevisto, prepared.context, false)
       if (bloco.tipo === 'documentado') return { ...bloco, texto }
-      return { ...bloco, texto, justificativa: filtrarProsaVisivel(bloco.justificativa, avisoPrevisto, prepared.context, false, perguntaNoCorpo) }
+      return { ...bloco, texto, justificativa: filtrarProsaVisivel(bloco.justificativa, avisoPrevisto, prepared.context, false) }
     }).filter((bloco) => bloco.texto.trim()),
   }
-  if (prepared.modelo === 'basico' && !prepared.pauta) {
+  // Narrativa só recebe o teto após consolidar as ressalvas no bloco de inferência.
+  if (prepared.modelo === 'basico' && !prepared.pauta && prepared.pressure) {
     const capped = capBasicWords(answer.blocos, CHAT_MAX_WORDS.basico)
     answer.blocos = capped.blocos
     if (capped.trimmed) console.info(JSON.stringify({ evento: 'chat_basico_cortado' }))
@@ -4870,7 +5068,8 @@ async function streamPreparedInner(input: {
       for (const [idx, hit] of hits.slice(0, 3).entries()) {
         const tituloLimpo = sanearTextoExterno(hit.titulo, prepared.context) || 'Fonte externa'
         const editorLimpo = hit.editor ? sanearTextoExterno(hit.editor, prepared.context) : ''
-        const resumoLimpo = hit.trecho ? sanearTextoExterno(hit.trecho, prepared.context) : ''
+        const palavrasResumo = hit.trecho ? sanearTextoExterno(hit.trecho, prepared.context).split(/\s+/).filter(Boolean) : []
+        const resumoLimpo = palavrasResumo.slice(0, 30).join(' ') + (palavrasResumo.length > 30 ? '…' : '')
         const urlLimpa = hit.url.trim()
         const rotuloFonte = editorLimpo ? `${editorLimpo} — ${tituloLimpo}` : tituloLimpo
         trechos.push(`${rotuloFonte}${resumoLimpo ? `: ${resumoLimpo}` : ''} (${urlLimpa} · ${EXTERNA_NAO_VERIFICADA})`)
@@ -4891,12 +5090,42 @@ async function streamPreparedInner(input: {
       })
     }
   }
+  const avisoAusente = avisoPrevisto
+  if (avisoAusente && !answer.blocos.some((bloco) => foldName(bloco.texto).includes('nao esta na base'))) {
+    answer.blocos.push({ tipo: 'inferencia', texto: avisoAusente, base: [], justificativa: 'A base ainda não cobre este ponto.' })
+  }
+  // Garantia final da regra de ausência: nenhum bloco que conclui ausência permanece como documentado.
+  answer.blocos = answer.blocos.map((bloco): ChatBloco => {
+    if (bloco.tipo === 'documentado' && ehConclusaoDeAusencia(bloco.texto)) {
+      return {
+        tipo: 'inferencia',
+        texto: bloco.texto,
+        base: unique([...bloco.entidades, ...bloco.relacoes]).slice(0, MAX_IDS_BLOCO),
+        justificativa: 'A base ainda não cobre este ponto.',
+      }
+    }
+    return bloco
+  })
+  if (!prepared.pauta && !prepared.pressure) {
+    answer.blocos = compactarNarrativa(answer.blocos, prepared.context)
+  }
+  if (!prepared.pauta && !prepared.pressure) {
+    const teto = CHAT_MAX_WORDS[prepared.modelo]
+    answer.blocos = capBasicWords(answer.blocos, teto).blocos
+    const palavras = answer.blocos.filter((b) => b.tipo === 'documentado')
+      .reduce((n, b) => n + b.texto.split(/\s+/).filter(Boolean).length, 0)
+    // Uma abertura/fecho indivisível acima do teto não sai truncada nem gera débito.
+    if (palavras > teto) {
+      await unwind(costNow())
+      finish(errorEvent('modelo_indisponivel', chatErrorMessage('modelo_indisponivel')))
+      await safeLog(db, logRow(prepared, { ...usage, cost: costNow() }, 'modelo_indisponivel', started))
+      return sentMeta ? 200 : 503
+    }
+  }
+  answer = revalidarCampos(answer, prepared.context)
   // Sem id válido continua fora da base, com o custo real da tentativa.
   const semId = answer.blocos.length > 0 && !hasValidId(answer.blocos)
   if (semId) console.info(JSON.stringify({ evento: 'sem_id_valido' }))
-  const perguntaFinal = !prepared.pauta && !prepared.pressure && answer.blocos.length
-    ? limparCampo(perguntaEstrutural(answer.blocos, prepared.context), prepared.context)
-    : ''
   // Só o texto final dos blocos, depois dos filtros. em_aberto, avisos e o fecho não contam.
   const temDeclarativo = temFraseDeclarativa(answer.blocos.map((bloco) => bloco.texto).join('\n'))
   const semConteudo = answer.blocos.length === 0 || !temDeclarativo || (answer.sem_base && countValidDocumentado(answer.blocos) === 0) || semId
@@ -4962,33 +5191,8 @@ async function streamPreparedInner(input: {
     answer.blocos.push({ tipo: 'inferencia', texto: lacuna ?? '', base: [], justificativa: 'A ligação direta não consta na base.' })
     console.info(JSON.stringify({ evento: 'lacuna_canonica' }))
   }
-  if (!prepared.pauta && !prepared.pressure && answer.blocos.length) {
-    answer.em_aberto = perguntaFinal
-  } else if (answer.em_aberto !== undefined) {
-    const pergunta = limparCampo(limparPergunta(answer.em_aberto, answer.blocos, prepared.context), prepared.context)
-    if (pergunta.trim()) answer.em_aberto = pergunta
-    else delete answer.em_aberto
-  }
+  delete answer.em_aberto
   answer.avisos = answer.avisos.map((aviso) => ({ ...aviso, texto: limparCampo(aviso.texto, prepared.context) }))
-  const avisoAusente = avisoPrevisto
-  if (avisoAusente && !answer.blocos.some((bloco) => foldName(bloco.texto).includes('nao esta na base'))) {
-    answer.blocos.push({ tipo: 'inferencia', texto: avisoAusente, base: [], justificativa: 'A base ainda não cobre este ponto.' })
-  }
-  // Garantia final da regra de ausência: nenhum bloco que conclui ausência permanece como documentado.
-  answer.blocos = answer.blocos.map((bloco): ChatBloco => {
-    if (bloco.tipo === 'documentado' && ehConclusaoDeAusencia(bloco.texto)) {
-      return {
-        tipo: 'inferencia',
-        texto: bloco.texto,
-        base: unique([...bloco.entidades, ...bloco.relacoes]).slice(0, MAX_IDS_BLOCO),
-        justificativa: 'A base ainda não cobre este ponto.',
-      }
-    }
-    return bloco
-  })
-  // UX3a não aceita chave nova no final: a pergunta em aberto fecha o último bloco, em parágrafo próprio.
-  const ultimo = answer.blocos.at(-1)
-  if (answer.em_aberto && ultimo) ultimo.texto = limparCampo(`${ultimo.texto.trimEnd()}\n\n${answer.em_aberto}`, prepared.context)
   for (const bloco of answer.blocos) {
     if (bloco.tipo !== 'documentado') bloco.justificativa = limparCampo(bloco.justificativa, prepared.context)
   }

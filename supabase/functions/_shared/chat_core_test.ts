@@ -1149,7 +1149,7 @@ Deno.test('SPEC3 prompt distingue temas documentados, ausência de ligação e c
     const prompt = buildSystemPrompt(modelo, context)
     assert(prompt.includes('só quando o recorte não sustenta nenhum dos temas'), 'sem_base limitado à falta de temas')
     // R2: sem frase de lacuna; a resposta conta os caminhos documentados e marca a tese.
-    assert(prompt.includes('O que liga tudo:'), 'veredito no último parágrafo')
+    assert(prompt.includes('Fechamento específico') && prompt.includes('um único bloco documentado'), 'fechamento na narrativa corrida')
     assert(prompt.includes('pontes_entre_raizes'), 'caminhos entre temas')
     assert(/caminho por intermediário|intermediário não é ligação direta/i.test(prompt), 'não transforma contato em prova direta')
     assert(prompt.includes('TRAVA LEGAL') || /crime|ilícit/.test(prompt), 'trava legal')
@@ -1311,9 +1311,9 @@ Deno.test('F1c(a): sem_base:true com documentado válido responde, cobra e loga 
   }
 })
 
-Deno.test('F1c(b): a pergunta estrutural fecha o último bloco sem chave nova; em_aberto do modelo não entra; sem_base com blocos vazios segue fora_da_base', async () => {
+Deno.test('F1c(b): lacunas fecham o último bloco sem chave nova; em_aberto do modelo não entra; sem_base com blocos vazios segue fora_da_base', async () => {
   const pergunta = 'O que o recorte ainda deixa em aberto?'
-  const fim = 'A leitura não cria fato novo.\n\nQue documento detalharia o papel de Mauá?'
+  const fim = 'O que não está provado\n\nA leitura não cria fato novo.'
   for (const over of [{ em_aberto: pergunta }, {}, { em_aberto: null }] as const) {
     const model = scripted([{ delta: answerJson(over) }])
     const final = finalOf(await chat({ database: db(), openrouter: model.client, inferenceKey: acceptedKey() }))
@@ -1350,17 +1350,30 @@ Deno.test('F1d: nenhum id válido vira fora_da_base sem débito; 1 id cobra; sem
   eq(store.snapshot(USER, CLOCK()).used, 0, 'sem débito')
 })
 
-Deno.test('F1e: frase canônica de lacuna entre raízes; não duplica; não entra com ligação afirmada', async () => {
+Deno.test('F1e: lacuna isolada não cobra; frase canônica não duplica nem entra com ligação afirmada', async () => {
   const doc = (texto: string) => ({ tipo: 'documentado', texto, entidades: ['heitor_lyra'], relacoes: ['heitor_primeira'], fontes: ['H1'] })
   const canonica = 'O atlas não documenta ligação direta entre Golpe de 1964 e Heitor Lyra.'
-  const { store, result } = await streamSemLigacao(semLigacaoContext(), answerJson({ blocos: [doc('O atlas não documenta parentesco entre Heitor Lyra e o golpe.')] }))
+  for (const texto of ['O atlas não documenta parentesco entre Heitor Lyra e o golpe.', 'O atlas nao documenta ligacao direta entre os dois.']) {
+    const { store, result } = await streamSemLigacao(semLigacaoContext(), answerJson({ blocos: [doc(texto)] }))
+    eq((events(result, 'error')[0]?.data as { code?: string })?.code, 'fora_da_base', 'lacuna sem fato declarativo é fora_da_base')
+    eq(events(result, 'final').length, 0, 'não publica resposta só de lacuna')
+    const state = store.snapshot(USER, CLOCK())
+    eq(state.used, 0, 'nenhum débito por lacuna isolada')
+    eq(state.commitCalls, 0, 'nenhum commit')
+    eq(state.releaseCalls, 1, 'reserva devolvida')
+  }
+  const { store, result } = await streamSemLigacao(semLigacaoContext(), answerJson({ blocos: [
+    doc('Heitor Lyra foi embaixador junto à Santa Sé. O atlas não documenta parentesco entre Heitor Lyra e o golpe.'),
+  ] }))
   const final = finalOf(result)
   // R2: a frase canônica de lacuna não é mais acrescentada (pedido do Hernandes).
-  eq(final.blocos.length, 1, 'GS-009: sem bloco de lacuna')
+  eq(final.blocos.length, 2, 'fato documentado e lacuna consolidada separados')
   assert(!final.blocos.some((b: ChatBloco) => b.texto === canonica), 'frase canônica fora da UI')
-  eq(store.snapshot(USER, CLOCK()).used, 1, 'cobrança inalterada')
-  const { result: dup } = await streamSemLigacao(semLigacaoContext(), answerJson({ blocos: [doc('O atlas nao documenta ligacao direta entre os dois.')] }))
-  eq(finalOf(dup).blocos.length, 1, 'frase já presente: não duplica')
+  eq(store.snapshot(USER, CLOCK()).used, 1, 'fato válido sustenta a cobrança')
+  const { result: dup } = await streamSemLigacao(semLigacaoContext(), answerJson({ blocos: [
+    doc('Heitor Lyra foi embaixador junto à Santa Sé. O atlas nao documenta ligacao direta entre os dois.'),
+  ] }))
+  eq(finalOf(dup).blocos.length, 2, 'uma narrativa e uma lacuna: não duplica')
   const ctx = semLigacaoContext()
   const lacunas = [{ de: 'heitor_lyra', para: 'papacy', marcador: 'sem ligação direta documentada' as const }]
   eq(fraseLacunaFaltante([doc('Heitor Lyra foi embaixador junto à Santa Sé.')] as ChatBloco[], ctx, lacunas), null, 'relação citada liga o par: não acrescenta')
@@ -1753,7 +1766,7 @@ Deno.test('SPEC4 streamPrepared preserva resposta válida do modelo em dois tema
     }), { store, modelo, repetirCurto: false })
     const final = finalOf(result)
     eq(final.blocos.length, 1, 'R2: sem fallback e sem frase de lacuna')
-    eq(final.blocos[0].texto, 'Resposta do modelo.\n\nQue documento detalharia a relação entre Golpe de 1964 e IPES?', 'texto preservado e pergunta do código')
+    eq(final.blocos[0].texto, 'Resposta do modelo.', 'texto preservado sem pergunta do código')
     assert(!final.avisos.some((a) => a.texto === SEM_LIGACAO_AVISO), 'sem aviso de fallback')
     const state = store.snapshot(USER, CLOCK())
     eq(state.used, modelo === 'basico' ? 5 : 4, 'Básico consome um grátis; Avançado preserva cota')
@@ -1781,7 +1794,7 @@ Deno.test('CRED1 resposta documentada no Básico pago cobra um crédito e preser
   }), { store, modelo: 'basico' })
   const final = finalOf(result)
   eq(final.blocos.length, 1, 'R2: sem fallback e sem frase de lacuna')
-  eq(final.blocos[0].texto, 'Resposta do modelo.\n\nQue documento detalharia a relação entre Golpe de 1964 e IPES?', 'texto preservado e pergunta do código')
+  eq(final.blocos[0].texto, 'Resposta do modelo.', 'texto preservado sem pergunta do código')
   assert(!final.avisos.some((a) => a.texto === SEM_COBRANCA_AVISO), 'resposta cobrada não avisa gratuidade')
   const state = store.snapshot(USER, CLOCK())
   eq(state.used, 20, 'cota grátis intacta')

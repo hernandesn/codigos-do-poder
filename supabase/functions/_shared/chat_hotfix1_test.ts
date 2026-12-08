@@ -309,8 +309,8 @@ Deno.test('hotfix1 prompt do Básico traz as três regras curtas', () => {
   const prompt = buildSystemPrompt('basico', vazio())
   assert(prompt.includes('Escreva só em português do Brasil, sem caracteres de outros alfabetos e sem palavras em inglês.'), 'alfabeto')
   assert(prompt.includes('Fique no tema exato da pergunta; não puxe outros temas do recorte (doações, outros países, outras famílias) se a pergunta não pedir.'), 'tema')
-  assert(prompt.includes('A pergunta final só liga nomes que o recorte liga; nunca insinue controle, comando ou financiamento entre entidades sem relação no recorte.'), 'pergunta final')
-  assert(prompt.includes('Entre 450 e 700 palavras no total.'), 'alvo de palavras intacto')
+  assert(prompt.includes('Nunca insinue controle, comando ou financiamento entre entidades sem relação no recorte.'), 'pergunta final')
+  assert(prompt.includes('Entre 180 e 300 palavras no corpo do texto, mais o bloco final de lacunas'), 'alvo de palavras do guia')
 })
 
 Deno.test('hotfix1 troca decades e vizinhos no texto, não na URL nem no título', () => {
@@ -787,12 +787,12 @@ Deno.test('hotfix1c eco sai e a frase de ausência do código fica uma vez', asy
   eq(r.chamadas, 1, 'pedido respondível vai ao modelo')
   const visivel = finalDe(r.emitted).blocos.map((bloco) => bloco.texto).join('\n')
   eq(visivel.split('Lula não está na base do atlas.').length - 1, 1, 'ausência uma vez, no lugar')
-  assert(visivel.indexOf('Lula não está na base do atlas.') < visivel.indexOf('contrato de 1936'), 'a frase não foi para o fim')
+  assert(visivel.indexOf('Lula não está na base do atlas.') > visivel.indexOf('contrato de 1936'), 'ausência vai para o bloco final')
   assert(!/investiga[cç][aã]o deve/i.test(visivel), 'eco da investigação sai')
   assert(!/não é mencionada/i.test(visivel), 'eco de mencionada sai')
   assert(!/documentos anexos/i.test(visivel), 'eco de documentos sai')
   assert(visivel.includes('contrato de 1936'), 'fato fica')
-  assert(visivel.includes('Quem pagou o contrato de 1936?'), 'a pergunta final válida substitui o eco')
+  assert(!visivel.includes('Quem pagou o contrato de 1936?'), 'pergunta solta do corpo também sai')
 })
 
 Deno.test('hotfix1c Avançado com poucos parágrafos repete só dentro do prazo', async () => {
@@ -1082,12 +1082,12 @@ Deno.test('hotfix1d idioma, ficha, URL, nome e anáfora', () => {
 Deno.test('hotfix1d pergunta final e fecho sem insinuação', async () => {
   const prompt = buildSystemPrompt('avancado', vazio())
   const basico = buildSystemPrompt('basico', vazio())
-  assert(prompt.includes('A pergunta final só liga nomes que o recorte liga; nunca insinue controle, comando ou financiamento entre entidades sem relação no recorte.'), 'frase antiga do prompt')
+  assert(prompt.includes('Nunca insinue controle, comando ou financiamento entre entidades sem relação no recorte.'), 'frase antiga do prompt')
   assert(prompt.includes('Não insinue ocultação, culpa, conhecimento prévio de fraude nem quem sabia'), 'prompt sem insinuação')
   assert(prompt.includes('Não afirme o que alguém nunca fez.'), 'prompt sem nunca')
   const regras = [
-    'A pergunta final pede só um documento ou detalhe que falta sobre uma relação já citada; nunca sugere ocultação, motivo escondido, contrato, lucro ou culpa.',
-    'O parágrafo "O que liga tudo" só junta relações já citadas acima; não cria ligação nova entre entidades.',
+    'em_aberto: null. Termine em O que não está provado, quando houver lacuna, ou no fechamento.',
+    'Só relações já citadas; nunca crie ligação.',
     'Fique nas entidades da pergunta; não traga outro caso (ex.: imprensa, outra família, outro país) que a pergunta não pediu.',
   ]
   for (const regra of regras) {
@@ -1115,11 +1115,11 @@ Deno.test('hotfix1d pergunta final e fecho sem insinuação', async () => {
       }), 0.0002)],
     })
     const visivel = finalDe(r.emitted).blocos.map((bloco) => bloco.texto).join('\n')
-    assert(/Que documento detalharia a relação entre Casa Bancária Moreira Salles e Campanha de 1916\?/.test(visivel), em_aberto)
+    assert(!/Que documento detalharia a relação entre Casa Bancária Moreira Salles e Campanha de 1916\?/.test(visivel), em_aberto)
     assert(!visivel.includes(em_aberto), 'em_aberto do modelo não entra')
     assert(!/nunca abriu|sabia do tamanho|quem mais recebeu|critérios ocultos|não apareceu|fora dos registros|quem dentro do|quais contratos|peça judicial/i.test(visivel), em_aberto)
     assert(visivel.includes('contrato de 1936'), 'fato fica')
-    assert(visivel.trimEnd().endsWith('?'), 'fecha com pergunta')
+    assert(!visivel.trimEnd().endsWith('?'), 'fecha sem pergunta')
   }
 })
 
@@ -1161,7 +1161,7 @@ Deno.test('hotfix1e insinuação no bloco, par sem aresta e nome inteiro', async
     }), 0.0002)],
   })
   const textoSolto = finalDe(desligado.emitted).blocos.map((item) => item.texto).join('\n')
-  assert(textoSolto.includes('Que documento detalharia o papel de Grupo Alfa?'), textoSolto)
+  assert(!textoSolto.includes('Que documento detalharia o papel de Grupo Alfa?'), textoSolto)
   assert(!/Instituição Beta|ligam Grupo Alfa/i.test(textoSolto), 'par sem aresta não entra na pergunta')
 
   const longo = `${'Campanha Internacional '.repeat(20).trim()}`
@@ -1179,9 +1179,9 @@ Deno.test('hotfix1e insinuação no bloco, par sem aresta e nome inteiro', async
     }), 0.0002)],
   })
   const textoLongo = finalDe(nomeLongo.emitted).blocos.map((item) => item.texto).join('\n')
-  assert(textoLongo.includes(longo), 'nome curto inteiro')
-  assert(textoLongo.trimEnd().endsWith('?'), 'não corta a pergunta')
-  assert(textoLongo.length > 300, 'sem teto de 300 no meio da palavra')
+  assert(finalDe(nomeLongo.emitted).entidades.some((e) => e.nome === longo), 'nome inteiro nos metadados')
+  assert(!textoLongo.trimEnd().endsWith('?'), 'sem pergunta anexada')
+  eq(textoLongo, 'O contrato de 1936 ficou registrado no papel citado.', 'texto permanece integral sem pergunta')
 })
 
 Deno.test('hotfix1e mapa idempotente e citação solta sem buraco', () => {
@@ -1413,7 +1413,7 @@ Deno.test('hotfix1f R3 sem nome repete e não monta o recorte', async () => {
   assert(!texto.includes('Walther presidiu o IBEC.'), 'não monta a afirmação do recorte')
   const doc = finalDe(r.emitted).blocos.find((bloco) => bloco.tipo === 'documentado')
   assert(doc && doc.tipo === 'documentado' && doc.relacoes.includes('REL_W') && doc.fontes.includes('FONTE_W'), 'ids da repetição')
-  assert(/Que documento detalharia /.test(texto), 'pergunta do código')
+  assert(!/Que documento detalharia /.test(texto), 'sem pergunta do código')
 })
 
 Deno.test('hotfix1f pergunta estrutural, grupo_b e prosa com em troca', async () => {
@@ -1436,7 +1436,7 @@ Deno.test('hotfix1f pergunta estrutural, grupo_b e prosa com em troca', async ()
   assert(visivel.includes('"pagamento em troca de apoio"'), visivel)
   assert(visivel.includes('https://example.com/oculto/arquivo'), visivel)
   assert(!visivel.includes('grupo_b'), visivel)
-  assert(/Que documento detalharia a relação entre Casa Bancária Moreira Salles e Campanha de 1916\?/.test(visivel), visivel)
+  assert(!/Que documento detalharia a relação entre Casa Bancária Moreira Salles e Campanha de 1916\?/.test(visivel), visivel)
   assert(!visivel.includes('Quem pagou o contrato de 1936?'), 'em_aberto do modelo não entra')
 })
 
@@ -1522,7 +1522,7 @@ Deno.test('hotfix1g pergunta neutra sai no fluxo e a estrutural fica', async () 
   assert(!/Onde está o papel/i.test(visivel), visivel)
   assert(visivel.includes('contrato de 1936'), visivel)
   assert(visivel.includes('A casa pagou'), visivel)
-  assert(/Que documento detalharia /.test(visivel), visivel)
+  assert(!/Que documento detalharia /.test(visivel), visivel)
 })
 
 Deno.test('hotfix1g nome com snake_case na pergunta estrutural', async () => {
@@ -1540,9 +1540,9 @@ Deno.test('hotfix1g nome com snake_case na pergunta estrutural', async () => {
     }), 0.0002)],
   })
   const textoNome = finalDe(comNome.emitted).blocos.map((bloco) => bloco.texto).join('\n')
-  assert(textoNome.includes('Casa Alfa'), textoNome)
+  assert(finalDe(comNome.emitted).entidades.some((e) => e.nome.startsWith('Casa Alfa')), 'nome público nos metadados')
   assert(!textoNome.includes('grupo_b'), textoNome)
-  assert(/Que documento detalharia a relação entre Casa Alfa e Campanha de 1916\?/.test(textoNome), textoNome)
+  assert(!/Que documento detalharia a relação entre Casa Alfa e Campanha de 1916\?/.test(textoNome), textoNome)
 
   const soSlug = campanhaCtx()
   soSlug.raizes = [{ id: 'grupo_b', nome: 'grupo_b', tipo: 'instituicao' }]
@@ -1557,7 +1557,7 @@ Deno.test('hotfix1g nome com snake_case na pergunta estrutural', async () => {
   })
   const textoSlug = finalDe(semNome.emitted).blocos.map((bloco) => bloco.texto).join('\n')
   assert(!textoSlug.includes('grupo_b'), textoSlug)
-  assert(textoSlug.includes('Que documento detalharia esta relação?'), textoSlug)
+  assert(!textoSlug.includes('Que documento detalharia esta relação?'), textoSlug)
 })
 
 Deno.test('hotfix1g seleção: jogo, clima e código políticos vão ao modelo', async () => {
@@ -1624,7 +1624,7 @@ Deno.test('hotfix1g tentativa vazia sem usage entra na soma', async () => {
   eq(semCobranca.store.snapshot(USER, CLOCK()).logs[0]?.custo_usd, parcialErro, 'log da parcial')
 })
 
-Deno.test('hotfix1h fechamento é sempre a pergunta estrutural', async () => {
+Deno.test('hotfix1h fechamento dispensa pergunta estrutural', async () => {
   const r = await rodarModelo({
     agora: 30_000,
     respostas: [gerar(JSON.stringify({
@@ -1639,7 +1639,7 @@ Deno.test('hotfix1h fechamento é sempre a pergunta estrutural', async () => {
   assert(!visivel.includes('A documentação é parcial'), visivel)
   assert(visivel.includes('O contrato de 1936 ficou registrado'), visivel)
   assert(visivel.includes('A casa pagou no mesmo ano'), visivel)
-  assert(/Que documento detalharia /.test(visivel), visivel)
+  assert(!/Que documento detalharia /.test(visivel), visivel)
 })
 
 Deno.test('hotfix1h bloco só com pergunta: fora_da_base, sem crédito, custo real', async () => {
@@ -1723,9 +1723,9 @@ Deno.test('hotfix1h nome público tira snake e código interno', async () => {
     }), 0.0002)],
   })
   const textoSnake = textoDe(snake.emitted)
-  assert(textoSnake.includes('Casa Alfa'), textoSnake)
+  assert(finalDe(snake.emitted).entidades.some((e) => e.nome.startsWith('Casa Alfa')), 'nome público nos metadados')
   assert(!textoSnake.includes('Grupo_B'), textoSnake)
-  assert(/Que documento detalharia a relação entre Casa Alfa e Campanha de 1916\?/.test(textoSnake), textoSnake)
+  assert(!/Que documento detalharia a relação entre Casa Alfa e Campanha de 1916\?/.test(textoSnake), textoSnake)
 
   const codigo = await rodarModelo({
     ctx: base('Casa Alfa AP_E39'), agora: 30_000,
@@ -1735,9 +1735,9 @@ Deno.test('hotfix1h nome público tira snake e código interno', async () => {
     }), 0.0002)],
   })
   const textoCodigo = textoDe(codigo.emitted)
-  assert(textoCodigo.includes('Casa Alfa'), textoCodigo)
+  assert(finalDe(codigo.emitted).entidades.some((e) => e.nome.startsWith('Casa Alfa')), 'nome público nos metadados')
   assert(!textoCodigo.includes('AP_E39'), textoCodigo)
-  assert(/Que documento detalharia a relação entre Casa Alfa e Campanha de 1916\?/.test(textoCodigo), textoCodigo)
+  assert(!/Que documento detalharia a relação entre Casa Alfa e Campanha de 1916\?/.test(textoCodigo), textoCodigo)
 
   const soCodigo = campanhaCtx()
   soCodigo.raizes = [{ id: 'AP_E39', nome: 'AP_E39', tipo: 'instituicao' }]
@@ -1752,7 +1752,7 @@ Deno.test('hotfix1h nome público tira snake e código interno', async () => {
   })
   const textoSo = textoDe(semNome.emitted)
   assert(!textoSo.includes('AP_E39'), textoSo)
-  assert(textoSo.includes('Que documento detalharia esta relação?'), textoSo)
+  assert(!textoSo.includes('Que documento detalharia esta relação?'), textoSo)
 })
 
 Deno.test('hotfix1h seleção: mandato e jogo político vão ao modelo; previsão e S-15 recusam', async () => {
@@ -2303,7 +2303,7 @@ Deno.test('hotfix1n tag no nome não leva termo jurídico ao fecho', async () =>
   assert(!/crime/i.test(cru), cru)
   const texto = final.blocos.map((bloco) => bloco.texto).join('\n')
   const fecho = texto.trimEnd().split('\n\n').pop() ?? ''
-  assert(fecho.startsWith('Que documento detalharia '), fecho)
+  assert(!fecho.startsWith('Que documento detalharia '), fecho)
   assert(!/casa_ms|Casa cri|<AP_E777>|crime/i.test(fecho), fecho)
   assert(texto.includes('O contrato de 1936 ficou registrado no papel citado.'), texto)
 })

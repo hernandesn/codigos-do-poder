@@ -132,12 +132,14 @@ Deno.test('R2 vazamento: texto sujo do modelo sai limpo no Básico e no Avançad
     assert(!/OP\d+/.test(texto), `${modelo}: sem código OP`)
     assert(!/\b(?:na|da) ficha\b/i.test(texto), `${modelo}: sem «na ficha» ou «da ficha»`)
     assert(!/BR\d+_H\d+|PR\d+-(?:E|NF)\d+|AP_E\d+/.test(texto), `${modelo}: sem código de ficha`)
-    assert(final.blocos.length >= 3, `${modelo}: prosa preservada (${final.blocos.length} blocos)`)
-    assert(final.blocos.every((b) => b.tipo === 'documentado'), `${modelo}: hipótese/inferência viram parágrafo`)
-    assert(/\n\nQue documento detalharia /.test(final.blocos.at(-1)!.texto), `${modelo}: pergunta final em parágrafo próprio`)
-    assert(final.blocos.every((b) => b.relacoes.length <= 5 && b.fontes.length <= 5 && b.entidades.length <= 5), `${modelo}: teto de ids por parágrafo`)
-    const terceiro = final.blocos.find((b) => b.texto.includes('capital'))
-    assert(!terceiro || terceiro.relacoes.length > 0, `${modelo}: base inválida reatribuída pelos nomes`)
+    eq(final.blocos.filter((b) => b.tipo === 'documentado').length, 1, `${modelo}: uma narrativa`)
+    assert(final.blocos.filter((b) => b.tipo === 'inferencia').length <= 1, `${modelo}: uma inferência final`)
+    assert(!/\n\nQue documento detalharia /.test(final.blocos.at(-1)!.texto), `${modelo}: sem pergunta final`)
+    const doc = final.blocos.find((b) => b.tipo === 'documentado')!
+    assert(doc.texto.includes('contrato de 1936') && doc.texto.includes('associação de 2008'), `${modelo}: fatos preservados na narrativa`)
+    const leitura = final.blocos.find((b) => b.texto.includes('capital'))
+    assert(!leitura || leitura.tipo === 'inferencia', `${modelo}: leitura não vira fato`)
+
   }
 })
 
@@ -159,7 +161,7 @@ Deno.test('R2 saída em laço ou truncada tenta de novo uma vez', async () => {
 
 Deno.test('R2 corte do Básico preserva tese e veredito, nunca parte frase', () => {
   const p = (n: number, t: string) => ({ tipo: 'documentado', texto: `${t} ${'palavra '.repeat(n).trim()}.`, entidades: [], relacoes: ['r'], fontes: [] }) as ChatBloco
-  const blocos = [p(200, 'Tese.'), p(300, 'Meio1.'), p(300, 'Meio2.'), p(300, 'Meio3.'), p(150, 'O que liga tudo:')]
+  const blocos = [p(150, 'Tese.'), p(300, 'Meio1.'), p(300, 'Meio2.'), p(300, 'Meio3.'), p(100, 'O que liga tudo:')]
   const { blocos: out, trimmed } = capBasicWords(blocos, CHAT_MAX_WORDS.basico)
   assert(trimmed, 'cortou')
   assert(out[0].texto.startsWith('Tese.') && out.at(-1)!.texto.startsWith('O que liga tudo:'), 'primeiro e último preservados')
