@@ -138,8 +138,8 @@ test('MM-02 e MM-05: derivação, JSON público e tamanhos', () => {
   const pub = fs.readFileSync(path.join(root, 'mapa-mundi/dados-mundo.json'), 'utf8');
   for (const w of ['regra', 'pais_base', 'revisar', 'deduzido']) assert.equal(pub.includes(w), false, w);
   const dados = JSON.parse(pub);
-  assert.equal(Object.keys(dados.paises).length, 32);
-  assert.equal(Object.values(dados.paises).reduce((n, p) => n + p.fichas.length, 0), 1047);
+  assert.equal(Object.keys(dados.paises).length, 33);
+  assert.equal(Object.values(dados.paises).reduce((n, p) => n + p.fichas.length, 0), 1071);
   const h1 = execFileSync('shasum', ['-a', '256', 'mapa-mundi/dados-mundo.json'], { cwd: root, encoding: 'utf8' }).split(' ')[0];
   execFileSync('python3', ['mapa-mundi/derivar_paises.py'], { cwd: root, encoding: 'utf8' });
   const h2 = execFileSync('shasum', ['-a', '256', 'mapa-mundi/dados-mundo.json'], { cwd: root, encoding: 'utf8' }).split(' ')[0];

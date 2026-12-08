@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import sys
 import unicodedata
 from pathlib import Path
 
@@ -173,7 +174,26 @@ def nome_publico(a2: str, info: dict, fichas: list) -> str:
     return base
 
 
+def exigir_conexoes_publicas(lista):
+    """Descarta visibilidade interna. Outro valor reprova sem escrever a saída."""
+    saida = []
+    for aresta in lista or []:
+        if not isinstance(aresta, dict) or "visibilidade" not in aresta:
+            saida.append(aresta)
+            continue
+        if aresta.get("visibilidade") == "interna":
+            continue
+        raise ValueError(
+            f"visibilidade inválida {aresta.get('visibilidade')!r}; saída não escrita.")
+    return saida
+
+
 def derivar(nucleo: dict, extensao: dict, iso: dict, regras: dict):
+    nucleo = dict(nucleo)
+    nucleo["conexoes"] = exigir_conexoes_publicas(nucleo.get("conexoes"))
+    extensao = dict(extensao)
+    if "conexoes" in extensao:
+        extensao["conexoes"] = exigir_conexoes_publicas(extensao.get("conexoes"))
     nuc = regras.get("nucleos_geograficos") or {}
     nunca = set(regras.get("nucleos_nunca_pais") or [])
     sem_nome = set(regras.get("tipos_sem_regra_por_nome") or [])
@@ -375,12 +395,15 @@ def derivar(nucleo: dict, extensao: dict, iso: dict, regras: dict):
                 lig = obter(origem)["ligacoes"].setdefault(destino, {"ex": [], "p": 0, "s": 0, "t": 0})
                 lig[marca] += 1
                 if len(lig["ex"]) < 4:
-                    lig["ex"].append([
+                    exemplo = [
                         (nos.get(id_o) or {}).get("nome") or "",
                         aresta.get("tipo") or "",
                         (nos.get(id_d) or {}).get("nome") or "",
                         marca,
-                    ])
+                    ]
+                    if aresta.get("grau_editorial") == "indicado":
+                        exemplo.append("indicado")
+                    lig["ex"].append(exemplo)
         elif a and b:
             obter(a)["internas"] += 1
         elif a or b:
@@ -434,7 +457,7 @@ def derivar(nucleo: dict, extensao: dict, iso: dict, regras: dict):
     return {"paises": publico}, cobertura, pendencias
 
 
-def main() -> None:
+def main() -> int:
     ap = argparse.ArgumentParser(description="Deriva mapa-mundi/dados-mundo.json")
     ap.add_argument("--nucleo", type=Path, default=RAIZ / "dados-nucleo.json")
     ap.add_argument("--extensao", type=Path, default=RAIZ / "dados-extensao.json")
@@ -457,7 +480,11 @@ def main() -> None:
                     no[campo] = fonte[campo]
     iso = carregar(args.iso)
     regras = carregar(args.regras)
-    publico, cobertura, pendencias = derivar(nucleo, extensao, iso, regras)
+    try:
+        publico, cobertura, pendencias = derivar(nucleo, extensao, iso, regras)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
     gravar(args.saida, publico)
     gravar(args.interno / "cobertura.json", cobertura)
     gravar(args.interno / "pendencias-pais.json", pendencias)
@@ -471,7 +498,8 @@ def main() -> None:
         "saida": str(args.saida),
         "sem_pais": cobertura["sem_pais"],
     }, ensure_ascii=False, sort_keys=True))
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

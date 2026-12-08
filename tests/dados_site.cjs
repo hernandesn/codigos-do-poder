@@ -38,6 +38,8 @@ function dataRef(html) {
 
 function mergeParts(nucleo, extensao) {
   const out = JSON.parse(JSON.stringify(nucleo));
+  // Âncoras do layout publicado: metadado do núcleo, fora da união investigativa.
+  if (out && typeof out === 'object') delete out.layout_base;
   if (!extensao || typeof extensao !== 'object') return out;
   if (extensao.versao != null && out.versao != null && String(extensao.versao) !== String(out.versao)) {
     throw new Error('versão da extensão diverge do núcleo');
@@ -69,7 +71,10 @@ function seedText(html, root) {
   const nucleo = JSON.parse(fs.readFileSync(nucleoPath, 'utf8'));
   if (!ref.extSrc) return fs.readFileSync(nucleoPath, 'utf8');
   const extensao = JSON.parse(fs.readFileSync(path.join(root, ref.extSrc.split('?')[0]), 'utf8'));
-  return stableStringify(mergeParts(nucleo, extensao));
+  const merged = mergeParts(nucleo, extensao);
+  // A união não carrega layout_base; a carga completa do mural (e o harness) sim.
+  if (nucleo && nucleo.layout_base) merged.layout_base = nucleo.layout_base;
+  return stableStringify(merged);
 }
 
 module.exports = { DATA_TAG, dataRef, mergeParts, stableStringify, seedText };

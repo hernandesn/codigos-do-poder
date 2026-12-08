@@ -31,6 +31,49 @@ const MAX_DATA_BYTES = 2_600_000;
 const MAX_DATA_GZIP_BYTES = 520_000;
 const gz = buffer => zlib.gzipSync(buffer, { level: 9 }).length;
 
+function citarFontes(valor, achados) {
+  if (!achados) achados = new Set();
+  if (Array.isArray(valor)) {
+    for (const item of valor) citarFontes(item, achados);
+    return achados;
+  }
+  if (!valor || typeof valor !== 'object') return achados;
+  for (const [chave, item] of Object.entries(valor)) {
+    if (chave === 'fontes' && Array.isArray(item)) {
+      for (const id of item) if (typeof id === 'string') achados.add(id);
+      else citarFontes(id, achados);
+      continue;
+    }
+    if ((chave === 'fonte' || chave === 'pergunta_fonte' || chave === 'id_fonte') && typeof item === 'string') {
+      achados.add(item);
+      continue;
+    }
+    if ((chave === 'localizadores_fontes' || chave === 'acesso_fontes') && item && typeof item === 'object' && !Array.isArray(item)) {
+      for (const id of Object.keys(item)) achados.add(id);
+    }
+    citarFontes(item, achados);
+  }
+  return achados;
+}
+
+function fontesCitadasSoPorConexaoInterna(doc) {
+  const internas = new Set();
+  const publicas = new Set();
+  for (const conexao of doc.conexoes || []) {
+    if (!conexao || typeof conexao !== 'object') continue;
+    const destino = conexao.visibilidade === 'interna' ? internas : publicas;
+    for (const id of citarFontes(conexao)) destino.add(id);
+  }
+  const mantem = new Set();
+  for (const nome of ['nos', 'estruturas_societarias', 'series_financeiras']) {
+    for (const id of citarFontes(doc[nome])) mantem.add(id);
+  }
+  const catalogo = new Set((doc.fontes || []).filter(f => f && f.id).map(f => f.id));
+  const so = new Set();
+  for (const id of internas) if (!publicas.has(id) && !mantem.has(id) && catalogo.has(id)) so.add(id);
+  return so;
+}
+
 test('mapa/index aponta para núcleo e extensão na raiz do site e não embute a base', () => {
   assert.ok(ref.src, 'data-src ausente');
   assert.ok(ref.extSrc, 'data-ext-src ausente');
@@ -107,7 +150,7 @@ test('união de núcleo e extensão passa no validateBase do mural', () => {
 const BUILD3_TOP = new Set(['casos', 'conexoes', 'fontes', 'nos', 'titulo', 'versao']);
 const BUILD3_NO = new Set(['id', 'nome', 'nota', 'nucleo', 'tipo', 'rascunho', 'recorte_pesquisa', 'edicao_local']);
 const BUILD3_CONEXAO = new Set([
-  'id', 'origem', 'destino', 'tipo', 'estado', 'intensidade', 'confianca',
+  'id', 'origem', 'destino', 'tipo', 'estado', 'intensidade', 'confianca', 'grau_editorial',
   'periodo', 'inicio', 'fim', 'afirmacao', 'limite', 'fontes',
   'localizadores_fontes', 'recorte_pesquisa', 'rascunho', 'caso_id',
 ]);
@@ -150,7 +193,14 @@ test('união só usa chaves da base enxuta da BUILD3 (nós, conexões, fontes, c
   assert.ok(fs.existsSync(baseFile), 'base da pesquisa ausente: ' + baseFile);
   const base = JSON.parse(fs.readFileSync(baseFile, 'utf8'));
   // HOTFIX-TEXT1 (c), PUB-PROPOSTA-INTERNA: fonte do tipo proposta_interna fica na base, fora do público.
-  const publicos = k => (k === 'fontes' ? base[k].filter(f => f.tipo !== 'proposta_interna') : base[k]);
+  // Conexão com visibilidade interna fica na base, fora do núcleo e da extensão.
+  // Fonte citada só por conexão interna também fica fora. Contagem = base − proposta_interna − só-internas.
+  const fontesSoInternas = fontesCitadasSoPorConexaoInterna(base);
+  const publicos = k => {
+    if (k === 'fontes') return base[k].filter(f => f.tipo !== 'proposta_interna' && !fontesSoInternas.has(f.id));
+    if (k === 'conexoes') return base[k].filter(c => c.visibilidade !== 'interna');
+    return base[k];
+  };
   for (const k of ['nos', 'conexoes', 'fontes', 'casos']) {
     assert.ok(Array.isArray(base[k]) && base[k].length > 0, 'base sem ' + k);
     assert.equal(data[k].length, publicos(k).length, 'contagem de ' + k + ' difere da base');

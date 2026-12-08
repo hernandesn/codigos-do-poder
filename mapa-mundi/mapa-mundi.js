@@ -796,7 +796,15 @@
           el('span', { text: P[b] ? P[b].nome : b }),
           el('b', { text: String(v.s + v.t + v.p) })
         ), tipos);
-        if (v.ex && v.ex[0]) li.append(el('p', { class: 'ex', text: v.ex[0][0] + ' · ' + rotulo(v.ex[0][1]) + ' · ' + v.ex[0][2] }));
+        if (v.ex && v.ex[0]) {
+          var ex0 = v.ex[0];
+          var linha = el('p', { class: 'ex' }, document.createTextNode(ex0[0] + ' · ' + rotulo(ex0[1]) + ' · ' + ex0[2]));
+          if (ex0[4] === 'indicado') {
+            linha.append(document.createTextNode(' · '));
+            linha.append(el('span', { class: 'tip-aviso', text: 'Indicado: não confirmado por ato oficial' }));
+          }
+          li.append(linha);
+        }
         ulL.append(li);
       });
       conteudo.append(ulL);
