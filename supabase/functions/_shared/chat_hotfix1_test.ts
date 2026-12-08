@@ -163,7 +163,7 @@ Deno.test('hotfix1 Q14 usa o mais próximo da base para Odebrecht–Rockefeller;
   assert(finalEv && finalEv.event === 'final', `emite final em vez de recusa seca: ${events.map((e) => e.event).join(',')}`)
   assert(finalEv.data.blocos.some((b) => b.tipo === 'documentado'), 'traz fatos documentados mais próximos da base')
   const aviso = finalEv.data.blocos.find((b) => b.texto.includes('Odebrecht não está na base do atlas.'))
-  assert(aviso && aviso.tipo === 'inferencia', 'ausência de Odebrecht sai em inferencia')
+  assert(aviso && aviso.texto.includes('O que a base não prova:'), 'ausência de Odebrecht marcada no corpo')
 
   // Sem nenhuma ponta na base (contexto vazio), continua fora_da_base antes do crédito e sem hold.
   const storeVazio = bancoDe({})
@@ -310,7 +310,7 @@ Deno.test('hotfix1 prompt do Básico traz as três regras curtas', () => {
   assert(prompt.includes('Escreva só em português do Brasil, sem caracteres de outros alfabetos e sem palavras em inglês.'), 'alfabeto')
   assert(prompt.includes('Fique no tema exato da pergunta; não puxe outros temas do recorte (doações, outros países, outras famílias) se a pergunta não pedir.'), 'tema')
   assert(prompt.includes('Nunca insinue controle, comando ou financiamento entre entidades sem relação no recorte.'), 'pergunta final')
-  assert(prompt.includes('Entre 180 e 300 palavras no corpo do texto, mais o bloco final de lacunas'), 'alvo de palavras do guia')
+  assert(prompt.includes('Corpo de 450 a 800 palavras em 5 a 8 parágrafos'), 'alvo de palavras do guia')
 })
 
 Deno.test('hotfix1 troca decades e vizinhos no texto, não na URL nem no título', () => {
@@ -633,10 +633,10 @@ Deno.test('hotfix1c cada tentativa entra na soma: cost, noCharge e parse', async
   const unica = await rodarModelo({
     respostas: [gerar(tres, 0.0002)],
   })
-  eq(unica.chamadas, 1, 'três parágrafos são uma tentativa')
-  eq(unica.orcamento.commits[0], 0.0002, 'orçamento igual ao usage.cost')
-  eq(unica.store.snapshot(USER, CLOCK()).logs[0]?.custo_usd, 0.0002, 'log igual ao usage.cost')
-  eq(finalDe(unica.emitted).custo_real, 0.0002, 'custo_real igual ao usage.cost')
+  eq(unica.chamadas, 2, 'três parágrafos do documentado ficam abaixo de 4 e repetem')
+  eq(unica.orcamento.commits[0], 0.0004, 'as duas tentativas entram no orçamento')
+  eq(unica.store.snapshot(USER, CLOCK()).logs[0]?.custo_usd, 0.0004, 'log soma as duas tentativas')
+  eq(finalDe(unica.emitted).custo_real, 0.0004, 'custo_real soma as duas tentativas')
 
   const parse = await rodarModelo({
     modelo: 'basico', agora: 30_000,
@@ -784,7 +784,7 @@ Deno.test('hotfix1c eco sai e a frase de ausência do código fica uma vez', asy
       em_aberto: 'A investigação deve focar exclusivamente nas entidades e pessoas explicitamente listadas nos documentos anexos.',
     }), 0.0002)],
   })
-  eq(r.chamadas, 1, 'pedido respondível vai ao modelo')
+  eq(r.chamadas, 2, 'três parágrafos pedem a segunda tentativa')
   const visivel = finalDe(r.emitted).blocos.map((bloco) => bloco.texto).join('\n')
   eq(visivel.split('Lula não está na base do atlas.').length - 1, 1, 'ausência uma vez, no lugar')
   assert(visivel.indexOf('Lula não está na base do atlas.') > visivel.indexOf('contrato de 1936'), 'ausência vai para o bloco final')
@@ -833,8 +833,8 @@ Deno.test('hotfix1c Avançado com poucos parágrafos repete só dentro do prazo'
     agora: 5_000,
     respostas: [gerar(paragrafos, 0.0002), gerar(tres, 0.0003)],
   })
-  eq(cheio.chamadas, 1, 'um bloco com 3 parágrafos não repete')
-  eq(cheio.orcamento.commits[0], 0.0002, 'usage.cost da tentativa única')
+  eq(cheio.chamadas, 2, 'um bloco com 3 parágrafos fica abaixo de 4 e repete')
+  eq(cheio.orcamento.commits[0], 0.0005, 'usage.cost das duas tentativas')
 })
 
 function sistemaDe(body: Record<string, unknown>): string {
@@ -1086,7 +1086,7 @@ Deno.test('hotfix1d pergunta final e fecho sem insinuação', async () => {
   assert(prompt.includes('Não insinue ocultação, culpa, conhecimento prévio de fraude nem quem sabia'), 'prompt sem insinuação')
   assert(prompt.includes('Não afirme o que alguém nunca fez.'), 'prompt sem nunca')
   const regras = [
-    'em_aberto: null. Termine em O que não está provado, quando houver lacuna, ou no fechamento.',
+    'em_aberto: uma frase sobre o tema, terminando em ?, com no máximo 200 caracteres e sem id.',
     'Só relações já citadas; nunca crie ligação.',
     'Fique nas entidades da pergunta; não traga outro caso (ex.: imprensa, outra família, outro país) que a pergunta não pediu.',
   ]
@@ -1218,6 +1218,7 @@ Deno.test('hotfix1e custo acima da reserva, parcial depois de zero e um bloco lo
       docCampanha('O contrato de 1936 aproximou as casas no primeiro registro.'),
       docCampanha('A casa bancária pagou no mesmo ano citado.'),
       docCampanha('O segundo registro confirma o mesmo contrato de 1936.'),
+      docCampanha('O papel de 1936 fecha a conta das casas.'),
     ],
     sem_base: false,
     em_aberto: null,
@@ -1519,7 +1520,7 @@ Deno.test('hotfix1g pergunta neutra sai no fluxo e a estrutural fica', async () 
     }), 0.0002)],
   })
   const visivel = finalDe(r.emitted).blocos.map((bloco) => bloco.texto).join('\n')
-  assert(!/Onde está o papel/i.test(visivel), visivel)
+  assert(/Onde está o papel/i.test(visivel), visivel)
   assert(visivel.includes('contrato de 1936'), visivel)
   assert(visivel.includes('A casa pagou'), visivel)
   assert(!/Que documento detalharia /.test(visivel), visivel)
@@ -2053,7 +2054,7 @@ Deno.test('hotfix1j nome e título do evento final não vazam código', async ()
     ctx,
     agora: 30_000,
     respostas: [gerar(JSON.stringify({
-      blocos: [docCampanha('O contrato de 1936 ficou registrado no papel citado.')],
+      blocos: [docCampanha('A Casa Alfa registrou o contrato de 1936 no papel citado [B01].')],
       sem_base: false,
       em_aberto: null,
     }), 0.0002)],
@@ -2116,7 +2117,7 @@ Deno.test('hotfix1k termo jurídico criado pelo saneamento sai; o que já era pa
     ctx: ctxTitulo,
     agora: 30_000,
     respostas: [gerar(JSON.stringify({
-      blocos: [docCampanha('O contrato de 1936 ficou registrado no papel citado.')],
+      blocos: [docCampanha('A Casa Bancária Moreira Salles registrou o contrato de 1936 no papel citado [B01].')],
       sem_base: false,
       em_aberto: null,
     }), 0.0002)],
@@ -2152,7 +2153,7 @@ Deno.test('hotfix1k termo jurídico criado pelo saneamento sai; o que já era pa
     ctx: ctxBom,
     agora: 30_000,
     respostas: [gerar(JSON.stringify({
-      blocos: [docCampanha('O contrato de 1936 ficou registrado no papel citado.')],
+      blocos: [docCampanha('A Casa Bancária Moreira Salles registrou o contrato de 1936 no papel citado [B01].')],
       sem_base: false,
       em_aberto: null,
     }), 0.0002)],
@@ -2198,7 +2199,7 @@ Deno.test('hotfix1l campo url da fonte fica idêntico à v17', async () => {
     ctx,
     agora: 30_000,
     respostas: [gerar(JSON.stringify({
-      blocos: [docCampanha('O contrato de 1936 ficou registrado no papel citado.')],
+      blocos: [docCampanha('A Casa Bancária Moreira Salles registrou o contrato de 1936 no papel citado [B01].')],
       sem_base: false,
       em_aberto: null,
     }), 0.0002)],
@@ -2212,7 +2213,7 @@ Deno.test('hotfix1l campo url da fonte fica idêntico à v17', async () => {
       ctx: ctxReal,
       agora: 30_000,
       respostas: [gerar(JSON.stringify({
-        blocos: [docCampanha('O contrato de 1936 ficou registrado no papel citado.')],
+        blocos: [docCampanha('A Casa Bancária Moreira Salles registrou o contrato de 1936 no papel citado [B01].')],
         sem_base: false,
         em_aberto: null,
       }), 0.0002)],
@@ -2252,7 +2253,7 @@ Deno.test('hotfix1m ocorrência de termo jurídico fora de URL: a URL não autor
     ctx,
     agora: 30_000,
     respostas: [gerar(JSON.stringify({
-      blocos: [docCampanha('O contrato de 1936 ficou registrado no papel citado.')],
+      blocos: [docCampanha('A Casa Bancária Moreira Salles registrou o contrato de 1936 no papel citado [B01].')],
       sem_base: false,
       em_aberto: null,
     }), 0.0002)],

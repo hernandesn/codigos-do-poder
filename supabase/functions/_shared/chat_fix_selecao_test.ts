@@ -167,7 +167,8 @@ Deno.test('1 seleção Soros/Lula ignora febre amarela e aponta Lula ausente', a
   assert(finalEv && finalEv.event === 'final', 'sem recusa seca: responde com o mais próximo da base')
   assert(finalEv.data.blocos.some((b) => b.tipo === 'documentado'), 'traz bloco documentado de Soros')
   const blocoAusente = finalEv.data.blocos.find((b) => b.texto.includes('Lula não está na base do atlas.'))
-  assert(blocoAusente && blocoAusente.tipo === 'inferencia', 'aponta Lula ausente em bloco inferencia')
+  assert(blocoAusente, 'aponta Lula ausente')
+  assert(blocoAusente.texto.includes('O que a base não prova:'), 'ausência marcada no corpo, não como fato solto')
   proibido(JSON.stringify(fluxo.emitted), ['febre', 'Febre', 'vacina', 'AP_E39', 'AP_E41', 'Resposta montada direto da base'])
   eq(JSON.stringify(Object.keys(prepared.meta).sort()), JSON.stringify([
     'conversa_id', 'custo_estimado', 'gratis_restantes', 'modelo', 'n_entidades', 'n_fontes', 'saldo_pago',
@@ -443,7 +444,7 @@ Deno.test('9 em_aberto não é anexado ao último bloco', async () => {
   assert(ultimo, 'último bloco')
   assert(!ultimo.texto.includes('\n\nQue documento detalharia o papel de Mauá?'), 'sem pergunta do código')
   assert(!ultimo.texto.includes('novo. Que documento'), 'não fica na mesma frase')
-  assert(!ultimo.texto.includes('deixa em aberto'), 'em_aberto do modelo não entra')
+  assert(!ultimo.texto.includes('Que documento detalharia'), 'sem pergunta estrutural')
 })
 
 Deno.test('10 Fundação X troca para foundation só com raiz do tipo fundacao', async () => {

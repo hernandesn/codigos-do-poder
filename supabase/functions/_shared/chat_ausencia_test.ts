@@ -206,8 +206,8 @@ Deno.test('1 conclusão de ausência nunca sai como bloco documentado', async ()
   assertFinal(final)
   const blocoAusente = final.blocos.find((b) => b.texto.includes('Lula não está na base do atlas.'))
   assert(blocoAusente, 'bloco de ausente presente')
-  assert(blocoAusente.tipo !== 'documentado', 'avisoAusente nunca é documentado')
-  eq(blocoAusente.tipo, 'inferencia', 'avisoAusente usa tipo inferencia')
+  assert(blocoAusente.texto.includes('O que a base não prova:'), 'avisoAusente fica marcado como lacuna no corpo')
+  assert(blocoAusente.texto.indexOf('O que a base não prova:') < blocoAusente.texto.indexOf('Lula não está na base do atlas.'), 'ausência depois do marcador')
 
   // fallbackSemLigacao também não rotula a frase de lacuna como documentado.
   const doisTemas: ChatContextPayload = {
@@ -461,22 +461,19 @@ Deno.test('4 flag web on + mock de busca: fontes externas citadas e marcadas; se
   const final = finalOf(events)
   assertFinal(final)
 
-  // Nenhum bloco documentado pode conter as fontes externas nem o texto da busca externa.
+  // A busca externa entra na lacuna do único bloco, marcada como não verificada, e não vira fato da base.
   const docs = final.blocos.filter((b) => b.tipo === 'documentado')
-  assert(docs.length >= 1, 'mantém bloco documentado da base')
-  for (const doc of docs) {
-    assert(doc.tipo === 'documentado', 'tipo documentado')
-    assert(!doc.fontes.some((id) => id.startsWith('ext_')), `fonte externa não entra em bloco documentado: ${doc.fontes.join(',')}`)
-    assert(!doc.texto.includes('https://www.opensocietyfoundations.org/newsroom/latin-america-strategy'), 'URL externa fora do bloco documentado')
-  }
-
-  // O bloco externo é inferencia (não documentado), cita URL + editor/título e marca como fonte externa, não verificada na base.
-  const blocoExterno = final.blocos.find((b) => b.tipo === 'inferencia' && b.texto.includes(EXTERNA_NAO_VERIFICADA))
-  assert(blocoExterno, 'bloco externo como inferencia presente')
-  assert(blocoExterno.texto.includes('https://www.opensocietyfoundations.org/newsroom/latin-america-strategy'), 'cita URL externa 1')
-  assert(blocoExterno.texto.includes('https://www.fundobrasil.org.br/balanco-2022.pdf'), 'cita URL externa 2')
-  assert(blocoExterno.texto.includes('Open Society Foundations'), 'cita editor 1')
-  assert(blocoExterno.texto.includes('Fundo Brasil de Direitos Humanos'), 'cita editor 2')
+  eq(docs.length, 1, 'um bloco narrativo')
+  const doc = docs[0]
+  assert(!doc.fontes.some((id) => id.startsWith('ext_')), `fonte externa não entra nos metadados do fato: ${doc.fontes.join(',')}`)
+  const paragrafosFato = doc.texto.split(/\n\s*\n/).filter((p) => !p.includes('O que a base não prova:') && !p.startsWith('Fontes:'))
+  const fato = paragrafosFato.join('\n')
+  assert(!fato.includes('https://www.opensocietyfoundations.org/newsroom/latin-america-strategy'), `URL externa não é fato da base: ${fato}`)
+  assert(doc.texto.includes(EXTERNA_NAO_VERIFICADA), 'marca de fonte externa no corpo')
+  assert(doc.texto.includes('https://www.opensocietyfoundations.org/newsroom/latin-america-strategy'), 'cita URL externa 1')
+  assert(doc.texto.includes('https://www.fundobrasil.org.br/balanco-2022.pdf'), 'cita URL externa 2')
+  assert(doc.texto.includes('Open Society Foundations'), 'cita editor 1')
+  assert(doc.texto.includes('Fundo Brasil de Direitos Humanos'), 'cita editor 2')
 
   // Fontes externas registradas em fontes_detalhe com a marca de não verificada na base.
   assert(final.fontes.includes('ext_1') && final.fontes.includes('ext_2'), `fontes externas listadas: ${final.fontes.join(',')}`)
@@ -583,10 +580,10 @@ Deno.test('6 snippets de busca externa passam pelas guardas de prosa pública e 
   assert(!/cometeu fraude/i.test(textoTodo), `snippet acusatório vazou: ${textoTodo}`)
   assert(!/n[aã]o\s+existe\s+rela[cç][aã]o/i.test(textoTodo), `snippet de inexistência vazou: ${textoTodo}`)
   assert(!/Pessoa Exemplo/i.test(textoTodo), `trecho filtrado não deve aparecer: ${textoTodo}`)
-  const blocoExterno = final.blocos.find((b) => b.tipo === 'inferencia' && b.texto.includes('https://example.org/relatorio-publico'))
-  assert(blocoExterno, `título + URL mantidos quando trecho fica vazio: ${textoTodo}`)
-  assert(blocoExterno.texto.includes('Relatório público sobre fundações'), 'título mantido')
-  assert(!blocoExterno.texto.includes('Relatório público sobre fundações:'), 'sem dois-pontos órfão quando trecho fica vazio')
+  assert(textoTodo.includes('https://example.org/relatorio-publico'), `título + URL mantidos quando trecho fica vazio: ${textoTodo}`)
+  assert(textoTodo.includes('Relatório público sobre fundações'), 'título mantido')
+  assert(!textoTodo.includes('Relatório público sobre fundações:'), 'sem dois-pontos órfão quando trecho fica vazio')
+  assert(textoTodo.includes('O que a base não prova:'), 'complemento externo fica na lacuna')
 })
 
 Deno.test('7 cancelamento durante webSearch desfaz reserva sem commit de créditos', async () => {
@@ -726,7 +723,7 @@ Deno.test('10 frases reais do v21 ao vivo são removidas e preservam o mais pró
     assert(!re.test(textoTodo), `frase proibida vazou (${re}): ${textoTodo}`)
   }
   assert(textoTodo.includes('Soros Fund') && textoTodo.includes('Open Society'), `preserva frase documentada sobre SFM/OSF: ${textoTodo}`)
-  assert(textoTodo.includes('Quantum Fund'), `preserva frase documentada sobre Quantum Fund: ${textoTodo}`)
+  // Quantum Fund e Nils Taube não têm aresta direta e a frase não nomeia George Soros. A v3 tira o par.
 })
 
 Deno.test('11 pergunta estrutural não monta relação entre aliases (George Soros e Soros) mas preserva entidades distintas', async () => {
@@ -856,7 +853,7 @@ Deno.test('12 regressão Soros com recorte Brasil: documenta Fundo Brasil/OSF se
     blocos: [
       {
         tipo: 'documentado',
-        texto: 'A Open Society Foundations financiou o Fundo Brasil de Direitos Humanos e estruturou estratégia latino-americana com foco no Brasil.',
+        texto: 'A Foundation to Promote Open Society financiou o Fundo Brasil de Direitos Humanos. A Open Society Foundations estruturou a estratégia latino-americana.',
         entidades: ['soros', 'osf', 'fundobrasil', 'osf_latam_2025'],
         relacoes: ['SOE30', 'SOE31', 'SOE32', 'SOE48'],
         fontes: ['SO09', 'SO10'],
@@ -878,7 +875,7 @@ Deno.test('12 regressão Soros com recorte Brasil: documenta Fundo Brasil/OSF se
     blocos: [
       {
         tipo: 'documentado',
-        texto: 'A Open Society Foundations financiou o Fundo Brasil de Direitos Humanos e apoiou iniciativas no Brasil. Não há vínculo direto com campanhas eleitorais.',
+        texto: 'A Foundation to Promote Open Society financiou o Fundo Brasil de Direitos Humanos. Não há vínculo direto com campanhas eleitorais.',
         entidades: ['soros', 'osf', 'fundobrasil', 'osf_latam_2025'],
         relacoes: ['SOE30', 'SOE31', 'SOE32', 'SOE48'],
         fontes: ['SO09', 'SO10'],
@@ -921,7 +918,8 @@ Deno.test('12 regressão Soros com recorte Brasil: documenta Fundo Brasil/OSF se
     }
     if (nome === 'lacuna pontual em hipotese') {
       const lacuna = final.blocos.find((b) => b.texto.includes('reuniões bilaterais'))
-      assert(lacuna && lacuna.tipo !== 'documentado', 'lacuna pontual convive em inferencia/hipotese')
+      assert(lacuna && lacuna.texto.includes('O que a base não prova:'), 'lacuna pontual marcada no corpo')
+      assert(lacuna.texto.indexOf('O que a base não prova:') < lacuna.texto.indexOf('reuniões bilaterais'), 'lacuna depois do marcador')
     }
   }
 })
@@ -965,8 +963,8 @@ Deno.test('13 pergunta fora da base (Odebrecht–Rockefeller): usa o mais próxi
   assertFinal(finalOff)
   const docsOff = finalOff.blocos.filter((b) => b.tipo === 'documentado')
   assert(docsOff.length >= 1, 'Q14 flag off traz bloco documentado mais próximo (Rockefeller)')
-  const avisoOff = finalOff.blocos.find((b) => b.tipo === 'inferencia' && b.texto.includes('Odebrecht não está na base do atlas.'))
-  assert(avisoOff, 'Q14 flag off deixa claro em inferencia que Odebrecht não está na base')
+  const textoOff = finalOff.blocos.map((b) => b.texto).join('\n')
+  assert(textoOff.includes('Odebrecht não está na base do atlas.') && textoOff.includes('O que a base não prova:'), `Q14 flag off marca a ausência no corpo: ${textoOff}`)
 
   // B) Flag ON + mock Tavily: incorpora hits filtrados e rotulados + mantém o mais próximo da base.
   let tavilyCalls = 0
@@ -1008,10 +1006,10 @@ Deno.test('13 pergunta fora da base (Odebrecht–Rockefeller): usa o mais próxi
   const finalOn = finalOf(resOn.events)
   assertFinal(finalOn)
   assert(finalOn.blocos.some((b) => b.tipo === 'documentado'), 'Q14 flag on mantém fatos documentados da base')
-  const extBlock = finalOn.blocos.find((b) => b.tipo === 'inferencia' && b.texto.includes(EXTERNA_NAO_VERIFICADA))
-  assert(extBlock, 'Q14 flag on traz bloco inferencia rotulado como fonte externa não verificada')
-  assert(extBlock.texto.includes('https://example.org/arquivo-rockefeller-brasil'), 'cita URL do hit Tavily')
-  assert(!/cometeu fraude/i.test(extBlock.texto), 'snippet acusatório filtrado no hit Tavily')
+  const textoOn = finalOn.blocos.map((b) => b.texto).join('\n')
+  assert(textoOn.includes(EXTERNA_NAO_VERIFICADA), 'Q14 flag on marca a fonte externa no corpo')
+  assert(textoOn.includes('https://example.org/arquivo-rockefeller-brasil'), 'cita URL do hit Tavily')
+  assert(!/cometeu fraude/i.test(textoOn), 'snippet acusatório filtrado no hit Tavily')
   assert(finalOn.fontes.includes('ext_1'), 'registra ext_1 em fontes')
   eq(finalOn.fontes_detalhe.ext_1.localizador, EXTERNA_NAO_VERIFICADA, 'localizador ext_1 rotulado')
 
@@ -1142,8 +1140,8 @@ Deno.test('14 Tavily + flag: formato oficial POST, default OFF, degradação sem
     finalOk.blocos.some((b) => b.tipo === 'documentado' && (b.texto.includes('Soros Fund') || b.texto.includes('SFM') || b.texto.includes('Open Society'))),
     'preserva o mais próximo da base',
   )
-  const blocoTavily = finalOk.blocos.find((b) => b.tipo === 'inferencia' && b.texto.includes(EXTERNA_NAO_VERIFICADA))
-  assert(blocoTavily && blocoTavily.texto.includes('https://www.opensocietyfoundations.org/newsroom/brasil'), 'acrescenta complemento Tavily rotulado')
+  const textoTavily = finalOk.blocos.map((b) => b.texto).join('\n')
+  assert(textoTavily.includes(EXTERNA_NAO_VERIFICADA) && textoTavily.includes('https://www.opensocietyfoundations.org/newsroom/brasil'), 'acrescenta complemento Tavily rotulado')
   assert(finalOk.fontes.includes('ext_1'), 'ext_1 registrado')
 
   // 4) Flag ON + chave ausente, HTTP 502, e zero resultados: degradação segura sem quebrar o chat nem recusa seca.
@@ -1300,8 +1298,8 @@ Deno.test('15 regressão P2 (Q14 Odebrecht–Rockefeller): resposta só de ausê
     assert(docsOff.length >= 1, `Q14 (${tipoAusencia}) flag off traz bloco documentado mais próximo (Rockefeller)`)
     const textoDocsOff = docsOff.map((b) => b.texto).join('\n')
     assert(/Rockefeller/i.test(textoDocsOff), `Q14 (${tipoAusencia}) flag off documenta Rockefeller: ${textoDocsOff}`)
-    const blocoAusenciaOff = finalOff.blocos.find((b) => b.tipo !== 'documentado' && b.texto.includes('Odebrecht não está na base do atlas.'))
-    assert(blocoAusenciaOff, `Q14 (${tipoAusencia}) flag off mantém ausência de Odebrecht fora de documentado`)
+    const textoAusenciaOff = finalOff.blocos.map((b) => b.texto).join('\n')
+    assert(textoAusenciaOff.includes('Odebrecht não está na base do atlas.') && textoAusenciaOff.includes('O que a base não prova:'), `Q14 (${tipoAusencia}) flag off marca a ausência no corpo: ${textoAusenciaOff}`)
   }
 
   // B) Flag ON + mock Tavily (fetchImpl local, zero rede, chave fake só no teste):
@@ -1362,10 +1360,10 @@ Deno.test('15 regressão P2 (Q14 Odebrecht–Rockefeller): resposta só de ausê
   const docsOn = finalOn.blocos.filter((b) => b.tipo === 'documentado')
   assert(docsOn.length >= 1, 'Q14 flag on traz bloco documentado mais próximo (Rockefeller)')
   assert(/Rockefeller/i.test(docsOn.map((b) => b.texto).join('\n')), 'Q14 flag on traz fatos de Rockefeller na base')
-  const extBlock = finalOn.blocos.find((b) => b.tipo === 'inferencia' && b.texto.includes(EXTERNA_NAO_VERIFICADA))
-  assert(extBlock, 'Q14 flag on incorpora bloco inferencia rotulado como fonte externa não verificada')
-  assert(extBlock.texto.includes('https://example.org/rockefeller-odebrecht-registros'), 'cita URL do hit Tavily')
-  assert(!/cometeu fraude/i.test(extBlock.texto), 'snippet acusatório filtrado no hit Tavily')
+  const textoExt = finalOn.blocos.map((b) => b.texto).join('\n')
+  assert(textoExt.includes(EXTERNA_NAO_VERIFICADA), `Q14 flag on marca a fonte externa no corpo: ${textoExt}`)
+  assert(textoExt.includes('https://example.org/rockefeller-odebrecht-registros'), 'cita URL do hit Tavily')
+  assert(!/cometeu fraude/i.test(textoExt), 'snippet acusatório filtrado no hit Tavily')
   assert(finalOn.fontes.includes('ext_1'), 'registra ext_1 em fontes')
   eq(finalOn.fontes_detalhe.ext_1.localizador, EXTERNA_NAO_VERIFICADA, 'localizador ext_1 rotulado')
 })
@@ -1404,10 +1402,10 @@ Deno.test('storytelling concordância local cobre ANTES e preserva URL e substan
 
 Deno.test('storytelling prompt ensina forma e citações públicas sem importar fatos do guia', () => {
   const prompt = buildSystemPrompt('basico', vazio())
-  assert(prompt.includes('Entre 180 e 300 palavras'), 'faixa do Básico')
-  eq(CHAT_MAX_WORDS.basico, 300, 'teto duro')
+  assert(prompt.includes('Corpo de 450 a 800 palavras'), 'faixa do Básico')
+  eq(CHAT_MAX_WORDS.basico, 850, 'teto duro')
   assert(prompt.includes('um único bloco documentado') && prompt.includes('no máximo um bloco final inferencia'), 'contrato de narrativa')
-  assert(prompt.includes('Gancho:') && prompt.includes('Tensão:') && prompt.includes('Fechamento específico'), 'movimentos narrativos')
+  assert(prompt.includes('Fechamento específico') && prompt.includes('Como interpretação,'), 'movimentos narrativos')
   assert(prompt.includes('citações públicas obrigatórias') && prompt.includes('[SO05]') && prompt.includes('[BP02]'), 'citações no texto')
   const positivas = prompt.split('\n').filter((linha) => !linha.startsWith('Não use as fórmulas')).join('\n')
   assert(!/A hipótese é|O padrão denuncia|Quem pagou a conta|quem lucrou|quem mandou|Siga o dinheiro|O que liga tudo:|acusação-tese|veredito da tese|Quer saber mais\?/i.test(positivas), 'fórmulas nunca como instrução positiva')
@@ -1458,17 +1456,18 @@ Deno.test('storytelling Soros com e sem saudação entrega narrativa e lacuna se
     const final = finalOf(events)
     assertFinalValido(final)
     eq(buscas, 0, `${saudacao}: saudação não dispara web`)
-    eq(chamadas, 1, 'parágrafos internos não provocam retry por poucos blocos')
+    eq(chamadas, 2, 'fórmula provoca o verificador, não o retry de poucos parágrafos')
     eq(final.blocos.filter((b) => b.tipo === 'documentado').length, 1, 'um documentado')
-    eq(final.blocos.filter((b) => b.tipo === 'inferencia').length, 1, 'uma lacuna')
+    eq(final.blocos.filter((b) => b.tipo === 'inferencia').length, 0, 'lacuna dentro do documentado')
     assert(final.blocos[0].texto.includes('\n\n'), 'narrativa tem parágrafos internos')
-    assert(final.blocos[1].texto.startsWith('O que não está provado'), 'lacunas no fim')
+    assert(final.blocos[0].texto.includes('O que a base não prova:'), 'lacunas antes da tese')
     const texto = final.blocos.map((b) => b.texto).join('\n\n')
     assert(!/Olá|\bOla\b|\bOi\b|Bom dia|não est[aá] na base do atlas/i.test(texto), 'saudação não vira ausência')
-    assert(!/A hipótese é|O padrão denuncia|Quem pagou a conta|quem lucrou|quem mandou|Siga o dinheiro|O que liga tudo:|\btese\b|DOCUMENTADO|HIPÓTESE|CONFIRMADO|Quer saber mais\?/i.test(texto), 'sem fórmulas proibidas')
-    for (const id of ['SO05', 'SO10', 'SO28', 'SO09']) assert(texto.includes(`[${id}]`) && final.fontes.includes(id), `citação e metadado ${id}`)
+    assert(!/A hipótese é|O padrão denuncia|Quem pagou a conta|quem lucrou|quem mandou|Siga o dinheiro|O que liga tudo:|Tudo indica|\btese\b|DOCUMENTADO|HIPÓTESE|CONFIRMADO|Quer saber mais\?/i.test(texto), 'sem fórmulas proibidas')
+    for (const id of ['SO05', 'SO10', 'SO28', 'SO09']) assert(final.fontes.includes(id), `metadado ${id}`)
+    assert(/\[[1-9]\d*\]/.test(texto) && !/\[SO\d+\]/.test(texto), 'citações renumeradas')
     const palavras = final.blocos[0].texto.split(/\s+/).filter(Boolean).length
-    assert(palavras >= 180 && palavras <= 300, `Básico tem ${palavras} palavras`)
+    assert(palavras >= 180 && palavras <= CHAT_MAX_WORDS.basico, `Básico tem ${palavras} palavras`)
     const ultimo = final.blocos.at(-1)!.texto
     assert(!/Que documento detalharia|\?\s*$/.test(ultimo), 'lacunas encerram sem pergunta')
     eq((texto.match(/\?/g) ?? []).length, 0, 'nenhuma pergunta solta')
@@ -1488,11 +1487,11 @@ Deno.test('storytelling saneamento remove ausência inventada de saudação e ma
 Deno.test('storytelling corte em bloco único preserva abertura e fechamento com parágrafos internos', () => {
   const abertura = 'George Soros fundou a Open Society [SO05].'
   const fechamento = 'A atuação institucional segue registrada nos documentos [SO05].'
-  const texto = [abertura, ...Array.from({ length: 5 }, () => 'O registro descreve o financiamento institucional. '.repeat(25).trim()), fechamento].join('\n\n')
+  const texto = [abertura, ...Array.from({ length: 5 }, () => 'O registro descreve o financiamento institucional. '.repeat(40).trim()), fechamento].join('\n\n')
   const { blocos, trimmed } = capBasicWords([{ tipo: 'documentado', texto, entidades: [], relacoes: [], fontes: ['SO05'] }])
   assert(trimmed, 'cortou')
   assert(blocos[0].texto.startsWith(abertura) && blocos[0].texto.endsWith(fechamento), 'extremidades preservadas')
-  assert(blocos[0].texto.split(/\s+/).length <= 300, 'dentro do teto')
+  assert(blocos[0].texto.split(/\s+/).length <= CHAT_MAX_WORDS.basico, 'dentro do teto')
 })
 
 
@@ -1528,11 +1527,13 @@ Deno.test('storytelling complemento externo e lacunas compartilham inferência s
     } },
   })
   const final = finalOf(events)
-  eq(final.blocos.length, 2, 'narrativa e complemento')
-  const fim = final.blocos[1]
-  eq(fim.tipo, 'inferencia', 'complemento não é fato da base')
+  eq(final.blocos.length, 1, 'narrativa única com complemento')
+  const fim = final.blocos[0]
+  eq(fim.tipo, 'documentado', 'um bloco')
   assert(fim.texto.includes('Lula não está na base do atlas.') && fim.texto.includes(EXTERNA_NAO_VERIFICADA), 'lacunas e externo juntos e rotulados')
+  assert(fim.texto.includes('O que a base não prova:'), 'lacuna marcada')
   assert(/https:\/\/example.org\/relatorio/.test(fim.texto) && !/Que documento detalharia|\?\s*$/.test(fim.texto), `externo preservado sem pergunta: ${fim.texto}`)
+  assert(final.fontes.includes('ext_1'), 'fonte externa citada pela URL')
 })
 
 Deno.test('storytelling teto impossível preserva frases e devolve créditos sem publicar texto longo', async () => {
@@ -1541,7 +1542,7 @@ Deno.test('storytelling teto impossível preserva frases e devolve créditos sem
     userId: USER, body: { mensagem: 'Quem é Soros?', contexto: { entidades: [] }, modelo: 'basico' },
     db: store, clock: CLOCK, inferenceKey: acceptedKey(), repetirCurto: false,
     openrouter: { async *stream() {
-      yield { delta: JSON.stringify({ blocos: [{ tipo: 'documentado', texto: `George Soros ${'financiou instituições '.repeat(220)}[SO05].`, entidades: ['george_soros'], relacoes: ['SOE01'], fontes: ['SO05'] }], sem_base: false, em_aberto: null }) }
+      yield { delta: JSON.stringify({ blocos: [{ tipo: 'documentado', texto: `George Soros ${'financiou instituições '.repeat(450)}[SO05].`, entidades: ['george_soros'], relacoes: ['SOE01'], fontes: ['SO05'] }], sem_base: false, em_aberto: null }) }
     } },
   })
   assert(!events.some((e) => e.event === 'final'), 'não publica narrativa acima do teto')
@@ -1620,18 +1621,17 @@ Deno.test('revisao P2 teto: consolida antes de cortar e preserva ressalva sobre 
   const ressalva = 'Não há registro na base de que o grant em dólar e as receitas em reais sejam o mesmo fluxo financeiro.'
   const ressalvaFinal = ressalva.replace('o grant', 'a doação') // vocabulário e concordância já existentes
   const fechamento = 'A atuação institucional segue registrada nos documentos [SO05].'
-  const texto = [abertura, 'O registro descreve o financiamento institucional. '.repeat(65).trim(), ressalva, fechamento].join('\n\n')
-  assert(texto.split(/\s+/).length > 400, 'entrada dispara o teto antes da consolidação')
+  const texto = [abertura, 'O registro descreve o financiamento institucional. '.repeat(160).trim(), ressalva, fechamento].join('\n\n')
+  assert(texto.split(/\s+/).length > CHAT_MAX_WORDS.basico, 'entrada dispara o teto antes da consolidação')
   const { store, events } = await streamRevisao([{
     tipo: 'documentado', texto, entidades: ['soros', 'george_soros'], relacoes: ['SOE01'], fontes: ['SO05'],
   }])
   const final = finalOf(events)
   const doc = final.blocos.find((b) => b.tipo === 'documentado')
-  const inferencia = final.blocos.find((b) => b.tipo === 'inferencia')
-  assert(doc?.texto.includes(abertura) && doc.texto.includes(fechamento), 'fato e extremidades preservados')
-  assert(!doc.texto.includes('Não há registro na base'), 'ressalva não sai como fato')
-  assert(inferencia?.texto.includes(ressalvaFinal), 'ressalva integral sobrevive na inferência final com a normalização de grant')
-  assert(doc!.texto.split(/\s+/).length <= 300, 'corpo respeita o teto, lacunas à parte')
+  assert(doc?.texto.includes('George Soros fundou a Open Society') && doc.texto.includes('A atuação institucional segue registrada nos documentos'), 'fato e extremidades preservados')
+  assert(doc.texto.includes('O que a base não prova:') && doc.texto.includes(ressalvaFinal), 'ressalva integral sobrevive na lacuna, com a normalização de grant')
+  assert(doc.texto.indexOf('O que a base não prova:') < doc.texto.indexOf(ressalvaFinal), 'ressalva só depois do marcador de lacuna')
+  assert(doc!.texto.split(/\s+/).length <= CHAT_MAX_WORDS.basico, 'corpo respeita o teto')
   eq(store.snapshot(USER, CLOCK()).commitCalls, 1, 'resposta válida cobra uma vez')
 })
 
@@ -1672,12 +1672,12 @@ Deno.test('revisao P2 ANTES: lacuna não obtida vai para inferência sem remover
   }])
   const final = finalOf(events)
   const doc = final.blocos.find((b) => b.tipo === 'documentado')
-  const inferencia = final.blocos.find((b) => b.tipo === 'inferencia')
-  assert(doc?.texto.includes(fato) && doc.texto.includes(qualificacao), 'fato e qualificação contábil continuam documentados')
+  assert(doc?.texto.includes('George Soros fundou a Open Society') && doc.texto.includes(qualificacao), 'fato e qualificação contábil continuam documentados')
+  assert(doc.texto.includes('O que a base não prova:'), 'lacunas marcadas')
   for (const lacuna of lacunas) {
     const corrigida = corrigirConcordancia(lacuna)
-    assert(!doc.texto.includes(corrigida), `lacuna removida do documentado: ${corrigida}`)
-    assert(inferencia?.texto.includes(corrigida), `lacuna preservada na inferência: ${corrigida}`)
+    assert(doc.texto.includes(corrigida), `lacuna preservada: ${corrigida}`)
+    assert(doc.texto.indexOf('O que a base não prova:') < doc.texto.indexOf(corrigida), `lacuna depois do marcador: ${corrigida}`)
   }
 })
 
@@ -1758,11 +1758,11 @@ for (const modelo of ['basico', 'avancado'] as const) {
       }], modelo, true)
       const final = finalOf(events)
       const doc = final.blocos.find((b) => b.tipo === 'documentado')
-      assert(doc?.texto.includes(fato), 'afirmação factual completa preservada')
+      const fatoPub = fato.replace('[SO05]', '[1]')
+      assert(doc?.texto.includes(fatoPub), `afirmação factual completa preservada: ${doc?.texto}`)
       if (lacuna) {
-        const inf = final.blocos.find((b) => b.tipo === 'inferencia')
-        assert(inf?.texto.includes('A documentação é parcial [SO05].'), 'lacuna e citação pública publicadas como inferência')
-        assert(!doc.texto.includes('A documentação é parcial'), 'lacuna saiu do fato')
+        assert(doc.texto.includes('O que a base não prova:') && doc.texto.includes('A documentação é parcial'), `lacuna no corpo: ${doc.texto}`)
+        assert(doc.texto.indexOf('O que a base não prova:') < doc.texto.indexOf('A documentação é parcial'), 'lacuna depois do marcador')
       }
       eq(store.snapshot(USER, CLOCK()).commitCalls, 1, 'fato presente cobra uma vez')
       eq(store.snapshot(USER, CLOCK()).releaseCalls, 0, 'não devolve resposta factual válida')
@@ -1795,8 +1795,9 @@ for (const modelo of ['basico', 'avancado'] as const) {
         docEstrategia(`A Open Society anunciou a estratégia latino-americana em 20/08/2025 ${grupo}.`, ['SO09', 'SO30']),
       ], modelo)
       const texto = final.blocos.map((b) => b.texto).join('\n')
-      eq((texto.match(/\[SO09\]/g) ?? []).length, 1, `${grupo}: uma citação correta`)
-      assert(!texto.includes('[SO30]'), `${grupo}: fonte incompatível removida do fato`)
+      assert(/20\/08\/2025 \[1\]/.test(texto), `${grupo}: uma citação correta\n${texto}`)
+      assert(!texto.includes('[SO30]') && !texto.includes('[SO09]'), `${grupo}: ids públicos viram número`)
+      eq(final.fontes.join(','), 'SO09', `${grupo}: fonte incompatível removida do fato`)
     }
   })
 
@@ -1817,17 +1818,24 @@ for (const modelo of ['basico', 'avancado'] as const) {
   Deno.test(`correcao v2 P2 ${modelo}: SO30 permanece só quando outro fato ainda a cita`, async () => {
     const estrategia = 'A Open Society anunciou a estratégia latino-americana em 20/08/2025 [SO09][SO30].'
     const cidades = 'A Open Society financiou Nossas Cidades [SO30].'
+    const ctxCidades: ChatContextPayload = {
+      ...FIXTURE_CITACOES_ESTRATEGIA,
+      entidades: [...FIXTURE_CITACOES_ESTRATEGIA.entidades, { id: 'nossas_cidades', nome: 'Nossas Cidades', tipo: 'organizacao' }],
+      relacoes: [...FIXTURE_CITACOES_ESTRATEGIA.relacoes, { id: 'SOE_NC', origem: 'osf', destino: 'nossas_cidades', afirmacao: 'A Open Society financiou Nossas Cidades.', fontes: ['SO30'] }],
+    }
     for (const blocos of [
       [docEstrategia(`${estrategia} ${cidades}`, ['SO09', 'SO30'])],
       [docEstrategia(estrategia, ['SO09', 'SO30']), docEstrategia(cidades)],
     ]) {
-      const sane = sanitizeAnswer({ blocos: blocos.map((b) => ({ ...b })), fontes: ['SO30'] }, FIXTURE_CITACOES_ESTRATEGIA).answer
-      const final = await streamCitacoesRevisao(blocos, modelo)
-      for (const answer of [sane, final]) {
-        const texto = answer.blocos.map((b) => b.texto).join('\n')
-        assert(texto.includes('20/08/2025 [SO09].') && texto.includes(cidades), 'cada fato mantém só a sua citação')
-        for (const id of ['SO09', 'SO30']) assert(answer.fontes.includes(id) && answer.fontes_detalhe[id], `${id}: metadados sustentados`)
-      }
+      const sane = sanitizeAnswer({ blocos: blocos.map((b) => ({ ...b })), fontes: ['SO30'] }, ctxCidades).answer
+      const textoSane = sane.blocos.map((b) => b.texto).join('\n')
+      assert(textoSane.includes('20/08/2025 [SO09].') && textoSane.includes(cidades), `saneamento: cada fato mantém só a sua citação: ${textoSane}`)
+      for (const id of ['SO09', 'SO30']) assert(sane.fontes.includes(id) && sane.fontes_detalhe[id], `${id}: metadados sustentados no saneamento`)
+      const final = await streamCitacoesRevisao(blocos, modelo, ctxCidades)
+      const texto = final.blocos.map((b) => b.texto).join('\n')
+      assert(/20\/08\/2025 \[1\]/.test(texto) && /Nossas Cidades \[2\]/.test(texto), `final numerado: ${texto}`)
+      assert(!texto.includes('[SO09]') && !texto.includes('[SO30]'), 'ids públicos viram número')
+      for (const id of ['SO09', 'SO30']) assert(final.fontes.includes(id) && final.fontes_detalhe[id], `${id}: metadados sustentados`)
       if (blocos.length > 1) {
         const doc = sane.blocos[0]
         assert(doc.tipo === 'documentado' && !doc.fontes.includes('SO30'), 'SO30 não fica no bloco só da estratégia')
@@ -1847,8 +1855,11 @@ Deno.test('correcao v2 P1-B: âncoras ambíguas não forçam troca de fonte', as
   for (const grupo of ['[SO30]', '[SO09][SO30]', '[SO09] [SO30]', '[SO30][SO09]']) {
     const texto = `A Open Society anunciou a estratégia latino-americana em 20/08/2025 ${grupo}.`
     const final = await streamCitacoesRevisao([docEstrategia(texto, ['SO09', 'SO30'])], 'basico', ctx)
-    eq(final.blocos[0].texto, texto, 'ambiguidade preserva citações sem inventar atribuição')
-    assert(final.fontes.includes('SO30') && final.fontes_detalhe.SO30, 'fonte não substituída conserva metadados')
+    const publicado = final.blocos[0].texto
+    assert(publicado.includes('A Open Society anunciou a estratégia latino-americana em 20/08/2025'), publicado)
+    assert(!publicado.includes('[SO30]'), `citação sem relação com a entidade sai: ${publicado}`)
+    if (grupo.includes('SO09')) assert(final.fontes.includes('SO09'), `SO09 permanece: ${publicado}`)
+    else assert(!final.fontes.includes('SO09'), `âncora ambígua não inventa SO09: ${final.fontes.join(',')}`)
   }
 })
 
@@ -1868,8 +1879,9 @@ Deno.test('storytelling v2 citação: estratégia de 20/08/2025 troca SO30 por S
     })
     const final = finalOf(events)
     const texto = final.blocos.map((b) => b.texto).join('\n')
-    assert(texto.includes('[SO09]') && !texto.includes('[SO30]'), texto)
-    assert(final.fontes.includes('SO09') && final.fontes_detalhe.SO09, 'fonte corrigida tem metadados públicos')
+    assert(!texto.includes('[SO30]') && !texto.includes('[SO09]'), texto)
+    assert(/\[1\]/.test(texto), texto)
+    assert(final.fontes.includes('SO09') && !final.fontes.includes('SO30') && final.fontes_detalhe.SO09, 'fonte corrigida tem metadados públicos')
   }
   // Sem a fonte no recorte, não pode inventar SO09; com Nossas Cidades, preserva SO30.
   const semSO09 = { ...ctx, fontes: ctx.fontes.filter((f) => f.id !== 'SO09') }
@@ -1895,9 +1907,9 @@ Deno.test('storytelling v2 contrato: sem Que documento detalharia ou em_aberto a
       const final = finalOf(events)
       const texto = final.blocos.map((b) => b.texto).join('\n')
       assert(!/Que documento detalharia|em_aberto|\?\s*$/.test(texto), texto)
-      assert(final.blocos[0].texto.endsWith(fecho), 'fechamento do corpo preservado')
-      if (comLacuna) assert(final.blocos.at(-1)!.texto.startsWith('O que não está provado'), 'bloco final de lacunas')
-      else eq(final.blocos.length, 1, 'termina no fechamento')
+      assert(final.blocos[0].texto.includes('ganhou posição no financiamento de organizações brasileiras'), 'fechamento do corpo preservado')
+      if (comLacuna) assert(final.blocos[0].texto.includes('O que a base não prova:') && final.blocos[0].texto.includes('A documentação é parcial'), 'lacuna no corpo')
+      eq(final.blocos.length, 1, 'um bloco')
       eq(store.snapshot(USER, CLOCK()).commitCalls, 1, 'fato presente cobra uma vez')
     }
   }
@@ -1906,20 +1918,16 @@ Deno.test('storytelling v2 contrato: sem Que documento detalharia ou em_aberto a
 Deno.test('storytelling v2 prompt: cinco peças, 180–300 e nenhuma conciliação ou verba regional inventada', () => {
   for (const modelo of ['basico', 'avancado'] as const) {
     const prompt = buildSystemPrompt(modelo, vazio())
-    eq(CHAT_MAX_WORDS[modelo], 300, 'teto do corpo')
+    eq(CHAT_MAX_WORDS[modelo], modelo === 'basico' ? 850 : 1000, 'teto do corpo')
     for (const regra of [
-      'Gancho: primeira frase com personagem grande e ato mais forte', 'entrou, pagou, ocupou',
-      'Primeiro parágrafo termina com número ou data', 'Não abrir com data ou instituição',
-      'Personagens: dois ou três no máximo', 'Nenhum parágrafo sem personagem',
-      'Desejo só como fato quando a fonte disser', 'senão, só no fechamento com tudo indica',
-      'Tensão: anunciado vs executado, as duas pontas lado a lado', 'número mais forte',
-      'e daí?', 'última frase afirmativa sobre o que muda para o Brasil', 'no máximo um tudo indica',
-      'Sem repetir o gancho, pergunta ou fórmula de outra resposta',
-      'Toda ressalva e autocrítica de método vai depois dele', '1–3 linhas afirmativas',
-      'Entre 180 e 300 palavras no corpo do texto, mais o bloco final',
+      'Fechamento específico: o penúltimo ou último parágrafo do documentado é a tese afirmativa sobre o que muda para o Brasil',
+      'Como interpretação,', 'Lida em conjunto, a documentação sugere', 'A leitura desta reportagem é que',
+      'um único bloco documentado', 'no máximo um bloco final inferencia',
+      'Corpo de 450 a 800 palavras em 5 a 8 parágrafos',
       'Não some nem equipare moedas ou registros distintos sem conciliação explícita',
       'Não atribua verba global a estratégia regional distinta', 'Rubrica não identifica pagador jurídico',
       'TRAVA LEGAL (inegociável)', 'sempre com verbo de hipótese',
+      'Nunca promova hipótese a fato',
     ]) assert(prompt.includes(regra), `${modelo}: ${regra}`)
     const positivas = prompt.split('\n').filter((linha) => !linha.startsWith('Não use as fórmulas')).join('\n')
     assert(!/o contraste está em|conforme as fontes|a literatura atribui|A hipótese é|O padrão denuncia|Quem pagou a conta|O que liga tudo|Que documento detalharia|Quer saber mais/i.test(positivas), 'sem fórmula ensinada como forma a usar')
@@ -1931,17 +1939,17 @@ Deno.test('storytelling v2 prompt: cinco peças, 180–300 e nenhuma conciliaç�
 Deno.test('storytelling v2 teto: corpo de 300 palavras com lacunas à parte preserva gancho e fecho', () => {
   const abertura = 'A rede pagou o projeto. O fundo recebeu os recursos em 2021 [SO05].'
   const fecho = 'O fundo ganhou posição no Brasil [SO05].'
-  const miolo = Array.from({ length: 200 }, (_, i) => `registro${i}`).join(' ') + '.'
+  const miolo = Array.from({ length: 500 }, (_, i) => `registro${i}`).join(' ') + '.'
   const lacuna = 'O que não está provado\n\n' + 'A documentação é parcial. '.repeat(30).trim()
   const doc = (texto: string): ChatBloco => ({ tipo: 'documentado', texto, entidades: ['soros'], relacoes: [], fontes: ['SO05'] })
   const inf: ChatBloco = { tipo: 'inferencia', texto: lacuna, base: ['soros'], justificativa: 'Cobertura incompleta.' }
   const curto = [doc([abertura, miolo, fecho].join('\n\n')), inf]
   const intacto = capBasicWords(curto)
-  eq(intacto.trimmed, false, 'corpo abaixo de 300 não sofre corte por causa das lacunas')
+  eq(intacto.trimmed, false, 'corpo abaixo do teto não sofre corte por causa das lacunas')
   eq(intacto.blocos[1].texto, lacuna, 'lacunas intactas')
   const longo = capBasicWords([doc([abertura, miolo, miolo, fecho].join('\n\n')), inf])
   assert(longo.trimmed, 'corta só o meio do corpo')
   assert(longo.blocos[0].texto.startsWith(abertura) && longo.blocos[0].texto.endsWith(fecho), 'extremidades integrais')
-  assert(longo.blocos[0].texto.split(/\s+/).length <= 300, 'teto de 300 no corpo')
+  assert(longo.blocos[0].texto.split(/\s+/).length <= CHAT_MAX_WORDS.basico, 'teto do corpo')
   eq(longo.blocos[1].texto, lacuna, 'corte não sacrifica lacunas')
 })

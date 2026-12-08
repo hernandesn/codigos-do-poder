@@ -1286,7 +1286,7 @@ Deno.test('F1c(a): sem_base:true com documentado válido responde, cobra e loga 
     const result = await chat({ database: store, openrouter: model.client, inferenceKey: acceptedKey(), repetirCurto: false })
     eq(result.httpStatus, 200, 'http')
     const final = finalOf(result)
-    eq(final.blocos.length, 2, 'resposta do modelo mantida')
+    eq(final.blocos.length, 1, 'resposta do modelo mantida num bloco')
     eq(final.gratis_restantes, 19, 'um crédito debitado')
     eq(final.custo_real, 0.0002, 'custo real cobrado')
     const state = store.snapshot(USER, CLOCK())
@@ -1313,13 +1313,17 @@ Deno.test('F1c(a): sem_base:true com documentado válido responde, cobra e loga 
 
 Deno.test('F1c(b): lacunas fecham o último bloco sem chave nova; em_aberto do modelo não entra; sem_base com blocos vazios segue fora_da_base', async () => {
   const pergunta = 'O que o recorte ainda deixa em aberto?'
-  const fim = 'O que não está provado\n\nA leitura não cria fato novo.'
   for (const over of [{ em_aberto: pergunta }, {}, { em_aberto: null }] as const) {
     const model = scripted([{ delta: answerJson(over) }])
     const final = finalOf(await chat({ database: db(), openrouter: model.client, inferenceKey: acceptedKey() }))
-    eq(final.blocos.length, 2, 'blocos mantidos')
-    eq(final.blocos[1].texto, fim, 'texto do último bloco')
+    eq(final.blocos.length, 1, 'um bloco narrativo')
+    const texto = final.blocos[0].texto
+    assert(/Mauá aparece\b/.test(texto) && texto.includes('com fonte'), `fato mantido: ${texto}`)
+    assert(texto.includes('O que a base não prova:') && texto.includes('A leitura não cria fato novo.'), `lacuna no corpo: ${texto}`)
     assert(!('em_aberto' in final) && final.blocos.every((b) => !('em_aberto' in b)), 'contrato UX3a sem chave extra')
+    assert(!texto.includes('Que documento detalharia'), 'sem pergunta estrutural')
+    if (over.em_aberto) assert(/deixa em aberto/i.test(texto), `pergunta benigna entra: ${texto}`)
+    else assert(!/deixa em aberto/i.test(texto), `sem pergunta quando o modelo não mandou: ${texto}`)
   }
   const st = db()
   const vazio = scripted([{ delta: answerJson({ sem_base: true, blocos: [], em_aberto: pergunta }) }])
@@ -1367,13 +1371,14 @@ Deno.test('F1e: lacuna isolada não cobra; frase canônica não duplica nem entr
   ] }))
   const final = finalOf(result)
   // R2: a frase canônica de lacuna não é mais acrescentada (pedido do Hernandes).
-  eq(final.blocos.length, 2, 'fato documentado e lacuna consolidada separados')
+  eq(final.blocos.length, 1, 'fato e lacuna no mesmo bloco')
+  assert(final.blocos[0].texto.includes('Heitor Lyra foi embaixador junto à Santa Sé.'), 'fato preservado')
   assert(!final.blocos.some((b: ChatBloco) => b.texto === canonica), 'frase canônica fora da UI')
   eq(store.snapshot(USER, CLOCK()).used, 1, 'fato válido sustenta a cobrança')
   const { result: dup } = await streamSemLigacao(semLigacaoContext(), answerJson({ blocos: [
     doc('Heitor Lyra foi embaixador junto à Santa Sé. O atlas nao documenta ligacao direta entre os dois.'),
   ] }))
-  eq(finalOf(dup).blocos.length, 2, 'uma narrativa e uma lacuna: não duplica')
+  eq(finalOf(dup).blocos.length, 1, 'uma narrativa: a lacuna não vira segundo bloco')
   const ctx = semLigacaoContext()
   const lacunas = [{ de: 'heitor_lyra', para: 'papacy', marcador: 'sem ligação direta documentada' as const }]
   eq(fraseLacunaFaltante([doc('Heitor Lyra foi embaixador junto à Santa Sé.')] as ChatBloco[], ctx, lacunas), null, 'relação citada liga o par: não acrescenta')

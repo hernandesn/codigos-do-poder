@@ -138,7 +138,7 @@ Deno.test('R2 vazamento: texto sujo do modelo sai limpo no Básico e no Avançad
     const doc = final.blocos.find((b) => b.tipo === 'documentado')!
     assert(doc.texto.includes('contrato de 1936') && doc.texto.includes('associação de 2008'), `${modelo}: fatos preservados na narrativa`)
     const leitura = final.blocos.find((b) => b.texto.includes('capital'))
-    assert(!leitura || leitura.tipo === 'inferencia', `${modelo}: leitura não vira fato`)
+    assert(!leitura || leitura.texto.includes('O que a base não prova:'), `${modelo}: leitura não vira fato`)
 
   }
 })
