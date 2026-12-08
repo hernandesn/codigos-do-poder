@@ -283,6 +283,9 @@ Deno.test('idKind classifica os padrões reais e nada além deles', () => {
   eq(idKind('OP00'), null, 'fora de OP01–OP49')
   eq(idKind('OP50'), null, 'fora de OP01–OP49')
   eq(idKind('E9999'), 'relacao', 'formato, não existência')
+  // v3: lotes novos da base de produção.
+  for (const id of ['SL-F05', 'RLBR-F30', 'T17-F06', 'UB2-F02', 'T01-NF01', 'BRR-F22', 'ORK-F07']) eq(idKind(id), 'fonte', id)
+  for (const id of ['SL04', 'RL33', 'UB21', 'RLM02', 'BRR26', 'ORK23', 'T17-E022', 'UB2-E01']) eq(idKind(id), 'relacao', id)
 })
 
 Deno.test('lacunas entre raízes só onde não há aresta direta', () => {
@@ -412,7 +415,7 @@ Deno.test('prompt pede id puro e a frase de lacuna sem crescer mais de 15%', () 
     assert(prompt.includes('só quando o recorte não sustenta nenhum dos temas'), 'sem_base preservado')
     assert(prompt.includes('sem_base true só com blocos vazios'), 'F1c(b): sem_base só com blocos vazios')
     // R2: em_aberto é a pergunta final provocativa; sem frase de lacuna; caminho indireto continua não sendo direto.
-    assert(prompt.includes('em_aberto: null. Termine em O que não está provado'), 'sem pergunta no contrato visível')
+    assert(prompt.includes('em_aberto: uma frase sobre o tema'), 'pergunta no contrato visível')
     assert(/caminho por intermediário|intermediário não é ligação direta/i.test(prompt), 'indireto não é direto')
   }
   assert(!JSON.stringify(RESPOSTA_JSON_SCHEMA).includes('pattern'), 'schema sem pattern')

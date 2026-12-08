@@ -86,7 +86,11 @@ const LABEL_SEP = / \u00B7 | \u2014 | - |:/
 export function idKind(id: string): 'entidade' | 'relacao' | 'fonte' | 'caso' | null {
   if (RELATION_PATTERNS.some((pattern) => pattern.test(id))) return 'relacao'
   if (FONTE_PATTERNS.some((pattern) => pattern.test(id))) return 'fonte'
+  // Lotes novos da base (SL-F01, RLBR-F30, T17-F06, UB2-F02, T01-NF01, ORK-F07).
+  if (/^[A-Z]+\d*-N?F\d+$/.test(id)) return 'fonte'
   if (CASO_PATTERN.test(id)) return 'caso'
+  // Relações dos lotes novos (SL01, RL33, UB21, RLM02, BRR26, ORK23, T17-E022, UB2-E01).
+  if ((/^[A-Z]{2,4}\d+$/.test(id) && !/^OP\d+$/.test(id)) || /^[A-Z]+\d*-E\d+$/.test(id)) return 'relacao'
   if (ENTIDADE_PATTERN.test(id)) return 'entidade'
   return null
 }
