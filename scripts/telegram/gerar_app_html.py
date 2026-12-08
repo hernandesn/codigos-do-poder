@@ -10,7 +10,7 @@ SITE = SCRIPTS.parent.parent
 # index.html da raiz é a landing (#23); o app do atlas foi para mapa/index.html.
 INDEX_SHA = '095a7d79d2a11099d882920420dc342fe7d3a9d086f25ccf9403f5c0c9f91ed2'
 # O atlas (app do mural com o grafo) é mapa/index.html, gerado pelo construir_site.py da pesquisa.
-MAPA_SHA = 'afa9d2f6b263270b1d37bbe4443ed4cb976bae47dc72f6e9f3461175822bc63f'
+MAPA_SHA = '8768217a2849819bff976c90214a95fa608b5ee511eff6080d6056c7cdddd48e'
 TURNSTILE_STYLE_ATTR = "style-src-attr 'unsafe-hashes' 'sha256-HcrxrymsUfZBh2iqACpi+YzaRtmhmGlNKYCmyB23K2o='"
 
 
