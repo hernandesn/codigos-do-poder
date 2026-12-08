@@ -1,7 +1,7 @@
 import { corsHeaders,isAllowedOrigin } from '../_shared/chat_core.ts'
 import { constantTimeTextEqual,hashLinkCode,newSessionProof,sha256,validateInitData } from '../_shared/telegram_auth.ts'
 import type { TelegramDb } from '../_shared/telegram_db.ts'
-import { finalPlainText,type FinalResult } from '../_shared/chat_final.ts'
+import { finalPlainParts,type FinalResult } from '../_shared/chat_final.ts'
 import { JsonBodyReadError,readJsonWithByteLimit } from '../_shared/read_json.ts'
 
 export const LINK_INSTRUCTIONS='Para vincular sua conta ao @aion_codigosdopoder_bot, abra https://aion.hernandesnogueira.com.br/vincular.html, entre na sua conta e gere um código. Depois envie aqui /start <código>. Não criamos contas pelo Telegram.'
@@ -111,21 +111,21 @@ export function createTelegramHandler(d:TelegramDeps) {
       }
       // Bloqueios não gravam evento de rate nem geram nova resposta (evita amplificação).
       if (!await db.rateTouch(telegramId)) { log('rate_limit');return new Response(null,{status:200,headers}) }
-      let reply:string
-      if (text.length>2000) reply='A mensagem ultrapassa 2000 caracteres. Envie uma pergunta de até 2000 caracteres para consultar a base.'
+      let replies:string[]
+      if (text.length>2000) replies=['A mensagem ultrapassa 2000 caracteres. Envie uma pergunta de até 2000 caracteres para consultar a base.']
       else if (command?.[1].toLowerCase()==='start') {
-        if (!command[2]) reply=`Bem-vindo ao @aion_codigosdopoder_bot. ${LINK_INSTRUCTIONS}`
+        if (!command[2]) replies=[`Bem-vindo ao @aion_codigosdopoder_bot. ${LINK_INSTRUCTIONS}`]
         else {
           const hash=await hashLinkCode(command[2].trim(),d.linkPepper())
-          reply=hash&&await db.consumeCode(telegramId,hash)
+          replies=[hash&&await db.consumeCode(telegramId,hash)
             ?'Conta vinculada ao @aion_codigosdopoder_bot. Faça uma pergunta sobre a base do Códigos do Poder (até 2000 caracteres). Sua cota é a mesma do site. Use /desvincular para remover o vínculo.'
-            :'Código inválido, expirado ou já usado. Gere outro em https://aion.hernandesnogueira.com.br/vincular.html e envie /start <código> ao @aion_codigosdopoder_bot.'
+            :'Código inválido, expirado ou já usado. Gere outro em https://aion.hernandesnogueira.com.br/vincular.html e envie /start <código> ao @aion_codigosdopoder_bot.']
         }
       } else {
         const userId=await db.linkedUser(telegramId)
-        reply=userId?finalPlainText(await d.ask(userId,{mensagem:text,modelo:'basico',contexto:{entidades:[]}})):LINK_INSTRUCTIONS
+        replies=userId?finalPlainParts(await d.ask(userId,{mensagem:text,modelo:'basico',contexto:{entidades:[]}})):[LINK_INSTRUCTIONS]
       }
-      await d.send(telegramId,reply)
+      for (const part of replies) await d.send(telegramId,part)
       log('processado')
       return new Response(null,{status:200,headers})
     } catch {
