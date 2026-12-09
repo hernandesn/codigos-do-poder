@@ -19,7 +19,7 @@ from typing import Any
 
 from radar_compactar import dumps
 from radar_grok import GrokErro, chamar_grok
-from radar_idioma import numeros, resultado_parece_ingles, sem_acento
+from radar_idioma import limpar_titulo_fonte, numeros, resultado_parece_ingles, sem_acento
 
 LOTE = 4
 TENTATIVAS = 3
@@ -41,6 +41,20 @@ _FRASES = (
     'a hipotese e',
     'o que liga tudo',
     'nos bastidores',
+    'nenhum ligado ao fato',
+    'nenhuma ligada ao fato',
+    'nenhum se liga ao fato',
+    'nenhum deles se liga',
+    'sem ligacao com o fato',
+    'nao se liga ao fato',
+    'contexto vem de registros anteriores',
+    'relacoes registradas',
+    'nenhuma liga essa entidade',
+    'registros anteriores e nenhum',
+    'registros anteriores e nao liga',
+)
+_REACAO = re.compile(
+    r'^\s*por que\b.*\b(?:rejeita|rejeitam|nega|negam|diz|disse|dizem|afirma|afirmou|afirmam|alega|alegam|declara|declarou|declaram)\b'
 )
 
 
@@ -51,6 +65,72 @@ def _baixo(texto: str) -> str:
 def frase_feita(texto: str) -> bool:
     baixo = _baixo(texto)
     return any(frase in baixo for frase in _FRASES)
+
+
+def _sentencas_pt(texto: str) -> list[str]:
+    partes = re.split(r'(?<=[.!?…])\s+', texto.strip())
+    return [p.strip() for p in partes if p.strip()]
+
+
+def frase_base_item(frase: str) -> bool:
+    """True na frase-feita «a base tem registros e nenhum liga ao fato de hoje»."""
+    n = _baixo(frase)
+    if 'nao tem' in n:
+        return False
+    if 'contexto vem de registros anteriores' in n:
+        return True
+    if 'registros anteriores e nenhum' in n or 'registros anteriores e nao liga' in n:
+        return True
+    if 'nenhum deles se liga' in n or 'nenhuma liga essa entidade' in n:
+        return True
+    if 'nenhum ligado ao fato' in n or 'nenhuma ligada ao fato' in n:
+        return True
+    if 'nenhum se liga ao fato' in n or 'nao se liga ao fato' in n or 'sem ligacao com o fato' in n:
+        return True
+    fato = (
+        'fato de hoje' in n
+        or 'fato do dia' in n
+        or 'fato deste dia' in n
+        or 'materia do dia' in n
+        or 'fato noticiado hoje' in n
+    )
+    if not fato:
+        return False
+    desliga = 'nenhum' in n or 'nao liga' in n or 'nao se liga' in n or 'sem ligacao' in n
+    if not desliga:
+        return False
+    return (
+        'a base' in n
+        or 'registros da base' in n
+        or 'ha registros de' in n
+        or 'registros anteriores' in n
+        or 'relacoes registradas' in n
+        or 'relacoes anteriores' in n
+    )
+
+
+def filtrar_frase_base(texto: str) -> str:
+    paras = texto.replace('\r\n', '\n').split('\n\n')
+    saida: list[str] = []
+    for para in paras:
+        kept = [f for f in _sentencas_pt(para) if not frase_base_item(f)]
+        limpo = ' '.join(kept).strip()
+        if limpo:
+            saida.append(limpo)
+    return '\n\n'.join(saida)
+
+
+def pergunta_reacao(pergunta: str) -> bool:
+    return _REACAO.search(_baixo(pergunta)) is not None
+
+
+def pergunta_investigativa(pergunta: str, corpus: str) -> bool:
+    if pergunta_reacao(pergunta):
+        return False
+    baixo = _baixo(pergunta)
+    doc = re.search(r'\b(documento|formulari|ata|oficio|contrato|fonte primaria)\b', baixo) is not None
+    n = fatos_concretos(pergunta, corpus)
+    return n >= 2 or (doc and n >= 1)
 
 
 def proibido(texto: str) -> bool:
@@ -115,6 +195,7 @@ def insumo_de(item: dict[str, Any]) -> dict[str, Any]:
             'limite': lig.get('limite') or '',
             'para': lig.get('para') or '',
             'periodo': lig.get('periodo') or '',
+            'tipo': lig.get('tipo') or '',
         })
     quem = []
     for bruto in (item.get('quem') or [])[:20]:
@@ -128,7 +209,11 @@ def insumo_de(item: dict[str, Any]) -> dict[str, Any]:
     return {
         'data': item.get('data') or '',
         'fontes_item': [
-            {'editor': f.get('editor') or '', 'i': i + 1, 'titulo': f.get('titulo') or ''}
+            {
+                'editor': f.get('editor') or '',
+                'i': i + 1,
+                'titulo': limpar_titulo_fonte(f.get('titulo') or ''),
+            }
             for i, f in enumerate(fontes)
         ],
         'id': item.get('id') or '',
@@ -157,7 +242,7 @@ def validar_redacao(texto: str, insumo: dict[str, Any]) -> bool:
     blocos = _paragrafos(limpo)
     if not blocos or any(_CITA.search(bloco) is None for bloco in blocos):
         return False
-    if frase_feita(limpo) or proibido(limpo):
+    if frase_feita(limpo) or proibido(limpo) or any(frase_base_item(f) for f in _sentencas_pt(limpo)):
         return False
     corpus = _corpus(insumo)
     if not _numeros_ok(limpo, corpus):
@@ -215,7 +300,7 @@ def validar_dia(bloco: Any, corpus: str) -> dict[str, str] | None:
         return None
     if fatos_concretos(tese, corpus) < 2:
         return None
-    if fatos_concretos(pergunta, corpus) < 1:
+    if not pergunta_investigativa(pergunta, corpus):
         return None
     return {'pergunta': pergunta, 'tese': tese}
 
@@ -269,8 +354,10 @@ def dica_motivos(motivos: list[str]) -> str:
             partes.append('não escreva mando nem controle')
         elif regra == 'R4' and 'fato' in baixo:
             partes.append('a tese precisa de pelo menos dois fatos concretos do dia')
+        elif regra == 'R4' and 'reacao' in baixo:
+            partes.append('não pergunte por que alguém rejeita, nega ou diz; cruze dois fatos ou um documento a verificar')
         elif regra == 'R4' and 'especifica' in baixo:
-            partes.append('a pergunta precisa citar um fato do dia e terminar em ?')
+            partes.append('a pergunta precisa citar dois fatos do dia, ou um documento a verificar, e terminar em ?')
         elif regra == 'R4' and 'frases' in baixo:
             partes.append('a tese deve ter uma ou duas frases')
         elif regra == 'R4' and 'sem ?' in baixo:
@@ -312,8 +399,11 @@ def prompt_redacao(
         'os nomes de personagens que estão no insumo e o período. '
         'Não copie trechos de Limite nem texto de metodologia.\n'
         'Não use família, familiar nem dinastia. Não use nome nem número que não esteja no insumo.\n'
-        'Diga, com palavras próprias, que a base não liga a entidade ao fato do dia; '
-        'o contexto vem de registros anteriores.\n'
+        'Não escreva, no item, que a base tem ou guarda registros anteriores, nem que nenhum se liga ao fato de hoje. '
+        'Essa ressalva é uma só, no fecho do radar. '
+        'Só fale da base no item se a frase trouxer fato novo, por exemplo que a base não tem o registro citado.\n'
+        'Se o título da fonte não estiver em português, não o copie. '
+        'Descreva o documento pelo tipo, pelo ano e pelas entidades (de, para) do insumo.\n'
         'Cite as fontes com [i] local (i = campo i de fontes_item). Cada parágrafo tem ao menos uma citação válida.\n'
         'Hipótese só se o insumo tiver ligação de grau hipotese. Nesse caso escreva '
         '«a hipótese, não comprovada, é que …», com [i].\n'
@@ -331,8 +421,7 @@ def prompt_redacao(
         + 'Não inclua redacao_dia. pedir_redacao_dia é false.\n'
         'EXEMPLO DE ESTILO (não copie estes nomes nem estes números; só o tom):\n'
         'A Folha noticiou a saída de um diretor da empresa citada [1]. '
-        'Em 2020, Entidade Alfa ocupou um cargo na Entidade Beta. '
-        'A base tem esses registros e nenhum deles se liga ao fato de hoje [2].\n'
+        'Em 2020, Entidade Alfa ocupou um cargo na Entidade Beta [2].\n'
         'Não comente e não use markdown. A saída é SOMENTE este JSON: '
         '{"itens":[{"id":"...","redacao":"..."}]}\n'
     )
@@ -357,8 +446,10 @@ def prompt_dia(fatos: list[dict[str, Any]], dica: str = '') -> str:
         'Escreva somente redacao_dia em português do Brasil.\n'
         'Tese: uma ou duas frases, com pelo menos dois fatos concretos do dia '
         '(nomes ou números que estão no insumo), sem [n], sem frase-feita, até 400 caracteres.\n'
-        'Pergunta: uma frase específica, com um nome ou fato do dia, terminada em um único ?, '
-        'sem outro ponto, sem [n], até 240 caracteres.\n'
+        'Pergunta: uma frase, terminada em um único ?, sem outro ponto, sem [n], até 240 caracteres. '
+        'Cite pelo menos dois fatos ou entidades do dia, ou aponte um documento de fonte primária a verificar. '
+        'Não pergunte por que uma empresa rejeita, nega, diz ou declara. '
+        'Una os fatos do dia, ou diga o que um documento ainda confirmaria.\n'
         + _regras_lingua()
         + 'Não comente e não use markdown. A saída é SOMENTE este JSON: '
         '{"redacao_dia":{"tese":"...","pergunta":"..."},"itens":[]}\n'
@@ -473,8 +564,8 @@ def _aceitar_local(
     dicas: dict[str, str] = {}
     for ins in pendentes:
         red = por_id.get(ins['id'])
-        if isinstance(red, str) and validar_redacao(red, ins):
-            aceitos[ins['id']] = red.strip()
+        if isinstance(red, str) and validar_redacao(filtrar_frase_base(red), ins):
+            aceitos[ins['id']] = filtrar_frase_base(red).strip()
         else:
             ainda.append(ins)
             dicas[ins['id']] = 'reescreva dentro do insumo, com citação válida'
@@ -507,16 +598,18 @@ def _chamar_lote(lote: list[dict[str, Any]], doc: dict[str, Any]) -> dict[str, s
         candidatos: dict[str, str] = {}
         for ins in pendentes:
             red = por_id.get(ins['id'])
-            if isinstance(red, str) and red.strip() and len(red.strip()) <= LIMITE_REDACAO:
-                candidatos[ins['id']] = red.strip()
+            if isinstance(red, str):
+                limpo = filtrar_frase_base(red).strip()
+                if limpo and len(limpo) <= LIMITE_REDACAO:
+                    candidatos[ins['id']] = limpo
         lint = lint_funcao(_doc_lint(doc, {**aceitos, **candidatos}, None))
         if lint is None:
             ainda = []
             novas: dict[str, str] = {}
             for ins in pendentes:
                 red = por_id.get(ins['id'])
-                if isinstance(red, str) and validar_redacao(red, ins):
-                    aceitos[ins['id']] = red.strip()
+                if isinstance(red, str) and validar_redacao(filtrar_frase_base(red), ins):
+                    aceitos[ins['id']] = filtrar_frase_base(red).strip()
                 else:
                     ainda.append(ins)
                     novas[ins['id']] = 'reescreva dentro do insumo, com citação válida'
@@ -665,8 +758,8 @@ def redigir(
         if not isinstance(velho, dict) or hash_insumo(velho) != hash_insumo(it):
             continue
         red = velho.get('redacao')
-        if isinstance(red, str) and red.strip():
-            candidatos[ident] = red.strip()
+        if isinstance(red, str) and filtrar_frase_base(red).strip():
+            candidatos[ident] = filtrar_frase_base(red).strip()
     aceitos = _confirmar_reuso(doc, candidatos)
     precisam: list[dict[str, Any]] = []
     for ident, it in por_item.items():
