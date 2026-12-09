@@ -102,7 +102,7 @@ def fixture():
 class CompactarTest(unittest.TestCase):
     def test_fixture_minima(self):
         payload = compactar(fixture())
-        self.assertEqual(payload['versao'], 1)
+        self.assertEqual(payload['versao'], 2)
         self.assertEqual(payload['base'], {'entidades': 3, 'relacoes': 4, 'fontes': 5})
         self.assertEqual(payload['n_noticias'], 2)
         item = payload['itens'][0]
@@ -117,6 +117,40 @@ class CompactarTest(unittest.TestCase):
         self.assertNotIn('localizador', chaves(payload))
         self.assertNotIn('nota', chaves(payload))
         self.assertLessEqual(len(texto.encode()), 250 * 1024)
+        self.assertEqual(item['titulo_pt'], item['titulo'])
+        self.assertEqual([f['url'] for f in item['fontes_item']], [
+            'https://exemplo.test/n1',
+            'https://exemplo.test/g',
+            'https://exemplo.test/f',
+            'https://exemplo.test/h',
+        ])
+        self.assertEqual(item['fontes_item'][0], {
+            'editor': 'Folha',
+            'titulo': item['titulo_pt'],
+            'url': 'https://exemplo.test/n1',
+        })
+        self.assertIs(item['fontes_item'][1], item['ligacoes'][0]['fontes'][0])
+        self.assertNotIn('redacao', item)
+        self.assertNotIn('redacao_dia', payload)
+
+    def test_fontes_item_dedupe_e_titulo_pt(self):
+        doc = fixture()
+        salto = doc['itens'][0]['vizinhanca']['a']['um_salto'][1]
+        salto['fontes'].append({'titulo': 'Repete', 'editor': 'Z', 'url': 'https://exemplo.test/g'})
+        salto['fontes'].append({'titulo': 'A noticia', 'editor': 'Folha', 'url': 'https://exemplo.test/n1'})
+        doc['itens'][0]['titulo'] = ('Frase longa de manchete. ' * 40).strip()
+        item = compactar(doc)['itens'][0]
+        self.assertLessEqual(len(item['titulo_pt']), 300)
+        self.assertTrue(item['titulo_pt'].endswith('.'))
+        self.assertNotEqual(item['titulo_pt'], item['titulo'])
+        self.assertEqual(item['fontes_item'][0]['titulo'], item['titulo_pt'])
+        self.assertEqual([f['url'] for f in item['fontes_item']], [
+            'https://exemplo.test/n1',
+            'https://exemplo.test/g',
+            'https://exemplo.test/f',
+            'https://exemplo.test/h',
+        ])
+        self.assertEqual(len({f['url'] for f in item['fontes_item']}), len(item['fontes_item']))
 
     def test_limite_longo_corta_na_frase(self):
         doc = fixture()
@@ -127,9 +161,12 @@ class CompactarTest(unittest.TestCase):
         self.assertTrue(limite.endswith('.'))
 
     def test_json_real(self):
+        if not REAL.is_file():
+            self.skipTest('in/radar-2026-12-08.json ausente')
         doc = json.loads(REAL.read_text(encoding='utf-8'))
         payload = compactar(doc)
         texto = dumps(payload)
+        self.assertEqual(payload['versao'], 2)
         self.assertEqual(payload['dia'], '2026-12-08')
         self.assertEqual(len(payload['itens']), 12)
         self.assertEqual(payload['n_noticias'], 137)
@@ -140,6 +177,29 @@ class CompactarTest(unittest.TestCase):
         self.assertLess(len(texto.encode()), 250 * 1024)
         self.assertEqual(dumps(payload), dumps(compactar(doc)))
         for item in payload['itens']:
+            self.assertLessEqual(len(item['titulo_pt']), 300)
+            if len(item['titulo']) <= 300:
+                self.assertEqual(item['titulo_pt'], item['titulo'])
+            fontes = item['fontes_item']
+            self.assertGreaterEqual(len(fontes), 1)
+            self.assertLessEqual(len(fontes), 12)
+            self.assertEqual(len({f['url'] for f in fontes}), len(fontes))
+            self.assertEqual(fontes[0]['url'], item['link'])
+            self.assertEqual(fontes[0]['titulo'], item['titulo_pt'])
+            self.assertEqual(fontes[0]['editor'], item['veiculo'])
+            vistos = {item['link']}
+            ordem = []
+            for lig in item['ligacoes'] + item['hipoteses']:
+                for fonte in lig['fontes']:
+                    if fonte['url'] in vistos:
+                        continue
+                    vistos.add(fonte['url'])
+                    ordem.append(fonte['url'])
+                    if len(ordem) == 11:
+                        break
+                if len(ordem) == 11:
+                    break
+            self.assertEqual([f['url'] for f in fontes[1:]], ordem)
             self.assertLessEqual(len(item['ligacoes']) + len(item['hipoteses']), 6)
             self.assertLessEqual(len(item['tambem']), 5)
             self.assertTrue(item['link'].startswith('https://'))

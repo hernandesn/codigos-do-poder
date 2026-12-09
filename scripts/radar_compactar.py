@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Compacta o JSON bruto do Radar para o payload versão 1.
+"""Compacta o JSON bruto do Radar para o payload versão 2.
 
 Só ligações de um salto. Descarta localizador, nota e qualquer campo fora do schema.
+`titulo_pt` começa igual a `titulo` (cortado em 300). `fontes_item[0]` é a notícia.
 A saída estoura o processo se passar de 250 KB.
 """
 from __future__ import annotations
@@ -11,6 +12,8 @@ import sys
 from typing import Any
 
 LIMITE_TEXTO = 1200
+LIMITE_TITULO_PT = 300
+LIMITE_FONTES_ITEM = 12
 LIMITE_BYTES = 250 * 1024
 ORDEM_GRAU = {'documentado': 0, 'indicado': 1, 'hipotese': 2}
 
@@ -155,7 +158,7 @@ def item(bruto: Any) -> dict[str, Any] | None:
         tambem.append(nome)
         if len(tambem) == 5:
             break
-    return {
+    montado = {
         'data': data,
         'hipoteses': [lig for lig in escolhidas if lig['grau'] == 'hipotese'],
         'id': ident,
@@ -164,8 +167,30 @@ def item(bruto: Any) -> dict[str, Any] | None:
         'quem': quem[:20],
         'tambem': tambem,
         'titulo': titulo,
+        'titulo_pt': cortar(titulo, LIMITE_TITULO_PT),
         'veiculo': veiculo,
     }
+    montado['fontes_item'] = fontes_item(montado)
+    return montado
+
+
+def fontes_item(montado: dict[str, Any]) -> list[dict[str, str]]:
+    vistos = {montado['link']}
+    lista: list[dict[str, str]] = [{
+        'editor': montado['veiculo'],
+        'titulo': montado['titulo_pt'],
+        'url': montado['link'],
+    }]
+    for lig in list(montado['ligacoes']) + list(montado['hipoteses']):
+        for bruta in lig['fontes']:
+            url = bruta['url']
+            if url in vistos:
+                continue
+            vistos.add(url)
+            lista.append(bruta)
+            if len(lista) == LIMITE_FONTES_ITEM:
+                return lista
+    return lista
 
 
 def compactar(doc: dict[str, Any]) -> dict[str, Any]:
@@ -192,7 +217,7 @@ def compactar(doc: dict[str, Any]) -> dict[str, Any]:
         'gerado_em': gerado,
         'itens': itens,
         'n_noticias': n,
-        'versao': 1,
+        'versao': 2,
     }
 
 
