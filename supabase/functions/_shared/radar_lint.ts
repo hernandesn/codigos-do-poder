@@ -124,6 +124,17 @@ const FRASES_FEITAS = [
   'a hipotese e',
   'o que liga tudo',
   'nos bastidores',
+  'nenhum ligado ao fato',
+  'nenhuma ligada ao fato',
+  'nenhum se liga ao fato',
+  'nenhum deles se liga',
+  'sem ligacao com o fato',
+  'nao se liga ao fato',
+  'contexto vem de registros anteriores',
+  'relacoes registradas',
+  'nenhuma liga essa entidade',
+  'registros anteriores e nenhum',
+  'registros anteriores e nao liga',
 ]
 
 // Funcionais inglesas que não são palavra corrente do português. "a/as/do/da/no/se" ficam de fora.
@@ -362,8 +373,14 @@ function desescapar(texto: string): string {
     .replaceAll('&amp;', '&')
 }
 
+/** Tira as tags. O href do `<a>` fica no texto, para a prévia não perder a URL. */
 export function textoPlanoDeHtml(html: string): string {
-  return desescapar(html.replace(/<[^>]+>/g, ''))
+  const comUrl = html.replace(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi, (m, attrs: string, miolo: string) => {
+    const href = /href="([^"]*)"/i.exec(attrs)?.[1] ?? ''
+    const texto = miolo.replace(/<[^>]+>/g, '')
+    return href ? `${texto} ${href}` : texto
+  })
+  return desescapar(comUrl.replace(/<[^>]+>/g, ''))
 }
 
 function htmlEquilibrado(html: string): boolean {
@@ -441,6 +458,48 @@ export function sequenciasCapitalizadas(texto: string): string[] {
   for (const m of texto.matchAll(exp)) {
     const s = m[0].trim()
     if (s.length >= 3 && !saida.includes(s)) saida.push(s)
+  }
+  return saida
+}
+
+function tokensChave(texto: string): string[] {
+  const saida: string[] = []
+  for (const m of limpar(texto).matchAll(/\p{L}[\p{L}\p{M}'’-]*/gu)) {
+    const bruto = m[0].replace(/['’]s$/i, '')
+    if (bruto) saida.push(chavePalavra(bruto))
+  }
+  return saida
+}
+
+/** Título inteiro em caixa alta inglês. Sequência embutida numa frase continua sendo nome. */
+function sequenciaEhFraseInglesa(seq: string, frase: string): boolean {
+  const tf = tokensChave(frase)
+  const ts = tokensChave(seq)
+  if (tf.length !== ts.length || ts.length < 4) return false
+  const ingles = ts.filter((t) => INGLES.has(t)).length
+  return ingles * 2 >= ts.length
+}
+
+/** Nomes que o R5 ignora: lista explícita e sequências capitalizadas que não são a frase inteira. */
+export function nomesPropriosR5(nomes: string[], textos: string[] = []): string[] {
+  const vistos = new Set<string>()
+  const saida: string[] = []
+  const add = (bruto: string) => {
+    const nome = limpar(bruto).trim()
+    if (nome.length < 3 || vistos.has(nome)) return
+    vistos.add(nome)
+    saida.push(nome)
+  }
+  for (const nome of nomes) add(nome)
+  for (const texto of textos) {
+    for (const linha of limpar(texto).split('\n')) {
+      for (const frase of sentencas(linha)) {
+        for (const seq of sequenciasCapitalizadas(frase)) {
+          if (sequenciaEhFraseInglesa(seq, frase)) continue
+          add(seq)
+        }
+      }
+    }
   }
   return saida
 }
@@ -673,7 +732,7 @@ export function lintRadarProsa(prosa: string, ctx: ContextoProsa): Violacao[] {
     }
   }
   const docs = ctx.documentosPermitidos ?? ctx.nomesPermitidos
-  violacoes.push(...violacoesIngles(prosa, ctx.nomesPermitidos, docs))
+  violacoes.push(...violacoesIngles(prosa, nomesPropriosR5(ctx.nomesPermitidos, [prosa, ctx.corpus]), docs))
   violacoes.push(...violacoesRotulo(prosa))
   const hip = new Set(ctx.hipoteses.flat())
   for (const frase of sentencas(prosa)) {
@@ -728,8 +787,8 @@ export function lintRadarPartes(partes: string[], ctx: ContextoLint = {}): Viola
   for (const n of usadas) {
     if (!definidas.has(n)) violacoes.push({ regra: 'R4', codigo: 'fonte_ausente', trecho: `[${n}]` })
   }
-  const nomes = ctx.nomesPermitidos ?? []
-  const docs = ctx.documentosPermitidos ?? nomes
+  const nomes = nomesPropriosR5(ctx.nomesPermitidos ?? [], [texto])
+  const docs = ctx.documentosPermitidos ?? ctx.nomesPermitidos ?? []
   violacoes.push(...violacoesIngles(texto, nomes, docs))
   violacoes.push(...violacoesRotulo(texto))
   return violacoes
