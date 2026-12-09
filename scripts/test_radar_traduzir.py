@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from radar_compactar import compactar
-from radar_idioma import parece_ingles
+from radar_idioma import limpar_titulo_fonte, normalizar_numero_pt, parece_ingles, titulo_fonte_pendente
 from radar_traduzir import aceita, traduzir
 from test_radar_compactar import REAL, fixture
 
@@ -118,6 +118,17 @@ class IdiomaTest(unittest.TestCase):
         self.assertTrue(parece_ingles('The report says the files were released'))
         self.assertTrue(parece_ingles('Bylaws'))
         self.assertTrue(parece_ingles('Bylaws, revisão de 17–18/06/2025'))
+        self.assertEqual(normalizar_numero_pt('2.7 billion'), '2,7 bilhões')
+        self.assertEqual(normalizar_numero_pt('cerca de 2, 7 bilhões'), 'cerca de 2,7 bilhões')
+        self.assertEqual(normalizar_numero_pt('decisão de 2023, 30 de maio'), 'decisão de 2023, 30 de maio')
+        self.assertEqual(
+            limpar_titulo_fonte('Form 990-PF, ano fiscal 2024'),
+            'Formulário 990-PF, exercício 2024',
+        )
+        self.assertEqual(limpar_titulo_fonte('2.7 billion records'), '2,7 bilhões records')
+        self.assertTrue(titulo_fonte_pendente('History'))
+        self.assertFalse(titulo_fonte_pendente('Título em português'))
+        self.assertFalse(titulo_fonte_pendente('Notificação de decisão (Decision Notice) 2023'))
 
 
 class TraduzirTest(unittest.TestCase):
