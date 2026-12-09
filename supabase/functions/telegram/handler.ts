@@ -3,6 +3,7 @@ import { constantTimeTextEqual,hashLinkCode,newSessionProof,sha256,validateInitD
 import type { TelegramDb } from '../_shared/telegram_db.ts'
 import { finalPlainParts,type FinalResult } from '../_shared/chat_final.ts'
 import { JsonBodyReadError,readJsonWithByteLimit } from '../_shared/read_json.ts'
+import { handleRadarCommand,parseRadarCommand,type RadarSubsDb } from '../_shared/radar_commands.ts'
 
 export const LINK_INSTRUCTIONS='Para vincular sua conta ao @aion_codigosdopoder_bot, abra https://aion.hernandesnogueira.com.br/vincular.html, entre na sua conta e gere um código. Depois envie aqui /start <código>. Não criamos contas pelo Telegram.'
 export interface TelegramDeps {
@@ -14,6 +15,7 @@ export interface TelegramDeps {
   ask:(userId:string,body:unknown,signal?:AbortSignal)=>Promise<FinalResult>
   log?:(entry:{evento:string;classificacao:string;pedido_id:string})=>void
   now?:()=>number
+  radar?:RadarSubsDb
 }
 const object=(x:unknown):Record<string,unknown>|null=>x!==null&&typeof x==='object'&&!Array.isArray(x)?x as Record<string,unknown>:null
 const id=(x:unknown):string|null=>typeof x==='number'&&Number.isSafeInteger(x)&&x>0?String(x):null
@@ -101,6 +103,17 @@ export function createTelegramHandler(d:TelegramDeps) {
       const db=await d.db()
       if (!await db.claimUpdate(updateId)) { log('duplicado');return new Response(null,{status:200,headers}) }
       const text=message.text.trim()
+      // Radar é opcional: sem a dependência, /radar_on segue como mensagem comum.
+      if (d.radar && text.length<=2000) {
+        const radarCmd=parseRadarCommand(text)
+        if (radarCmd) {
+          if (radarCmd==='on' && !await db.rateTouch(telegramId)) { log('rate_limit');return new Response(null,{status:200,headers}) }
+          const reply=await handleRadarCommand({cmd:radarCmd,chatType:'private',chatId:Number(telegramId),fromId:Number(telegramId),fromIsBot:false,db:d.radar})
+          if (reply) await d.send(telegramId,reply)
+          log('processado')
+          return new Response(null,{status:200,headers})
+        }
+      }
       const command=text.length<=2000?text.match(/^\/(start|desvincular)(?:@aion_codigosdopoder_bot)?(?:\s+([\s\S]*))?$/i):null
       // /desvincular segue com o rate esgotado. Não chama o modelo nem grava rate (nem overflow).
       if (command?.[1].toLowerCase()==='desvincular') {
