@@ -2,7 +2,7 @@
 import { constantTimeTextEqual, sha256 } from '../_shared/telegram_auth.ts'
 import { JsonBodyReadError, readJsonWithByteLimit } from '../_shared/read_json.ts'
 import { jsonCanonico, validateRadarPayload } from '../_shared/radar_payload.ts'
-import { buildRadarMessages, diaCuiaba } from '../_shared/radar_format.ts'
+import { buildRadarMessages, diaCuiaba, RadarVazioError } from '../_shared/radar_format.ts'
 import { RadarLintError } from '../_shared/radar_lint.ts'
 import type { RadarDb } from '../_shared/radar_db.ts'
 
@@ -103,6 +103,10 @@ export function createRadarHandler(deps: RadarHandlerDeps) {
       if (e instanceof RadarLintError) {
         log('lint_reprovou')
         return responder({ codigo: 'lint_reprovou' }, 422)
+      }
+      if (e instanceof RadarVazioError) {
+        log('radar_sem_itens')
+        return responder({ codigo: 'radar_sem_itens' }, 409)
       }
       if (e instanceof Error && e.message === 'formato_impossivel') return responder({ codigo: 'formato_impossivel' }, 422)
       log('falha_interna')

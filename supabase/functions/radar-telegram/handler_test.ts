@@ -116,7 +116,7 @@ function grande(): RadarPayload {
   base.itens = Array.from({ length: 5 }, (_, i) => ({
     ...base.itens[0],
     id: `n${i}`,
-    titulo: `Título ${i} ${'A'.repeat(900)}`,
+    titulo: `Título ${i} ${'A'.repeat(350)}`,
     link: `https://exemplo.test/n${i}`,
   }))
   return base
@@ -388,4 +388,35 @@ Deno.test('429 marca falha, para o lote e não acrescenta pausa', async () => {
   equal(n.claims.get('2026-12-08|101')?.partes, 0)
   equal(n.claims.get('2026-12-08|202')?.estado, 'enviado')
   equal(pausasN, n.enviados.length)
+})
+
+Deno.test('v2 sem prosa válida responde 409 e não envia', async () => {
+  const m = mundo()
+  m.gets.set('2026-12-08', payloadMinimo((p) => { p.versao = 2 }))
+  const h = createRadarHandler(deps(m))
+  const r = await h(post('/enviar', {}))
+  equal(r.status, 409)
+  equal((await json(r)).codigo, 'radar_sem_itens')
+  equal(m.enviados.length, 0)
+  assert(!m.calls.some((c) => c.startsWith('claim')))
+})
+
+Deno.test('ingest e dry_run aceitam payload v2', async () => {
+  const bruto = JSON.parse(await Deno.readTextFile(new URL('../_shared/fixtures_radar_v2.json', import.meta.url)))
+  const payload = validateRadarPayload(bruto)
+  assert(payload)
+  const m = mundo()
+  const h = createRadarHandler(deps(m))
+  const ok = await json(await h(post('/ingest', bruto)))
+  equal(ok.estado, 'inserido')
+  equal(ok.dia, '2026-12-08')
+  equal(m.guardados[0].sha, await sha256(jsonCanonico(payload)))
+  const dry = await json(await h(post('/enviar', { dry_run: true })))
+  assert(Array.isArray(dry.partes))
+  assert((dry.partes as unknown[]).length >= 1)
+  const texto = JSON.stringify(dry)
+  assert(!texto.includes('Entidade Alfa'))
+  assert(!texto.includes('takes the board'))
+  equal(m.enviados.length, 0)
+  assert(!m.calls.some((c) => c.startsWith('claim')))
 })

@@ -1,4 +1,4 @@
-import { jsonCanonico, validateRadarPayload, type RadarPayload } from './radar_payload.ts'
+import { fontesDoItem, jsonCanonico, tituloPtDoItem, validateRadarPayload, type RadarPayload } from './radar_payload.ts'
 
 function assert(v: unknown, msg = 'falhou'): asserts v {
   if (!v) throw new Error(msg)
@@ -56,4 +56,84 @@ Deno.test('validador rejeita url, dia, grau e excesso', () => {
   assert(!validateRadarPayload(payloadMinimo((p) => { p.itens[0].ligacoes[0].grau = 'boato' as 'documentado' })))
   assert(!validateRadarPayload(payloadMinimo((p) => { p.itens = Array.from({ length: 13 }, () => p.itens[0]) })))
   assert(!validateRadarPayload(payloadMinimo((p) => { p.itens[0].ligacoes[0].afirmacao = 'a'.repeat(1201) })))
+})
+
+Deno.test('v1 não ganha chave derivada; v2 exige tipo e tamanho', () => {
+  const v1 = validateRadarPayload(payloadMinimo())
+  assert(v1)
+  assert(!('titulo_pt' in v1.itens[0]))
+  assert(!('fontes_item' in v1.itens[0]))
+  assert(!('redacao' in v1.itens[0]))
+  assert(!('redacao_dia' in v1))
+  assert(tituloPtDoItem(v1.itens[0]) === v1.itens[0].titulo)
+  const derivadas = fontesDoItem(v1.itens[0])
+  assert(derivadas[0].url === v1.itens[0].link)
+  assert(derivadas[0].titulo === v1.itens[0].titulo)
+  assert(derivadas[0].editor === v1.itens[0].veiculo)
+  assert(derivadas[1].url === 'https://exemplo.test/f1')
+  const repetida = payloadMinimo((p) => { p.itens[0].ligacoes[0].fontes[0].url = p.itens[0].link })
+  assert(fontesDoItem(repetida.itens[0]).length === 1)
+
+  const v2 = payloadMinimo()
+  v2.versao = 2
+  v2.itens[0].titulo_pt = 'Manchete em português'
+  v2.itens[0].fontes_item = [
+    { titulo: 'Manchete em português', editor: 'Folha', url: v2.itens[0].link },
+    { titulo: 'Registro', editor: 'Diário Oficial', url: 'https://exemplo.test/f1' },
+  ]
+  v2.itens[0].redacao = 'A Folha publicou a nota [1].'
+  v2.redacao_dia = { tese: 'O dia cruza um nome já mapeado.', pergunta: 'Qual registro segue?' }
+  const ok = validateRadarPayload(v2)
+  assert(ok)
+  assert(ok.itens[0].titulo_pt === 'Manchete em português')
+  assert(ok.itens[0].redacao === 'A Folha publicou a nota [1].')
+  assert(ok.redacao_dia?.pergunta.endsWith('?'))
+  assert(jsonCanonico(ok).includes('"titulo_pt"'))
+  assert(jsonCanonico(ok).includes('"fontes_item"'))
+  assert(jsonCanonico(ok).includes('"redacao_dia"'))
+  const comExtra = JSON.parse(jsonCanonico(ok)) as Record<string, unknown>
+  ;(comExtra.redacao_dia as Record<string, unknown>).extra = 'nao'
+  const limpo = validateRadarPayload(comExtra)
+  assert(limpo)
+  assert(!('extra' in (limpo.redacao_dia as unknown as Record<string, unknown>)))
+
+  assert(!validateRadarPayload(payloadMinimo((p) => { p.versao = 3 as 1 })))
+  assert(!validateRadarPayload(payloadMinimo((p) => { p.itens[0].titulo_pt = '' })))
+  assert(!validateRadarPayload(payloadMinimo((p) => { p.itens[0].titulo_pt = 'a'.repeat(301) })))
+  assert(!validateRadarPayload(payloadMinimo((p) => { p.itens[0].redacao = 'a'.repeat(1601) })))
+  assert(!validateRadarPayload(payloadMinimo((p) => { p.itens[0].redacao = null as unknown as string })))
+  assert(!validateRadarPayload(payloadMinimo((p) => {
+    p.itens[0].fontes_item = [
+      { titulo: 'A', editor: 'Folha', url: p.itens[0].link },
+      { titulo: 'B', editor: 'Folha', url: p.itens[0].link },
+    ]
+  })))
+  assert(!validateRadarPayload(payloadMinimo((p) => {
+    p.itens[0].fontes_item = [{ titulo: 'A', editor: 'Folha', url: 'https://exemplo.test/outra' }]
+  })))
+  assert(!validateRadarPayload(payloadMinimo((p) => {
+    p.itens[0].fontes_item = Array.from({ length: 13 }, (_, i) => ({
+      titulo: `F${i}`, editor: 'Folha', url: i === 0 ? p.itens[0].link : `https://exemplo.test/x${i}`,
+    }))
+  })))
+  assert(!validateRadarPayload(payloadMinimo((p) => { p.redacao_dia = { tese: 'a'.repeat(401), pergunta: 'Segue?' } })))
+  assert(!validateRadarPayload(payloadMinimo((p) => { p.redacao_dia = { tese: 'Tese.', pergunta: 'a'.repeat(241) } })))
+  const vazia = validateRadarPayload(payloadMinimo((p) => { p.itens[0].redacao = '   ' }))
+  assert(vazia)
+  assert(!('redacao' in vazia.itens[0]))
+  const pendente = validateRadarPayload(payloadMinimo((p) => {
+    p.versao = 2
+    p.itens[0].titulo_pt = 'Federal court blocks the files'
+    p.itens[0].titulo_pt_pendente = true
+  }))
+  assert(pendente?.itens[0].titulo_pt_pendente === true)
+  assert(jsonCanonico(pendente).includes('"titulo_pt_pendente":true'))
+  const falso = validateRadarPayload(payloadMinimo((p) => {
+    p.versao = 2
+    p.itens[0].titulo_pt_pendente = false
+  }))
+  assert(falso)
+  assert(!('titulo_pt_pendente' in falso.itens[0]))
+  assert(!validateRadarPayload(payloadMinimo((p) => { p.itens[0].titulo_pt_pendente = 'sim' as unknown as boolean })))
+  assert(!validateRadarPayload(payloadMinimo((p) => { p.itens[0].titulo_pt_pendente = null as unknown as boolean })))
 })

@@ -1,4 +1,4 @@
-// Payload compacto do Radar, versão 1. Validação estrita: o que não cabe no schema não segue.
+// Payload compacto do Radar, versões 1 e 2. Validação estrita: o que não cabe no schema não segue.
 export interface RadarFonte {
   titulo: string
   editor: string
@@ -34,15 +34,29 @@ export interface RadarItem {
   quem: RadarQuem[]
   ligacoes: RadarLigacao[]
   hipoteses: RadarLigacao[]
+  /** Manchete em pt-BR. Ausente no v1: o formatador usa `titulo`. */
+  titulo_pt?: string
+  /** Índices locais 1-based. Ausente no v1: o formatador deriva. */
+  fontes_item?: RadarFonte[]
+  /** Prosa do item. No v1, ausência cai na contingência. No v2, o item sai da mensagem. */
+  redacao?: string
+  /** true quando `titulo_pt` ainda é o original em inglês. A função omite a manchete. */
+  titulo_pt_pendente?: boolean
+}
+
+export interface RadarRedacaoDia {
+  tese: string
+  pergunta: string
 }
 
 export interface RadarPayload {
-  versao: 1
+  versao: 1 | 2
   dia: string
   gerado_em: string
   base: { entidades: number; relacoes: number; fontes: number }
   n_noticias: number
   itens: RadarItem[]
+  redacao_dia?: RadarRedacaoDia
 }
 
 const DIA = /^\d{4}-\d{2}-\d{2}$/
@@ -113,6 +127,20 @@ function ligacao(v: unknown, grauForcado: RadarLigacao['grau'] | null): RadarLig
   return { grau, de, para, tipo, periodo, estado, afirmacao, limite, peso: o.peso, fontes }
 }
 
+function fontesItem(v: unknown, link: string): RadarFonte[] | null {
+  if (!Array.isArray(v) || v.length < 1 || v.length > 12) return null
+  const fontes: RadarFonte[] = []
+  const vistas = new Set<string>()
+  for (const f of v) {
+    const ok = fonte(f)
+    if (!ok || vistas.has(ok.url)) return null
+    vistas.add(ok.url)
+    fontes.push(ok)
+  }
+  if (fontes[0].url !== link) return null
+  return fontes
+}
+
 function item(v: unknown): RadarItem | null {
   const o = obj(v)
   if (!o) return null
@@ -154,13 +182,41 @@ function item(v: unknown): RadarItem | null {
     if (!ok) return null
     hipoteses.push(ok)
   }
-  return { id, titulo, veiculo, data, link, tambem, quem, ligacoes, hipoteses }
+  const saida: RadarItem = { id, titulo, veiculo, data, link, tambem, quem, ligacoes, hipoteses }
+  if ('titulo_pt' in o && o.titulo_pt !== undefined) {
+    const tituloPt = texto(o.titulo_pt, 300)
+    if (tituloPt === null || tituloPt.trim().length === 0) return null
+    saida.titulo_pt = tituloPt
+  }
+  if ('fontes_item' in o && o.fontes_item !== undefined) {
+    const fontes = fontesItem(o.fontes_item, link)
+    if (!fontes) return null
+    saida.fontes_item = fontes
+  }
+  if ('redacao' in o && o.redacao !== undefined) {
+    if (o.redacao === null || typeof o.redacao !== 'string' || o.redacao.length > 1600) return null
+    if (o.redacao.trim().length > 0) saida.redacao = o.redacao
+  }
+  if ('titulo_pt_pendente' in o && o.titulo_pt_pendente !== undefined) {
+    if (typeof o.titulo_pt_pendente !== 'boolean') return null
+    if (o.titulo_pt_pendente) saida.titulo_pt_pendente = true
+  }
+  return saida
 }
 
-/** Devolve só os campos conhecidos, ou null se a forma não fecha. */
+function redacaoDia(v: unknown): RadarRedacaoDia | null {
+  const o = obj(v)
+  if (!o) return null
+  const tese = texto(o.tese, 400)
+  const pergunta = texto(o.pergunta, 240)
+  if (tese === null || pergunta === null || tese.trim().length === 0 || pergunta.trim().length === 0) return null
+  return { tese, pergunta }
+}
+
+/** Devolve só os campos conhecidos, ou null se a forma não fecha. v1 não ganha chave derivada. */
 export function validateRadarPayload(input: unknown): RadarPayload | null {
   const o = obj(input)
-  if (!o || o.versao !== 1) return null
+  if (!o || (o.versao !== 1 && o.versao !== 2)) return null
   const dia = texto(o.dia, 10)
   const gerado = texto(o.gerado_em, 40)
   if (!dia || !diaOk(dia) || !gerado || !ISO.test(gerado) || Number.isNaN(Date.parse(gerado))) return null
@@ -178,14 +234,48 @@ export function validateRadarPayload(input: unknown): RadarPayload | null {
     if (!ok) return null
     itens.push(ok)
   }
-  return {
-    versao: 1,
+  const saida: RadarPayload = {
+    versao: o.versao,
     dia,
     gerado_em: gerado,
     base: { entidades, relacoes, fontes },
     n_noticias: nNoticias,
     itens,
   }
+  if ('redacao_dia' in o && o.redacao_dia !== undefined) {
+    const rd = redacaoDia(o.redacao_dia)
+    if (!rd) return null
+    saida.redacao_dia = rd
+  }
+  return saida
+}
+
+/** Manchete que vai à mensagem. v1 sem `titulo_pt` cai no título original. */
+export function tituloPtDoItem(item: RadarItem): string {
+  const t = item.titulo_pt?.trim()
+  return t ? t : item.titulo
+}
+
+/**
+ * Fontes locais do item. v1 sem `fontes_item`: índice 1 é a notícia do dia;
+ * 2.. são as fontes das ligações e hipóteses, na ordem, sem URL repetida.
+ */
+export function fontesDoItem(item: RadarItem): RadarFonte[] {
+  if (item.fontes_item && item.fontes_item.length > 0) return item.fontes_item
+  const lista: RadarFonte[] = [{
+    titulo: tituloPtDoItem(item),
+    editor: item.veiculo,
+    url: item.link,
+  }]
+  const vistas = new Set<string>([item.link])
+  for (const lig of [...item.ligacoes, ...item.hipoteses]) {
+    for (const f of lig.fontes) {
+      if (vistas.has(f.url) || lista.length >= 12) continue
+      vistas.add(f.url)
+      lista.push({ titulo: f.titulo, editor: f.editor, url: f.url })
+    }
+  }
+  return lista
 }
 
 /** Mesma ordem de chaves do json.dumps(..., sort_keys=True, separators=(',', ':')). */
