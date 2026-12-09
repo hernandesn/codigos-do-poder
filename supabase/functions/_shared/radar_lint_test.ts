@@ -1,4 +1,4 @@
-import { lintRadarPartes, lintRadarProsa, lintRadarTexto, violacoesIngles, violacoesInglesManchete, type ContextoProsa } from './radar_lint.ts'
+import { lintRadarPartes, lintRadarProsa, lintRadarTexto, nomesPropriosR5, violacoesIngles, violacoesInglesManchete, type ContextoProsa } from './radar_lint.ts'
 
 function codigos(texto: string): string[] {
   return lintRadarTexto(texto).map((v) => `${v.regra}:${v.codigo}`)
@@ -151,6 +151,45 @@ Deno.test('R5 prefere falso positivo e poupa nome permitido', () => {
   assert(!violacoesIngles('A Rockefeller Foundation publicou o relatório.', ['Rockefeller Foundation']).length)
   assert(!violacoesIngles('A Open Society Foundations financiou o projeto.', ['Open Society Foundations']).length)
   assert(!violacoesIngles('A Financial Conduct Authority registrou a nota.', ['Financial Conduct Authority']).length)
+})
+
+Deno.test('R5 da prosa e do texto final tratam instituição do mesmo jeito', () => {
+  const titulo1142 = 'Pesquisador da North Dakota State University recebe bolsa da Gates Foundation para expandir tecnologia de inoculante de leguminosas - WDAY Radio'
+  const prosa1142 = 'A WDAY Radio noticiou que um pesquisador da North Dakota State University recebeu bolsa da Gates Foundation para expandir tecnologia de inoculante de leguminosas [1].'
+  const titulo1037 = 'O American College of Lifestyle Medicine recebe financiamento da Rockefeller Foundation para construir um modelo clínico escalável para comida é remédio - PR Newswire'
+  const prosa1037 = 'O PR Newswire noticiou que o American College of Lifestyle Medicine recebeu financiamento da Rockefeller Foundation para um modelo clínico escalável de «comida é remédio» [1].'
+  const trechos = [titulo1142, prosa1142, titulo1037, prosa1037]
+  const corpus = trechos.join('\n')
+  const ctx = ctxProsa({
+    nomesPermitidos: ['WDAY Radio', 'PR Newswire'],
+    corpus,
+    nFontes: 1,
+    hipoteses: [],
+    indicados: [],
+    documentosPermitidos: ['comida é remédio'],
+  })
+  for (const trecho of trechos) {
+    assert(!lintRadarPartes([trecho]).some((v) => v.regra === 'R5'), trecho)
+    assert(!lintRadarProsa(trecho, ctx).some((v) => v.regra === 'R5'), trecho)
+    assert(!violacoesInglesManchete(trecho, nomesPropriosR5([], [trecho])).some((v) => v.regra === 'R5'), trecho)
+  }
+  const ingles = [
+    'The court blocks the files today.',
+    'Federal court blocks administration posting of files',
+    'History',
+    'North Dakota State University researcher wins Gates Foundation grant to expand legume inoculant technology',
+    'Researcher Wins Grant To Expand Legume Technology',
+    'American College of Lifestyle Medicine receives Rockefeller Foundation funding to build a model',
+  ]
+  for (const frase of ingles) {
+    assert(lintRadarPartes([frase]).some((v) => v.regra === 'R5'), frase)
+    assert(violacoesIngles(frase, nomesPropriosR5([], [frase])).some((v) => v.regra === 'R5'), frase)
+  }
+  for (const nome of ['Board of Trustees', 'Board Chair', 'Executive Committee Chair', 'Bylaws']) {
+    const frase = `O registro cita ${nome} na nota.`
+    assert(lintRadarPartes([frase]).some((v) => v.regra === 'R5'), nome)
+    assert(violacoesIngles(frase, nomesPropriosR5([nome], [frase])).some((v) => v.regra === 'R5'), nome)
+  }
 })
 
 Deno.test('R5 de manchete poupa nome próprio e reprova frase inglesa', () => {
