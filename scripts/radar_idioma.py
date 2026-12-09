@@ -199,6 +199,64 @@ def resultado_parece_ingles(original: str, traduzido: str) -> bool:
     return nlongas >= 2 and lex / nlongas >= 0.45
 
 
+_BILHAO = re.compile(r'\b(\d+)\.(\d+)\s+billions?\b', re.IGNORECASE)
+_MILHAO = re.compile(r'\b(\d+)\.(\d+)\s+millions?\b', re.IGNORECASE)
+_DECIMAL_SOLTO = re.compile(r'(\d),\s+(\d)(?!\d)')
+_VIRGULA_LETRA = re.compile(r',(?=[A-Za-zÀ-ÿ])')
+_TERMO_FONTE = re.compile(
+    r'\b(?:history|proxy statement|form\s+990(?:-pf)?|faqs?|bylaws?|decision notice|board of)\b',
+    re.IGNORECASE,
+)
+
+
+def normalizar_numero_pt(texto: str) -> str:
+    """«2.7 billion» vira «2,7 bilhões»; «2, 7» vira «2,7». Não mexe em «2023, 30»."""
+    if not isinstance(texto, str) or not texto:
+        return texto
+    saida = _BILHAO.sub(lambda m: f'{m.group(1)},{m.group(2)} bilhões', texto)
+    saida = _MILHAO.sub(lambda m: f'{m.group(1)},{m.group(2)} milhões', saida)
+    return _DECIMAL_SOLTO.sub(r'\1,\2', saida)
+
+
+def limpar_titulo_fonte(texto: str) -> str:
+    """Glossário curto de documento e vírgula decimal. O título original em inglês fica no campo `titulo`."""
+    if not isinstance(texto, str) or not texto:
+        return texto
+    saida = texto
+    saida = re.sub(r'\bBylaws\b', 'Estatuto', saida, flags=re.IGNORECASE)
+    saida = re.sub(r'\bForm\s+990-PF\b', 'Formulário 990-PF', saida, flags=re.IGNORECASE)
+    saida = re.sub(r'\bForm\s+990\b', 'Formulário 990', saida, flags=re.IGNORECASE)
+    saida = re.sub(r'\bProxy Statement\b', 'Declaração de procuração', saida, flags=re.IGNORECASE)
+    saida = re.sub(r'\bFAQs\b', 'Perguntas frequentes', saida)
+    saida = re.sub(r'\bFAQ\b', 'Perguntas frequentes', saida)
+    saida = re.sub(r'\s*\(Decision Notice\)', '', saida, flags=re.IGNORECASE)
+    saida = re.sub(r'\bDecision Notice\b', 'Notificação de decisão', saida, flags=re.IGNORECASE)
+    saida = re.sub(r'\bBoard of Trustees\b', 'Conselho de curadores', saida, flags=re.IGNORECASE)
+    saida = re.sub(r'\bBoard of Directors\b', 'Conselho de administração', saida, flags=re.IGNORECASE)
+    saida = re.sub(r'\bano fiscal\b', 'exercício', saida, flags=re.IGNORECASE)
+    saida = normalizar_numero_pt(saida)
+    saida = _VIRGULA_LETRA.sub(', ', saida)
+    return re.sub(r'\s{2,}', ' ', saida).strip()
+
+
+def titulo_fonte_pendente(texto: str) -> bool:
+    """True se o título da fonte ainda precisa de tradução, depois da limpeza determinística.
+
+    Frase já marcada como português (acento ou stopword) não volta à fila só
+    porque o nome da instituição tem uma palavra inglesa. «History» e o
+    glossário residual (form 990, bylaws, proxy) continuam pendentes.
+    """
+    if not isinstance(texto, str) or not texto.strip():
+        return False
+    limpo = limpar_titulo_fonte(texto)
+    sem_paren = re.sub(r'\([^)]*\)', ' ', limpo)
+    if _TERMO_FONTE.search(sem_paren):
+        return True
+    if _marca_portugues(limpo):
+        return False
+    return parece_ingles(limpo)
+
+
 def numeros(texto: str) -> list[str]:
     return _DIGITOS.findall(texto)
 
