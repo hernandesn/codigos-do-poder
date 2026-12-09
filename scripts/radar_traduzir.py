@@ -18,7 +18,14 @@ from typing import Any, Callable
 
 from radar_compactar import LIMITE_TEXTO, LIMITE_TITULO_PT, cortar, dumps
 from radar_grok import GrokErro, chamar_grok
-from radar_idioma import numeros_preservados, parece_ingles, resultado_parece_ingles, sem_acento
+from radar_idioma import (
+    limpar_titulo_fonte,
+    numeros_preservados,
+    parece_ingles,
+    resultado_parece_ingles,
+    sem_acento,
+    titulo_fonte_pendente,
+)
 
 LOTE = 40
 CACHE_PADRAO = '/workspace/codigos-do-poder/analise-diaria/radar/traducoes-cache.json'
@@ -194,8 +201,20 @@ def _urls(doc: Any) -> list[str]:
     return achadas
 
 
-def _adicionar(grupos: dict[str, list[Alvo]], texto: str, paths: list[str], aplicar: Callable[[str], bool]) -> None:
-    if not isinstance(texto, str) or not texto.strip() or not parece_ingles(texto):
+def _adicionar(
+    grupos: dict[str, list[Alvo]],
+    texto: str,
+    paths: list[str],
+    aplicar: Callable[[str], bool],
+    *,
+    titulo: bool = False,
+) -> None:
+    if not isinstance(texto, str) or not texto.strip():
+        return
+    if titulo:
+        if not titulo_fonte_pendente(texto):
+            return
+    elif not parece_ingles(texto):
         return
     grupos.setdefault(texto, []).append((list(paths), aplicar))
 
@@ -220,7 +239,7 @@ def coletar(doc: dict[str, Any]) -> dict[str, list[Alvo]]:
             paths.append(f'itens[{i}].fontes_item[0].titulo')
 
         def aplicar_titulo(trad: str, item: dict[str, Any] = item, titulo: str = titulo) -> bool:
-            cortado = cortar(trad, LIMITE_TITULO_PT)
+            cortado = cortar(limpar_titulo_fonte(trad), LIMITE_TITULO_PT)
             if not aceita(titulo, cortado):
                 return False
             item['titulo_pt'] = cortado
@@ -264,7 +283,7 @@ def coletar(doc: dict[str, Any]) -> dict[str, list[Alvo]]:
                         fonte: dict[str, Any] = fonte,
                         texto_fonte: str = texto_fonte,
                     ) -> bool:
-                        novo = cortar(trad, LIMITE_TEXTO)
+                        novo = cortar(limpar_titulo_fonte(trad), LIMITE_TEXTO)
                         if not aceita(texto_fonte, novo):
                             return False
                         fonte['titulo'] = novo
@@ -275,6 +294,7 @@ def coletar(doc: dict[str, Any]) -> dict[str, list[Alvo]]:
                         texto_fonte,
                         [f'itens[{i}].{kind}[{j}].fontes[{k}].titulo'],
                         aplicar_fonte,
+                        titulo=True,
                     )
         for j, fonte in enumerate(fontes):
             if j == 0:
@@ -288,14 +308,47 @@ def coletar(doc: dict[str, Any]) -> dict[str, list[Alvo]]:
                 fonte: dict[str, Any] = fonte,
                 texto_fonte: str = texto_fonte,
             ) -> bool:
-                novo = cortar(trad, LIMITE_TEXTO)
+                novo = cortar(limpar_titulo_fonte(trad), LIMITE_TEXTO)
                 if not aceita(texto_fonte, novo):
                     return False
                 fonte['titulo'] = novo
                 return True
 
-            _adicionar(grupos, texto_fonte, [f'itens[{i}].fontes_item[{j}].titulo'], aplicar_lista)
+            _adicionar(
+                grupos,
+                texto_fonte,
+                [f'itens[{i}].fontes_item[{j}].titulo'],
+                aplicar_lista,
+                titulo=True,
+            )
     return grupos
+
+
+def _limpar_titulos(doc: dict[str, Any]) -> None:
+    """Aplica a limpeza determinística mesmo quando o título não vai ao modelo."""
+    for item in doc.get('itens') or []:
+        if not isinstance(item, dict):
+            continue
+        pt = item.get('titulo_pt')
+        if isinstance(pt, str):
+            item['titulo_pt'] = cortar(limpar_titulo_fonte(pt), LIMITE_TITULO_PT)
+        for chave in ('fontes_item',):
+            bloco = item.get(chave)
+            if not isinstance(bloco, list):
+                continue
+            for fonte in bloco:
+                if isinstance(fonte, dict) and isinstance(fonte.get('titulo'), str):
+                    fonte['titulo'] = cortar(limpar_titulo_fonte(fonte['titulo']), LIMITE_TEXTO)
+        for kind in ('ligacoes', 'hipoteses'):
+            bloco = item.get(kind)
+            if not isinstance(bloco, list):
+                continue
+            for lig in bloco:
+                if not isinstance(lig, dict):
+                    continue
+                for fonte in lig.get('fontes') or []:
+                    if isinstance(fonte, dict) and isinstance(fonte.get('titulo'), str):
+                        fonte['titulo'] = cortar(limpar_titulo_fonte(fonte['titulo']), LIMITE_TEXTO)
 
 
 def _sincronizar_noticia(doc: dict[str, Any]) -> None:
@@ -335,6 +388,7 @@ def traduzir(doc: dict[str, Any]) -> dict[str, Any]:
         for paths, aplicar in alvos:
             if not aplicar(trad):
                 pendentes.extend(paths)
+    _limpar_titulos(doc)
     _sincronizar_noticia(doc)
     if _urls(doc) != urls:
         raise RuntimeError('url_alterada')
