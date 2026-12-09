@@ -1,4 +1,4 @@
-import { lintRadarPartes, lintRadarTexto } from './radar_lint.ts'
+import { lintRadarPartes, lintRadarProsa, lintRadarTexto, violacoesIngles, violacoesInglesManchete, type ContextoProsa } from './radar_lint.ts'
 
 function codigos(texto: string): string[] {
   return lintRadarTexto(texto).map((v) => `${v.regra}:${v.codigo}`)
@@ -13,6 +13,8 @@ Deno.test('R1 bloqueia mando e controle; familiar e manda embora passam', () => 
   assert(codigos('por trás da decisão').includes('R1:mando'))
   assert(codigos('o octopus da ajuda').includes('R1:mando'))
   assert(codigos('a empresa controla o mercado').includes('R1:controle'))
+  assert(codigos('as entidades controladas constam do registro').includes('R1:controle'))
+  assert(codigos('os grupos controlados constam do registro').includes('R1:controle'))
   assert(codigos('controle acionário da holding').includes('R1:controle'))
   assert(!codigos('índice familiar e o relatório da Meta').length)
   assert(!codigos('ele manda embora o assessor').length)
@@ -80,6 +82,20 @@ Deno.test('regras novas: mando, coletivo e crime sozinho, com caso que passa', (
   assert(!codigos('Vai golpear a porta.').includes('R3:crime_sem_acusacao'))
   assert(!codigos('A mortalidade caiu no ano.').includes('R3:crime_sem_acusacao'))
   assert(!codigos('Os experimentos de laboratório seguiram o protocolo.').includes('R3:crime_sem_acusacao'))
+  assert(!codigos('A matéria saiu no jornal.').includes('R3:crime_sem_acusacao'))
+  assert(!codigos('Ele faleceu em 1990.').includes('R3:crime_sem_acusacao'))
+  const violencia = [
+    'Olson morreu ao cair de uma janela.',
+    'Ele se suicidou no hotel.',
+    'Houve tortura no porão.',
+    'O grupo praticou sequestro.',
+    'Alguém matou o guarda.',
+    'Ele faleceu por causa violenta.',
+  ]
+  for (const frase of violencia) {
+    assert(codigos(frase).includes('R3:crime_sem_acusacao'), frase)
+    assert(!codigos(`O tribunal condenou o réu: ${frase.replace(/\.$/, '')} [2].`).length, frase)
+  }
   assert(codigos('con\u200Btrole familiar').some((c) => c.startsWith('R2')))
   assert(codigos('ele coman\u200Bda o grupo').includes('R1:mando'))
   assert(codigos('coman\u00ADdo da operação').includes('R1:mando'))
@@ -99,4 +115,72 @@ Deno.test('R4 recusa parte longa, tag aberta e fonte solta', () => {
     '[1] <a href="https://exemplo.test/a">título — editor</a>',
   ]
   assert(!lintRadarPartes(ok).length)
+})
+
+function ctxProsa(sobre: Partial<ContextoProsa> = {}): ContextoProsa {
+  return {
+    nomesPermitidos: ['Folha', 'Entidade Alfa', 'Revista Piauí'],
+    corpus: 'Folha Entidade Alfa Revista Piauí 2020 4 7 2026',
+    nFontes: 2,
+    hipoteses: [[2]],
+    indicados: [{ editor: 'Revista Piauí', indices: [2] }],
+    ...sobre,
+  }
+}
+
+Deno.test('R5 prefere falso positivo e poupa nome permitido', () => {
+  assert(violacoesIngles('The court blocks the files today.').some((v) => v.regra === 'R5'))
+  assert(violacoesIngles('Federal court blocks administration posting of files').some((v) => v.regra === 'R5'))
+  assert(violacoesIngles('History').some((v) => v.regra === 'R5'))
+  assert(violacoesIngles('ele viu o Court ontem.').some((v) => v.regra === 'R5'))
+  assert(!violacoesIngles('A Folha publicou a matéria sobre a Entidade Alfa.').length)
+  assert(!violacoesIngles('A Universidade Federal publicou a norma.').length)
+  assert(!violacoesIngles('O fato ocorreu em Nova York.').length)
+  const nome = 'United States Agency for International Development (USAID)'
+  assert(violacoesIngles(`A base cita a ${nome} no registro.`).length > 0)
+  assert(!violacoesIngles(`A base cita a ${nome} no registro.`, [nome]).length)
+  assert(!violacoesIngles('O contrato «Diário Oficial» segue em vigor.', [], ['Diário Oficial']).length)
+  assert(violacoesIngles('O contrato «Board of Directors minutes» segue em vigor.', [], ['Diário Oficial']).length > 0)
+  assert(violacoesIngles('O programa chama «Food is Medicine».', [], ['Food is Medicine']).length > 0)
+  assert(violacoesIngles('O mecanismo é «negative gearing».', [], ['negative gearing']).length > 0)
+  assert(!violacoesIngles('O programa chama «comida é remédio».', [], ['comida é remédio']).length)
+  const cargo = ['Board of Trustees', 'Board Chair', 'Executive Committee Chair', 'Bylaws']
+  for (const nome of cargo) {
+    assert(violacoesIngles(`O registro cita ${nome} na nota.`, [nome]).length > 0, nome)
+  }
+  assert(!violacoesIngles('A Rockefeller Foundation publicou o relatório.', ['Rockefeller Foundation']).length)
+  assert(!violacoesIngles('A Open Society Foundations financiou o projeto.', ['Open Society Foundations']).length)
+  assert(!violacoesIngles('A Financial Conduct Authority registrou a nota.', ['Financial Conduct Authority']).length)
+})
+
+Deno.test('R5 de manchete poupa nome próprio e reprova frase inglesa', () => {
+  const n1142 = 'Pesquisador da North Dakota State University recebe bolsa da Gates Foundation para expandir tecnologia de inoculante de leguminosas - WDAY Radio'
+  const n1064 = 'Uma nova questão com a USAID, e ela envolve muitos e-mails com a Gates Foundation - Daily Torch'
+  const n1037 = 'American College of Lifestyle Medicine receives Rockefeller Foundation funding to build scalable clinical model for Food is Medicine - PR Newswire'
+  const ingles = 'North Dakota State University researcher wins Gates Foundation grant to expand legume inoculant technology'
+  assert(!violacoesInglesManchete(n1142).length, n1142)
+  assert(!violacoesInglesManchete(n1064).length, n1064)
+  assert(violacoesInglesManchete(n1037).length > 0, n1037)
+  assert(violacoesInglesManchete(ingles).length > 0, ingles)
+  assert(violacoesInglesManchete('History').length > 0)
+  assert(!violacoesInglesManchete('A Universidade Federal publicou a norma.').length)
+  assert(violacoesInglesManchete('Board of Directors minutes').length > 0)
+})
+
+Deno.test('R6, R7, R8 e R9 na prosa do item', () => {
+  assert(lintRadarTexto('Como ler o bloco.').length === 0)
+  const prosa = lintRadarProsa
+  assert(prosa('Como ler o bloco.', ctxProsa()).some((v) => v.regra === 'R6'))
+  assert(prosa('Hipótese solta na primeira linha.', ctxProsa()).some((v) => v.regra === 'R6'))
+  assert(!prosa('A hipótese, não comprovada, é que a Entidade Alfa atuou em 2020 [1].', ctxProsa({ hipoteses: [], indicados: [] })).some((v) => v.regra === 'R6' || v.regra === 'R9'))
+  assert(prosa('A hipótese é que a Entidade Alfa atuou em 2020 [2].', ctxProsa({ indicados: [] })).some((v) => v.regra === 'R7'))
+  assert(prosa('A hipótese é que a Entidade Alfa atuou em 2020 [2].', ctxProsa({ indicados: [] })).some((v) => v.regra === 'R9'))
+  assert(!prosa('A hipótese, não comprovada, é que a Entidade Alfa atuou em 2020 [2].', ctxProsa({ indicados: [] })).some((v) => v.regra === 'R7' || v.regra === 'R9'))
+  assert(prosa('A Entidade Alfa recebeu 9999 reais [1].', ctxProsa()).some((v) => v.codigo === 'numero'))
+  assert(prosa('A Entidade Alfa encontrou Zebedeu no registro [1].', ctxProsa()).some((v) => v.codigo === 'nome'))
+  assert(!prosa('Zebedeu encontrou a Entidade Alfa no registro [1].', ctxProsa()).some((v) => v.codigo === 'nome'))
+  assert(prosa('Tudo indica que a Entidade Alfa atuou em 2020 [1].', ctxProsa()).some((v) => v.regra === 'R9'))
+  assert(prosa('A Entidade Alfa ocupou o cargo [9].', ctxProsa()).some((v) => v.codigo === 'fonte_ausente'))
+  assert(prosa('A Entidade Alfa assinou o acordo em 2020 [2].', ctxProsa({ hipoteses: [] })).some((v) => v.codigo === 'indicado'))
+  assert(!prosa('Segundo a Revista Piauí, a Entidade Alfa assinou o acordo em 2020 [2].', ctxProsa({ hipoteses: [] })).some((v) => v.codigo === 'indicado' || v.regra === 'R5'))
 })
