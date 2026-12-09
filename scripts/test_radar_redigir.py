@@ -39,7 +39,7 @@ def prosa(ins):
     nrel = ins["quem"][0]["n_relacoes"] if ins["quem"] else 0
     frases = [
         f"O veículo {ins['veiculo']} publicou a notícia {ins['titulo_pt']} [{n1}].",
-        f"A base registra {nrel} relações anteriores de {quem} e nenhuma liga essa entidade ao fato deste dia.",
+        f"O registro anterior de {quem} permanece no insumo e cita {nrel} vínculos já anotados [{n1}].",
     ]
     for lig in ins["ligacoes"]:
         idx = lig["fontes"][0] if lig["fontes"] else n1
@@ -61,7 +61,6 @@ def prosa(ins):
                 frases.append(f"Segundo {editor}, o período anotado é {lig['periodo']} [{idx}].")
             else:
                 frases.append(f"O período anotado é {lig['periodo']} [{idx}].")
-    frases.append("O contexto vem de registros anteriores e não do fato noticiado hoje.")
     texto = " ".join(frases)
     filler = f"O relato permanece dentro do insumo sobre {quem} e o veículo {ins['veiculo']} [{n1}]."
     while len(texto.split()) < 70:
@@ -112,7 +111,7 @@ if pedido.get("pedir_redacao_dia"):
         "itens": [],
         "redacao_dia": {
             "tese": f"A cobertura de hoje cita {a} e também {b}.",
-            "pergunta": f"O que {a} pede na próxima checagem?",
+            "pergunta": f"O que falta documentar sobre {a} e {b}?",
         },
     }, ensure_ascii=False))
     raise SystemExit(0)
@@ -196,10 +195,10 @@ class ValidarTest(unittest.TestCase):
         ins = insumo_de(item('n1', 'hipotese'))
         boa = (
             'O veículo Folha publicou a notícia Título em português [1]. '
-            'A base registra 3 relações anteriores de Entidade A e nenhuma liga essa entidade ao fato deste dia. '
+            'O registro anterior de Entidade A permanece no insumo [1]. '
             'A hipótese, não comprovada, é que há uma leitura ainda em aberto [3]. '
             'O período anotado é 2021 [3]. '
-            'O contexto vem de registros anteriores e não do fato noticiado hoje [1].'
+            'A base não tem o registro de um ofício anterior sobre Entidade A [1].'
         )
         filler = ' O relato permanece dentro do insumo sobre Entidade A e o veículo Folha [1].'
         while len(boa.split()) < 70:
@@ -207,6 +206,8 @@ class ValidarTest(unittest.TestCase):
         self.assertTrue(validar_redacao(boa, ins))
         self.assertFalse(validar_redacao(boa.replace('[3]', '[9]'), ins))
         self.assertFalse(validar_redacao('tudo indica que o fato segue o registro anterior [1] ' + ('palavra ' * 70), ins))
+        feita_base = boa + ' A base tem registros anteriores e nenhum se liga ao fato de hoje [1].'
+        self.assertFalse(validar_redacao(feita_base, ins))
         self.assertFalse(validar_redacao(boa + ' O valor inventado é 99999.', ins))
         sem_marca = boa.replace('A hipótese, não comprovada, é que', 'O registro diz que')
         self.assertFalse(validar_redacao(sem_marca, ins))
@@ -221,9 +222,23 @@ class ValidarTest(unittest.TestCase):
             },
             json.dumps({'dia': '2026-12-08'}),
         ))
-        dia = validar_dia(
+        self.assertIsNone(validar_dia(
             {
                 'pergunta': 'A Folha segue na checagem?',
+                'tese': 'A Folha registra a Entidade Alfa.',
+            },
+            json.dumps({'Folha': 'Entidade', 'Alfa': 1}),
+        ))
+        self.assertIsNone(validar_dia(
+            {
+                'pergunta': 'Por que a Folha rejeita o registro?',
+                'tese': 'A Folha registra a Entidade Alfa.',
+            },
+            json.dumps({'Folha': 'Entidade', 'Alfa': 1}),
+        ))
+        dia = validar_dia(
+            {
+                'pergunta': 'O que o documento confirmaria sobre a Folha e a Entidade Alfa?',
                 'tese': 'A Folha registra a Entidade Alfa.',
             },
             json.dumps({'Folha': 'Entidade', 'Alfa': 1}),
