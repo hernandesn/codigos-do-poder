@@ -1,4 +1,4 @@
-import { buildRadarMessages, contextoDaMensagem, diaCuiaba, PERGUNTA_PADRAO, prepararTituloFonte, RadarVazioError } from './radar_format.ts'
+import { avaliarRedacao, buildRadarMessages, contextoDaMensagem, diaCuiaba, nomesDoItem, prepararTituloFonte, RadarVazioError, semFraseBase } from './radar_format.ts'
 import { lintRadarPartes, RadarLintError, textoPlanoDeHtml } from './radar_lint.ts'
 import { jsonCanonico, validateRadarPayload, type RadarLigacao, type RadarPayload } from './radar_payload.ts'
 import { payloadMinimo } from './radar_payload_test.ts'
@@ -47,14 +47,22 @@ Deno.test('mensagem traz tese, prosa, pergunta, fonte e rodapé curto', () => {
   const { msg, plano, html } = montar(payloadMinimo())
   assert(plano.includes('terça-feira, 8 de dezembro de 2026'), plano.slice(0, 220))
   assert(plano.includes('Hoje o noticiário toca 1 nome que a base já mapeia: Entidade A.'))
-  assert(plano.includes(PERGUNTA_PADRAO))
+  assert(plano.includes('Que documento de fonte primária confirmaria a ligação de Entidade A com o fato do dia?'))
+  assert(plano.includes('Nenhuma das ligações acima indica, por si só, relação com os fatos do dia'))
   assert(!plano.includes('«Título simples do dia»'))
   assert(plano.includes('Folha publicou um registro em 7 de dezembro'))
-  assert(plano.includes('Os registros da base incluem Entidade A, sem ligação com o fato de hoje.'))
+  assert(!plano.includes('Os registros da base incluem'))
+  assert(!plano.includes('nenhum ligado ao fato de hoje'))
   assert(!plano.includes('relações registradas'))
   assert(plano.includes('Gerado às 06:29 (Cuiabá). Para cancelar: /radar_off'))
   assert(html.includes('<b>1. Título simples do dia</b>'))
-  assert(html.includes('<a href="https://exemplo.test/n1">fonte</a>'))
+  assert(html.includes('<a href="https://exemplo.test/n1">'))
+  assert(!html.includes('>fonte</a>'))
+  assert(plano.includes('https://exemplo.test/n1'))
+  for (const linha of html.split('\n')) {
+    if (!/^\[\d+\]/.test(linha.trim())) continue
+    assert(/^\[\d+\] <a href="https?:\/\/[^"]+">[^<]+<\/a>$/.test(linha.trim()), linha)
+  }
   assert(!html.includes('https://exemplo.test/f1'))
   assert(!plano.includes('A ocupou um cargo'))
   assert(!html.includes('>link</a>'))
@@ -88,13 +96,16 @@ Deno.test('título em inglês e título de fonte em inglês não entram na mensa
   assert(!plano.toLowerCase().includes('unredacted'))
   assert(!plano.toLowerCase().includes('court'))
   assert(plano.includes('título omitido pelo filtro editorial'))
-  assert(plano.includes('matéria de Folha'))
+  assert(plano.includes('Folha: reportagem do dia'))
+  assert(!plano.includes('matéria de Folha'))
   const fonte = montar(payloadMinimo((p) => {
     p.itens[0].ligacoes[0].afirmacao = 'A Entidade A ocupou um cargo registrado na Entidade B durante o ano de 2020, conforme o diário oficial.'
     p.itens[0].ligacoes[0].fontes[0].titulo = 'Board of Directors minutes'
   }))
-  assert(fonte.plano.includes('documento de Diário Oficial'))
-  assert(!fonte.plano.includes('matéria de Folha'))
+  assert(fonte.plano.includes('Cargo 2020 de Entidade A para Entidade B — Diário Oficial'))
+  const linhasFonte = fonte.plano.split('\n').filter((l) => /^\[\d+\] /.test(l))
+  assert(linhasFonte.every((l) => !l.includes('documento de') && !l.includes('matéria de')))
+  assert(!fonte.plano.includes('matéria de'))
   assert(!fonte.plano.toLowerCase().includes('board'))
   assert(!fonte.plano.toLowerCase().includes('directors'))
   assert(!fonte.plano.toLowerCase().includes('minutes'))
@@ -102,7 +113,7 @@ Deno.test('título em inglês e título de fonte em inglês não entram na mensa
     p.itens[0].ligacoes[0].afirmacao = 'A Entidade A ocupou um cargo registrado na Entidade B durante o ano de 2020, conforme o diário oficial.'
     p.itens[0].ligacoes[0].fontes[0].titulo = 'FCA — Decision Notice 2023, 30 de maio de 2023'
   }))
-  assert(notice.plano.includes('documento de Diário Oficial'))
+  assert(notice.plano.includes('Notificação de decisão'))
   assert(!notice.plano.includes('Decision Notice'))
   assert(fonte.msg.avisos.some((a) => a.includes('titulo_fonte_omitido')))
   assert(msg.avisos.some((a) => a.includes('titulo_fonte_omitido')))
@@ -148,7 +159,7 @@ Deno.test('controle acionário documentado só passa com o tipo permitido', () =
     })]
   }))
   assert(!bloqueado.plano.includes('controle acionário'))
-  assert(bloqueado.plano.includes('Os registros da base incluem Entidade A, sem ligação com o fato de hoje.'))
+  assert(bloqueado.plano.includes('Nenhuma das ligações acima indica'))
 })
 
 Deno.test('fonte não repete editor, não duplica ponto e separa documento de matéria', () => {
@@ -206,7 +217,8 @@ Deno.test('ligação com controle familiar no limite é descartada', () => {
   }))
   assert(!plano.toLowerCase().includes('controle familiar'))
   assert(!plano.includes('Elkann'))
-  assert(plano.includes('Os registros da base incluem Entidade A, sem ligação com o fato de hoje.'))
+  assert(!plano.includes('sem ligação com o fato de hoje'))
+  assert(plano.includes('Nenhuma das ligações acima indica'))
   assert(msg.descartes.some((d) => d.includes('R2')))
 })
 
@@ -250,7 +262,8 @@ Deno.test('prosa reprovada cai na contingência; a válida remapeia [i]', () => 
   assert(!inventado.plano.includes('9999'))
   assert(!inventado.plano.includes('1888'))
   assert(inventado.msg.avisos.some((a) => a.includes('prosa_reprovada:R8')))
-  assert(inventado.plano.includes('Os registros da base incluem Entidade A, sem ligação com o fato de hoje.'))
+  assert(!inventado.plano.includes('Os registros da base incluem'))
+  assert(inventado.plano.includes('Nenhuma das ligações acima indica'))
 
   const feita = montar(payloadMinimo((p) => {
     p.itens[0].redacao = 'Tudo indica que a Entidade A ocupou o cargo em 2020 [1].'
@@ -297,11 +310,12 @@ Deno.test('remapeia [i] local para [n] global na ordem da primeira citação', (
   })
   const { plano, html, msg } = montar(p)
   assert(plano.includes('em 2020 [1]'), plano)
-  assert(plano.includes('fato do dia [2]'))
+  assert(!plano.includes('fato do dia ['), plano)
+  assert(!plano.includes('nenhuma ligada ao fato'), plano)
   assert(plano.includes('Entidade B [1]'))
-  assert(plano.includes('de 2026 [3]'))
+  assert(plano.includes('de 2026 [2]'))
   const hrefs = [...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1])
-  equal(hrefs, ['https://exemplo.test/lig', 'https://exemplo.test/a', 'https://exemplo.test/b'])
+  equal(hrefs, ['https://exemplo.test/lig', 'https://exemplo.test/b'])
   assert(!msg.avisos.some((a) => a.includes('prosa_reprovada')))
   semRotulo(plano)
 })
@@ -382,8 +396,63 @@ Deno.test('v2 sem item com prosa lança radar vazio', () => {
   assert(lancou)
 })
 
-Deno.test('vírgula antes de dígito e Bylaws na fonte', () => {
-  equal(prepararTituloFonte('Impacto,08/07/2021'), 'Impacto, 08/07/2021')
+Deno.test('prosa aprovada com nome de instituição não cai em R5 no lint final', () => {
+  const titulo1142 = 'Pesquisador da North Dakota State University recebe bolsa da Gates Foundation para expandir tecnologia de inoculante de leguminosas - WDAY Radio'
+  const prosa1142 = 'A WDAY Radio noticiou que um pesquisador da North Dakota State University recebeu bolsa da Gates Foundation para expandir tecnologia de inoculante de leguminosas [1].'
+  const titulo1037 = 'O American College of Lifestyle Medicine recebe financiamento da Rockefeller Foundation para construir um modelo clínico escalável para comida é remédio - PR Newswire'
+  const prosa1037 = 'O PR Newswire noticiou que o American College of Lifestyle Medicine recebeu financiamento da Rockefeller Foundation para um modelo clínico escalável de «comida é remédio» [1].'
+  const p = payloadMinimo((base) => {
+    base.itens = [
+      {
+        ...base.itens[0],
+        id: 'n1142',
+        titulo: 'North Dakota State University researcher wins Gates Foundation grant to expand legume inoculant technology - WDAY Radio',
+        titulo_pt: titulo1142,
+        veiculo: 'WDAY Radio',
+        link: 'https://exemplo.test/n1142',
+        quem: [{ nome: 'Gates Foundation', tipo: 'org', n_relacoes: 4 }],
+        fontes_item: [{ titulo: titulo1142, editor: 'WDAY Radio', url: 'https://exemplo.test/n1142' }],
+        redacao: prosa1142,
+        ligacoes: [],
+        hipoteses: [],
+      },
+      {
+        ...base.itens[0],
+        id: 'n1037',
+        titulo: 'American College of Lifestyle Medicine receives Rockefeller Foundation funding to build scalable clinical model for Food is Medicine - PR Newswire',
+        titulo_pt: titulo1037,
+        veiculo: 'PR Newswire',
+        link: 'https://exemplo.test/n1037',
+        quem: [{ nome: 'Rockefeller Foundation', tipo: 'org', n_relacoes: 4 }],
+        fontes_item: [{ titulo: titulo1037, editor: 'PR Newswire', url: 'https://exemplo.test/n1037' }],
+        redacao: prosa1037,
+        ligacoes: [],
+        hipoteses: [],
+      },
+    ]
+  })
+  for (const item of p.itens) {
+    const vs = avaliarRedacao(item, nomesDoItem(item))
+    assert(!vs.some((v) => v.regra === 'R5'), `${item.id} ${JSON.stringify(vs)}`)
+    assert(!vs.length, `${item.id} ${JSON.stringify(vs)}`)
+  }
+  const msg = buildRadarMessages(p)
+  const r5 = lintRadarPartes(msg.partes, contextoDaMensagem(p)).filter((v) => v.regra === 'R5')
+  assert(!r5.length, JSON.stringify(r5))
+  const plano = msg.partes.map(textoPlanoDeHtml).join('\n')
+  assert(plano.includes('North Dakota State University'), plano)
+  assert(plano.includes('American College of Lifestyle Medicine'), plano)
+  assert(plano.includes('recebeu bolsa da Gates Foundation'), plano)
+  assert(plano.includes('recebeu financiamento da Rockefeller Foundation'), plano)
+})
+
+Deno.test('vírgula decimal não ganha espaço e Bylaws vira Estatuto', () => {
+  equal(prepararTituloFonte('2,7 bilhões'), '2,7 bilhões')
+  equal(prepararTituloFonte('2, 7 bilhões'), '2,7 bilhões')
+  equal(prepararTituloFonte('2.7 billion records'), '2,7 bilhões records')
+  equal(prepararTituloFonte('decisão de 2023, 30 de maio'), 'decisão de 2023, 30 de maio')
+  equal(prepararTituloFonte('Impacto,08/07/2021'), 'Impacto,08/07/2021')
+  equal(prepararTituloFonte('Impacto,revisão'), 'Impacto, revisão')
   equal(prepararTituloFonte('Bylaws, revisão de 17–18/06/2025'), 'Estatuto, revisão de 17–18/06/2025')
   const { plano } = montar(payloadMinimo((p) => {
     p.itens[0].ligacoes[0].afirmacao = 'A Entidade A ocupou um cargo registrado na Entidade B durante o ano de 2020, conforme o diário oficial.'
@@ -395,8 +464,58 @@ Deno.test('vírgula antes de dígito e Bylaws na fonte', () => {
     p.itens[0].ligacoes[0].afirmacao = 'A Entidade A ocupou um cargo registrado na Entidade B durante o ano de 2020, conforme o diário oficial.'
     p.itens[0].ligacoes[0].fontes[0].titulo = 'Impacto,08/07/2021'
   }))
-  assert(data.plano.includes('Impacto, 08/07/2021'))
-  assert(!data.plano.includes('Impacto,08'))
+  assert(data.plano.includes('Impacto,08/07/2021'))
+  assert(!data.plano.includes('Impacto, 08'))
+})
+
+Deno.test('frase-feita de registros anteriores sai mesmo sem a palavra fato', () => {
+  const limpo = semFraseBase('A Folha noticiou a captação [1]. A base guarda registros anteriores e nenhum liga o banco a essa captação do dia [2].')
+  assert(limpo.includes('A Folha noticiou a captação [1]'))
+  assert(!limpo.includes('registros anteriores'))
+  const fica = semFraseBase('A base não tem o registro citado no edital [2].')
+  assert(fica.includes('não tem o registro'))
+})
+
+Deno.test('contexto repetido vira remissão e a fonte é o próprio link', () => {
+  const contexto = 'O secretário de Estado Marco Rubio anunciou que, em 1º de julho de 2025, a USAID deixaria de executar a assistência externa no Brasil e que programas alinhados ao governo passariam ao Departamento de Estado [2][3].'
+  const p = payloadMinimo((base) => {
+    const fonteA = { titulo: 'Nota de Rubio', editor: 'Departamento de Estado', url: 'https://exemplo.test/rubio' }
+    const fonteB = { titulo: 'Prêmios no Brasil', editor: 'Tesouro', url: 'https://exemplo.test/usa' }
+    const ligacao = lig({
+      de: 'United States Agency for International Development (USAID)',
+      para: 'Departamento de Estado',
+      afirmacao: 'O secretário de Estado Marco Rubio anunciou que, em 1º de julho de 2025, a USAID deixaria de executar a assistência externa e que programas alinhados ao governo passariam ao Departamento de Estado.',
+      fontes: [fonteA, fonteB],
+    })
+    base.itens = [0, 1].map((i) => ({
+      ...base.itens[0],
+      id: `n${i}`,
+      link: `https://exemplo.test/n${i}`,
+      titulo: i === 0 ? 'Resposta da USAID' : 'E-mails da USAID',
+      titulo_pt: i === 0 ? 'Resposta da USAID' : 'E-mails da USAID',
+      veiculo: i === 0 ? 'NPR' : 'Daily Torch',
+      quem: [{ nome: 'United States Agency for International Development (USAID)', tipo: 'org' as const, n_relacoes: 4 }],
+      ligacoes: [ligacao],
+      fontes_item: [
+        { titulo: i === 0 ? 'Resposta da USAID' : 'E-mails da USAID', editor: i === 0 ? 'NPR' : 'Daily Torch', url: `https://exemplo.test/n${i}` },
+        fonteA,
+        fonteB,
+      ],
+      redacao: i === 0
+        ? `A NPR noticiou a resposta da USAID [1]. ${contexto} A base tem esses registros anteriores e nenhum se liga ao fato de hoje [2].`
+        : `O Daily Torch noticiou os e-mails da USAID [1]. ${contexto} A base tem esses registros anteriores e não liga a USAID ao fato de hoje [2].`,
+    }))
+  })
+  const { plano, html } = montar(p)
+  assert(plano.includes('O contexto é o mesmo do item 1 (USAID e repasses no Brasil)'), plano)
+  assert((plano.match(/Marco Rubio anunciou/g) ?? []).length === 1, plano)
+  assert(!plano.includes('nenhum se liga ao fato de hoje'))
+  assert(!plano.includes('>fonte</a>'))
+  for (const linha of html.split('\n')) {
+    if (!/^\[\d+\]/.test(linha.trim())) continue
+    assert(/^\[\d+\] <a href="https?:\/\/[^"]+">[^<]+<\/a>$/.test(linha.trim()), linha)
+  }
+  assert(plano.includes('https://exemplo.test/rubio'))
 })
 
 Deno.test('payload real de 2026-12-08 sem prosa lança radar vazio', async () => {
