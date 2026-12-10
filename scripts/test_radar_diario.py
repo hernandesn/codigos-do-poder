@@ -256,6 +256,16 @@ class DiarioTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertTrue(os.access(SCRIPT, os.X_OK))
 
+    def test_ordem_compactar_selecao_traduzir_redigir(self):
+        texto = SCRIPT.read_text(encoding='utf-8')
+        i_compactar = texto.index('radar_compactar.py')
+        i_selecao = texto.index('radar_selecao_br.py')
+        i_traduzir = texto.index('radar_traduzir.py')
+        i_redigir = texto.index('radar_redigir.py')
+        self.assertLess(i_compactar, i_selecao)
+        self.assertLess(i_selecao, i_traduzir)
+        self.assertLess(i_traduzir, i_redigir)
+
     def test_ausente_e_espera(self):
         proc = self.rodar(['--esperar', '0'], self.ambiente())
         self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
@@ -269,6 +279,29 @@ class DiarioTest(unittest.TestCase):
     def _aparece(self):
         time.sleep(0.4)
         self.escrever_entrada()
+
+    def test_prioritario_descartado_avisa_e_nao_envia(self):
+        doc = fixture()
+        extra = json.loads(json.dumps(doc['itens'][0]))
+        extra['id'] = 'x_master_pf_stf_1209'
+        extra['titulo'] = 'Relatórios da PF sobre Moraes enviados ao STF'
+        extra['link'] = 'https://exemplo.test/master'
+        extra['brasileiro'] = True
+        extra['aviso'] = 'base_sem_cobertura:Banco Master'
+        doc['itens'].append(extra)
+        doc['dia'] = self.dia
+        doc['gerado_em'] = f'{self.dia}T06:29:49-04:00'
+        (self.home / f'{self.dia}.json').write_text(json.dumps(doc), encoding='utf-8')
+        proc = self.rodar(['--dry-run'], self.ambiente())
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn('item_prioritario_descartado:x_master_pf_stf_1209', proc.stdout)
+        self.gravar_token()
+        srv = self.servir()
+        env = self.ambiente(RADAR_URL=f'http://127.0.0.1:{srv.server_address[1]}')
+        proc = self.rodar([], env)
+        self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn('item_prioritario_descartado:x_master_pf_stf_1209', proc.stdout)
+        self.assertNotIn('/enviar', srv.hits)
 
     def test_dry_run_nao_abre_rede(self):
         self.escrever_entrada()
