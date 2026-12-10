@@ -1,13 +1,39 @@
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from radar_redigir import insumo_de, redigir, validar_dia, validar_redacao
+from radar_idioma import resultado_parece_ingles
+from radar_redigir import (
+    _chamar_lote,
+    dica_motivos,
+    problemas_enchimento,
+    _confirmar_reuso,
+    _corpus,
+    _fatos_de,
+    _forma_extra_ok,
+    _log_rejeitado,
+    _prosa_aceita,
+    hash_insumo,
+    insumo_de,
+    montar_redacao_modelo,
+    partido_uf_no_corpus,
+    problemas_atribuicao,
+    prompt_dia,
+    prompt_redacao,
+    proibido,
+    redigir,
+    separar_paragrafo_unico,
+    teto_redacao,
+    validar_dia,
+    validar_redacao,
+)
 
 STUB = r'''#!/usr/bin/env python3
 import json, os, sys
@@ -30,6 +56,26 @@ def entre(texto, a, b):
     i = texto.index(a) + len(a)
     j = texto.index(b, i)
     return json.loads(texto[i:j].strip())
+
+def prosa_br(ins):
+    n1 = ins["fontes_item"][0]["i"]
+    ctx = ins.get("contexto_base") or {}
+    vazio = [n for n in (ctx.get("vazio") or []) if isinstance(n, str)] if isinstance(ctx, dict) else []
+    quem = ins["quem"][0]["nome"] if ins["quem"] else "a entidade"
+    resumo = (
+        f"O veículo {ins['veiculo']} descreveu o fato em palavras próprias, com o que a notícia relata [{n1}]. "
+        f"O texto da coleta fica distinto da manchete [{n1}]."
+    )
+    analise = (
+        f"Em 2020, {quem} ocupou o cargo registrado e o limite do registro não fecha o fato [{n1}]. "
+        f"O deslocamento muda a posição de {quem} no período de 2020 [{n1}]. "
+        f"A participação anotada em 2020 altera o controle registrado de {quem} [{n1}]."
+    )
+    ligs = ins.get("ligacoes") or []
+    ctx_ligs = (ctx.get("ligacoes") or []) if isinstance(ctx, dict) else []
+    if vazio and not ligs and not ctx_ligs:
+        analise += f" A base não traz registro sobre {vazio[0]}."
+    return resumo + "\n\n" + analise
 
 def prosa(ins):
     if ins["id"] == ruim:
@@ -111,7 +157,7 @@ if pedido.get("pedir_redacao_dia"):
         "itens": [],
         "redacao_dia": {
             "tese": f"A cobertura de hoje cita {a} e também {b}.",
-            "pergunta": f"O que falta documentar sobre {a} e {b}?",
+            "pergunta": f"Quanto {a} já destinou a {b}, e qual documento registra a destinação?",
         },
     }, ensure_ascii=False))
     raise SystemExit(0)
@@ -123,8 +169,18 @@ if modo == "erra-primeira" and n == 1:
         "id": ins["id"],
         "redacao": "A família de Zebedeu aparece no relato deste dia [1].",
     } for ins in pedido.get("itens") or []]
+elif modo == "manchete" and n == 1:
+    itens = [{"id": ins["id"], "redacao": ins["titulo_pt"]} for ins in pedido.get("itens") or []]
+elif modo == "manchete-sempre":
+    itens = [{
+        "id": ins["id"],
+        "redacao": ins["veiculo"] + " informou: " + ins["titulo_pt"],
+    } for ins in pedido.get("itens") or []]
 else:
-    itens = [{"id": ins["id"], "redacao": prosa(ins)} for ins in pedido.get("itens") or []]
+    itens = []
+    for ins in pedido.get("itens") or []:
+        texto = prosa_br(ins) if ins.get("brasileiro") else prosa(ins)
+        itens.append({"id": ins["id"], "redacao": texto})
 corpo = {"itens": itens}
 sys.stdout.write(json.dumps(corpo, ensure_ascii=False))
 '''
@@ -209,6 +265,16 @@ class ValidarTest(unittest.TestCase):
         feita_base = boa + ' A base tem registros anteriores e nenhum se liga ao fato de hoje [1].'
         self.assertFalse(validar_redacao(feita_base, ins))
         self.assertFalse(validar_redacao(boa + ' O valor inventado é 99999.', ins))
+        self.assertTrue(validar_redacao(boa + ' A Controladoria-Geral da União publicou o dado [1].', ins))
+        self.assertTrue(validar_redacao(boa + ' O registro é de 8 de dezembro de 2026 [1].', ins))
+        self.assertFalse(validar_redacao(boa + ' Ele controla a empresa [1].', ins))
+        self.assertFalse(validar_redacao(boa + ' O acionista controlador decide o rumo [1].', ins))
+        self.assertFalse(proibido('Controladoria-Geral da União'))
+        self.assertTrue(proibido('ele controla a empresa'))
+        self.assertTrue(proibido('acionista controlador'))
+        self.assertFalse(proibido('acionista controlador', 'acionista controlador do perfil'))
+        self.assertTrue(resultado_parece_ingles('BTG CSLL', 'The BTG report says the CSLL files were released'))
+        self.assertTrue(resultado_parece_ingles('x', 'approved via email via wire'))
         sem_marca = boa.replace('A hipótese, não comprovada, é que', 'O registro diz que')
         self.assertFalse(validar_redacao(sem_marca, ins))
         curto = 'Frase curta com citação [1].'
@@ -236,15 +302,57 @@ class ValidarTest(unittest.TestCase):
             },
             json.dumps({'Folha': 'Entidade', 'Alfa': 1}),
         ))
-        dia = validar_dia(
+        self.assertIsNone(validar_dia(
             {
                 'pergunta': 'O que o documento confirmaria sobre a Folha e a Entidade Alfa?',
+                'tese': 'A Folha registra a Entidade Alfa.',
+            },
+            json.dumps({'Folha': 'Entidade', 'Alfa': 1}),
+        ))
+        self.assertIsNone(validar_dia(
+            {
+                'pergunta': 'O que o documento inédito e o relatório ainda confirmariam?',
+                'tese': 'A Folha registra a Entidade Alfa.',
+            },
+            json.dumps({'Folha': 'Entidade', 'Alfa': 1}),
+        ))
+        dia = validar_dia(
+            {
+                'pergunta': 'Quanto a Folha já destinou à Entidade Alfa, e qual documento registra a destinação?',
                 'tese': 'A Folha registra a Entidade Alfa.',
             },
             json.dumps({'Folha': 'Entidade', 'Alfa': 1}),
         )
         self.assertIsNotNone(dia)
         self.assertIsNone(validar_dia({'pergunta': 'Sem pergunta', 'tese': 'Uma frase.'}, '{}'))
+        texto = prompt_dia([{'id': 'n1', 'titulo_pt': 'Cade'}])
+        self.assertIn('qual documento registra a destinação', texto)
+        self.assertIn('confirmariam', texto)
+        self.assertIn('Cade', texto)
+        self.assertIn('The Guardian', texto)
+        self.assertIn('CIA', texto)
+
+    def test_prompt_br_pede_palavras_proprias(self):
+        bruto = item('n1')
+        bruto['brasileiro'] = True
+        bruto['resumo'] = 'QI Tech captou recursos no mercado, segundo a coleta.'
+        bruto['contexto_base'] = {
+            'atores': [{'nome': 'Entidade A', 'nos': ['Entidade A']}],
+            'ligacoes': [],
+            'vazio': ['QI Tech'],
+        }
+        texto = prompt_redacao([insumo_de(bruto)])
+        for parte in (
+            'QI Tech',
+            'palavras próprias',
+            'A base não traz registro',
+            'contexto_base',
+            'a hipótese, não comprovada, é que',
+            'QI Tech captou recursos',
+        ):
+            self.assertIn(parte, texto)
+        self.assertFalse(validar_redacao(bruto['titulo_pt'], insumo_de(bruto)))
+        self.assertFalse(validar_redacao('Folha informou: ' + bruto['titulo_pt'], insumo_de(bruto)))
 
 
 class RedigirTest(unittest.TestCase):
@@ -343,6 +451,29 @@ class RedigirTest(unittest.TestCase):
         self.assertIn('redacao', corpo['itens'][0])
         self.assertIn('com_redacao=1', proc.stderr)
 
+    def test_rejeicao_escreve_uma_linha_curta(self):
+        import io
+        from contextlib import redirect_stderr
+        os.environ['RADAR_STUB_RUIM'] = 'ruim'
+        buf = io.StringIO()
+        with redirect_stderr(buf):
+            redigir(doc_de(item('ok'), item('ruim')))
+        linhas = [ln for ln in buf.getvalue().splitlines() if ln.startswith('REJEITADO ')]
+        self.assertEqual(len(linhas), 3)
+        for ln in linhas:
+            achado = re.match(r'^REJEITADO ruim motivos=(.*?) forma=(True|False) (.*)$', ln)
+            self.assertIsNotNone(achado, ln)
+            self.assertLessEqual(len(achado.group(3)), 200)
+            self.assertNotIn('RADAR_', ln)
+        buf2 = io.StringIO()
+        with redirect_stderr(buf2):
+            _log_rejeitado('n1', ['R8:Zebedeu'], False, 'x' * 250)
+        linha = buf2.getvalue().strip()
+        texto = linha.split(' forma=False ', 1)[1]
+        self.assertEqual(len(texto), 200)
+        self.assertEqual(texto, 'x' * 200)
+        self.assertTrue(linha.startswith('REJEITADO n1 motivos=R8:Zebedeu forma=False '))
+
     def test_reaproveita_e_conta_chamadas(self):
         base = doc_de(item('n1'), item('n2'))
         saida = redigir(base)
@@ -382,6 +513,612 @@ class RedigirTest(unittest.TestCase):
         self.assertTrue(flags[0]['dia'])
         self.assertIn('redacao', so['itens'][0])
         self.assertIn('redacao', so['itens'][1])
+
+    def _item_br(self):
+        bruto = item('nbr')
+        bruto['brasileiro'] = True
+        bruto['titulo'] = 'Cade aprova a operação citada no mercado'
+        bruto['titulo_pt'] = bruto['titulo']
+        bruto['resumo'] = 'QI Tech captou recursos e o texto da coleta descreve o valor.'
+        bruto['contexto_base'] = {
+            'atores': [{'nome': 'Entidade A', 'nos': ['Entidade A']}],
+            'ligacoes': [],
+            'vazio': ['QI Tech'],
+        }
+        return bruto
+
+    def test_manchete_reenviada_uma_vez(self):
+        os.environ['RADAR_STUB_MODE'] = 'manchete'
+        saida = redigir(doc_de(self._item_br()))
+        self.assertEqual([it['id'] for it in saida['itens']], ['nbr'])
+        self.assertIn('palavras próprias', saida['itens'][0]['redacao'])
+        self.assertNotIn('informou:', saida['itens'][0]['redacao'])
+        self.assertGreaterEqual(int(self.state.read_text(encoding='utf-8')), 2)
+
+    def test_manchete_sempre_derruba_item_br(self):
+        os.environ['RADAR_STUB_MODE'] = 'manchete-sempre'
+        saida = redigir(doc_de(self._item_br(), item('mundo')))
+        ids = [it['id'] for it in saida['itens']]
+        self.assertNotIn('nbr', ids)
+        self.assertIn('mundo', ids)
+        self.assertNotIn('informou:', json.dumps(saida, ensure_ascii=False))
+        self.assertEqual(self.state.read_text(encoding='utf-8'), '2')
+
+
+# Textos reais copiados de in/redigido-1209-n-itens.json.
+# O lint TS aprova; o validador Python antigo descartava estes quatro.
+_REAL = json.loads(
+    (Path(__file__).resolve().parent / 'testdata' / 'redigido_1209_n_itens.json').read_text(encoding='utf-8')
+)
+_TEXTOS_REAIS = {it['id']: it['redacao'] for it in _REAL['itens'] if it['id'] in ('n0102', 'n0511', 'n0271', 'n1088')}
+_IDS_QUATRO = ('n0102', 'n0511', 'n0271', 'n1088')
+_IDS_SEIS = ('n0126', 'n0102', 'n0511', 'n0326', 'n0271', 'n1088')
+
+
+def _item_real(ident: str) -> dict:
+    return next(it for it in _REAL['itens'] if it['id'] == ident)
+
+
+class ReusoIgualGeracaoTest(unittest.TestCase):
+    def test_textos_reais_copiados(self):
+        marcas = {
+            'n0102': 'Controladoria-Geral da União',
+            'n0511': 'via IUPAR',
+            'n0271': '8 de dezembro de 2026',
+            'n1088': 'acionista controlador',
+        }
+        self.assertEqual([it['id'] for it in _REAL['itens']], list(_IDS_SEIS))
+        for ident, marca in marcas.items():
+            self.assertEqual(_item_real(ident)['redacao'], _TEXTOS_REAIS[ident])
+            self.assertIn(marca, _TEXTOS_REAIS[ident])
+        self.assertIn('BTG', _item_real('n0511')['redacao'])
+        self.assertIn('CSLL', _item_real('n0511')['redacao'])
+        self.assertIn('8 de dezembro de 2026', _item_real('n1088')['redacao'])
+
+    def _lote(self):
+        return [insumo_de(it) for it in _REAL['itens']]
+
+    def _candidatos(self):
+        return {it['id']: it['redacao'] for it in _REAL['itens']}
+
+    def _fake_grok(self, prompt: str) -> str:
+        i = prompt.index('INICIO_JSON') + len('INICIO_JSON')
+        j = prompt.index('FIM_JSON', i)
+        pedido = json.loads(prompt[i:j])
+        reais = self._candidatos()
+        itens = []
+        for ins in pedido.get('itens') or []:
+            ident = ins['id']
+            if ident == 'ruim':
+                itens.append({'id': ident, 'redacao': 'g1 informou: ' + ins.get('titulo_pt', '')})
+            else:
+                itens.append({'id': ident, 'redacao': reais[ident]})
+        return json.dumps({'itens': itens}, ensure_ascii=False)
+
+    def test_quatro_textos_na_geracao_e_no_reuso(self):
+        for ident in _IDS_QUATRO:
+            it = _item_real(ident)
+            ins = insumo_de(it)
+            red = it['redacao']
+            self.assertFalse(resultado_parece_ingles(_corpus(ins), red), ident)
+            self.assertTrue(validar_redacao(red, ins), ident)
+            self.assertTrue(_prosa_aceita(red, ins, True), ident)
+            self.assertTrue(_prosa_aceita(red, ins, None), ident)
+        with patch('radar_redigir.chamar_grok', side_effect=self._fake_grok):
+            gerados = _chamar_lote(self._lote(), _REAL)
+        self.assertEqual(set(gerados), set(_IDS_SEIS))
+        for ident in _IDS_QUATRO:
+            self.assertEqual(gerados[ident], _item_real(ident)['redacao'])
+        reusados = _confirmar_reuso(_REAL, self._candidatos())
+        self.assertEqual(set(reusados), set(_IDS_SEIS))
+        for ident in _IDS_SEIS:
+            self.assertEqual(reusados[ident], _item_real(ident)['redacao'])
+
+    def test_fallback_sem_lint_aceita_os_seis(self):
+        with patch('radar_redigir.lint_funcao', return_value=None), patch(
+            'radar_redigir.chamar_grok', side_effect=self._fake_grok
+        ):
+            gerados = _chamar_lote(self._lote(), _REAL)
+            reusados = _confirmar_reuso(_REAL, self._candidatos())
+        self.assertEqual(set(gerados), set(_IDS_SEIS))
+        self.assertEqual(set(reusados), set(_IDS_SEIS))
+
+    def test_informou_manchete_reprovado_nos_dois_caminhos(self):
+        it = _item_real('n0102')
+        ins = insumo_de(it)
+        ruim = 'g1 informou: ' + it['titulo_pt']
+        self.assertFalse(_prosa_aceita(ruim, ins, True))
+        self.assertFalse(_prosa_aceita(ruim, ins, None))
+        self.assertFalse(validar_redacao(ruim, ins))
+        cands = self._candidatos()
+        cands['n0102'] = ruim
+        reusados = _confirmar_reuso(_REAL, cands)
+        self.assertNotIn('n0102', reusados)
+        self.assertEqual(set(reusados), set(_IDS_SEIS) - {'n0102'})
+
+        def fake_ruim(prompt: str) -> str:
+            i = prompt.index('INICIO_JSON') + len('INICIO_JSON')
+            j = prompt.index('FIM_JSON', i)
+            pedido = json.loads(prompt[i:j])
+            return json.dumps({
+                'itens': [
+                    {'id': insumo['id'], 'redacao': 'g1 informou: ' + insumo.get('titulo_pt', '')}
+                    for insumo in pedido.get('itens') or []
+                ],
+            }, ensure_ascii=False)
+
+        with patch('radar_redigir.chamar_grok', side_effect=fake_ruim):
+            gerados = _chamar_lote([ins], _REAL)
+        self.assertEqual(gerados, {})
+        with patch('radar_redigir.lint_funcao', return_value=None), patch(
+            'radar_redigir.chamar_grok', side_effect=fake_ruim
+        ):
+            self.assertEqual(_chamar_lote([ins], _REAL), {})
+
+    def test_reuso_so_dia_mantem_seis_sem_regerar_item(self):
+        stub = Path(tempfile.mkdtemp()) / 'stub.py'
+        stub.write_text(STUB, encoding='utf-8')
+        stub.chmod(0o700)
+        log = stub.parent / 'log.jsonl'
+        state = stub.parent / 'n'
+        env = os.environ.copy()
+        os.environ['RADAR_GROK_BIN'] = str(stub)
+        os.environ['RADAR_STUB_LOG'] = str(log)
+        os.environ['RADAR_STUB_STATE'] = str(state)
+        os.environ['RADAR_STUB_MODE'] = 'ok'
+        os.environ['RADAR_STUB_RUIM'] = ''
+        try:
+            saida = redigir(_REAL, antigo=_REAL, so_dia=True)
+        finally:
+            os.environ.clear()
+            os.environ.update(env)
+        por_id = {it['id']: it for it in saida['itens']}
+        self.assertEqual(set(por_id), set(_IDS_SEIS))
+        for ident in _IDS_SEIS:
+            self.assertEqual(por_id[ident]['redacao'], _item_real(ident)['redacao'])
+        chamadas = [json.loads(linha) for linha in log.read_text(encoding='utf-8').splitlines() if linha]
+        self.assertGreaterEqual(len(chamadas), 1)
+        self.assertTrue(all(c['dia'] for c in chamadas))
+
+
+def _item_master():
+    quem = [
+        'Polícia Federal', 'Alexandre de Moraes', 'Dias Toffoli', 'Kassio Nunes Marques',
+        'Banco Master', 'Daniel Vorcaro', 'BRB', 'Edson Fachin', 'PGR', 'STF', 'PF',
+        'Estadão', 'Folha', 'Valor', 'Justiça',
+    ]
+    return {
+        'aviso': 'base_sem_cobertura:Banco Master',
+        'brasileiro': True,
+        'contexto_base': {'atores': [], 'ligacoes': [], 'vazio': quem[:8]},
+        'data': '2026-12-09T17:05:00-04:00',
+        'fontes_item': [
+            {'editor': 'Folha', 'titulo': 'PF envia relatórios ao STF sobre Moraes Toffoli e Kassio', 'url': 'https://exemplo.test/folha'},
+            {'editor': 'Estadão', 'titulo': 'Contrato da mulher de Moraes', 'url': 'https://exemplo.test/estadao'},
+            {'editor': 'Folha', 'titulo': 'BRB e as tratativas de compra do Master', 'url': 'https://exemplo.test/brb'},
+            {'editor': 'Valor', 'titulo': 'Projeto de venda do BRB', 'url': 'https://exemplo.test/valor'},
+            {'editor': 'Estadão', 'titulo': 'Ministro da Justiça e a ordem de Fachin', 'url': 'https://exemplo.test/justica'},
+        ],
+        'hipoteses': [],
+        'id': 'x_master',
+        'ligacoes': [],
+        'link': 'https://exemplo.test/folha',
+        'quem': [{'n_relacoes': 0, 'nome': nome, 'tipo': 'nao_informado'} for nome in quem],
+        'resumo': (
+            'F1 Folha: delegados da PF enviaram ao STF relatórios com indícios sobre Alexandre de Moraes, '
+            'Dias Toffoli e Kassio Nunes Marques. Os ministros não se manifestaram. '
+            'Edson Fachin, PGR, BRB, Banco Master, Daniel Vorcaro, Estadão, Valor e Justiça.'
+        ),
+        'tambem': ['O Globo'],
+        'titulo': 'Relatórios atribuídos pela PF no caso Master',
+        'titulo_pt': 'Relatórios atribuídos pela PF no caso Master',
+        'veiculo': 'Folha',
+    }
+
+
+_BOM_MASTER = (
+    'A Polícia Federal diz ver indícios de crimes de Alexandre de Moraes, Dias Toffoli e Kassio Nunes Marques '
+    'em relatórios do caso Master enviados ao STF [1]. '
+    'Os delegados não apontam qual seria o delito, segundo a Folha [1]. '
+    'Procurados, os três ministros não se manifestaram até a publicação [1].\n\n'
+    'A base não tem cobertura do Banco Master, de Daniel Vorcaro nem dos ministros citados. '
+    'O Estadão registrou o contrato citado da mulher de Moraes [2]. '
+    'A Folha registrou a ordem para o BRB informar as tratativas de compra do Master [3]. '
+    'O Valor registrou o projeto de venda do BRB [4]. '
+    'O ministro da Justiça falou da ordem de Fachin para complementar os relatórios [5]. '
+    'O caminho pode ir de Fachin à PGR e, a hipótese, não comprovada, é que haja pedido de inquérito no foro do STF [1]. '
+    'Pode haver tensão entre a PF e a direção da PF [1].'
+)
+
+
+def _enche(miolo: str) -> str:
+    texto = miolo
+    filler = ' O registro permanece no que a Folha já publicou sobre o STF [1].'
+    while len(texto.split()) < 45:
+        texto += filler
+    return texto
+
+
+class MasterAtribuicaoTest(unittest.TestCase):
+    def test_prompt_e_item_forte(self):
+        texto = prompt_redacao([insumo_de(_item_master())])
+        self.assertIn('A base não tem cobertura do Banco Master', texto)
+        self.assertIn('a PF diz ver indícios', texto)
+        self.assertIn('não mencione', texto)
+        dia = prompt_dia([{'forte': True, 'id': 'x', 'titulo_pt': 'Cade'}])
+        self.assertIn('principal notícia brasileira', dia)
+        self.assertIn('qual documento registra a destinação', dia)
+        master = _item_master()
+        outro = item('n2')
+        outro['brasileiro'] = True
+        fatos = _fatos_de(
+            {'x_master': master, 'n2': outro},
+            {'x_master': 'A Folha citou o STF [1].', 'n2': 'A Folha citou o Cade [1].'},
+        )
+        self.assertEqual([f['id'] for f in fatos if f['forte']], ['x_master'])
+
+    def test_grok_simulado_reprova_fato_adjetivo_e_insinuacao(self):
+        ins = insumo_de(_item_master())
+        fato = _enche(
+            'Moraes cometeu crimes no caso Master [1]. '
+            'Os ministros não se manifestaram [1].\n\n'
+            'A base não tem cobertura do Banco Master, de Daniel Vorcaro nem dos ministros citados.'
+        )
+        adjetivo = _enche(
+            'A PF diz ver indícios de crimes gravíssimos de Moraes no caso Master [1]. '
+            'Os ministros não se manifestaram [1].\n\n'
+            'A base não tem cobertura do Banco Master, de Daniel Vorcaro nem dos ministros citados.'
+        )
+        insinua = _enche(
+            'A PF diz ver indícios de crimes de Moraes no caso Master [1]. '
+            'Os ministros não se manifestaram [1].\n\n'
+            'A base não tem cobertura do Banco Master, de Daniel Vorcaro nem dos ministros citados. '
+            'Nada é por acaso no envio dos relatórios [1].'
+        )
+        self.assertIn('crime_como_fato', problemas_atribuicao(fato, ins))
+        self.assertIn('adjetivo_ou_insinuacao', problemas_atribuicao(adjetivo, ins))
+        self.assertIn('adjetivo_ou_insinuacao', problemas_atribuicao(insinua, ins))
+        self.assertFalse(validar_redacao(fato, ins))
+        self.assertFalse(validar_redacao(adjetivo, ins))
+        self.assertFalse(validar_redacao(insinua, ins))
+        self.assertEqual(problemas_atribuicao(_BOM_MASTER, ins), [])
+        self.assertTrue(validar_redacao(_BOM_MASTER, ins), problemas_atribuicao(_BOM_MASTER, ins))
+        self.assertTrue(_prosa_aceita(_BOM_MASTER, ins, None))
+        self.assertFalse(_prosa_aceita(fato, ins, True))
+
+    def test_grok_simulado_grava_so_o_texto_atribuido(self):
+        pasta = Path(tempfile.mkdtemp())
+        stub = pasta / 'stub.py'
+        stub.write_text(
+            '#!/usr/bin/env python3\n'
+            'import json, os, sys\n'
+            'from pathlib import Path\n'
+            'args = sys.argv[1:]\n'
+            'prompt = Path(args[args.index("--prompt-file") + 1]).read_text(encoding="utf-8")\n'
+            'i = prompt.index("INICIO_JSON") + len("INICIO_JSON")\n'
+            'j = prompt.index("FIM_JSON", i)\n'
+            'pedido = json.loads(prompt[i:j].strip())\n'
+            'if pedido.get("pedir_redacao_dia"):\n'
+            '    sys.stdout.write(json.dumps({"itens": [], "redacao_dia": {"tese": "A PF e o STF aparecem na cobertura de hoje.", "pergunta": "Que trechos dos relatórios a PGR recebe do STF?"}}))\n'
+            '    raise SystemExit(0)\n'
+            'modo = os.environ.get("MODO_MASTER", "bom")\n'
+            'texto = os.environ["TEXTO_MASTER"]\n'
+            'if modo == "fato":\n'
+            '    texto = os.environ["TEXTO_FATO"]\n'
+            'itens = [{"id": ins["id"], "redacao": texto} for ins in pedido.get("itens") or []]\n'
+            'sys.stdout.write(json.dumps({"itens": itens}, ensure_ascii=False))\n',
+            encoding='utf-8',
+        )
+        stub.chmod(0o700)
+        env = os.environ.copy()
+        os.environ['RADAR_GROK_BIN'] = str(stub)
+        os.environ['TEXTO_MASTER'] = _BOM_MASTER
+        os.environ['TEXTO_FATO'] = _enche(
+            'Moraes cometeu crimes no caso Master [1]. Os ministros não se manifestaram [1].\n\n'
+            'A base não tem cobertura do Banco Master, de Daniel Vorcaro nem dos ministros citados.'
+        )
+        os.environ['MODO_MASTER'] = 'fato'
+        try:
+            ruim = redigir(doc_de(_item_master()))
+            self.assertNotIn('x_master', [it['id'] for it in ruim['itens']])
+            os.environ['MODO_MASTER'] = 'bom'
+            bom = redigir(doc_de(_item_master()))
+        finally:
+            os.environ.clear()
+            os.environ.update(env)
+        ids = [it['id'] for it in bom['itens']]
+        self.assertIn('x_master', ids)
+        self.assertIn('diz ver indícios', bom['itens'][0]['redacao'])
+        self.assertIn('não tem cobertura do Banco Master', bom['itens'][0]['redacao'])
+
+
+def _fontes_ctx():
+    nomes = [
+        ('Folha', 'PF envia relatórios ao STF', 'https://exemplo.test/folha'),
+        ('Estadão', 'Contrato citado', 'https://exemplo.test/estadao'),
+        ('Folha', 'Tratativas do BRB', 'https://exemplo.test/brb'),
+        ('Valor', 'Projeto de venda', 'https://exemplo.test/valor'),
+        ('BRB', 'Fato relevante do indeferimento', 'https://exemplo.test/brb-pdf'),
+        ('STF', 'Prisão na fase 3', 'https://exemplo.test/stf-3'),
+        ('STF', 'Prisão na fase 4', 'https://exemplo.test/stf-4'),
+        ('G1', 'Fundos de previdência no Master', 'https://exemplo.test/g1-rpps'),
+        ('G1', 'Rombo no FGC', 'https://exemplo.test/g1-fgc'),
+        ('Poder360', 'Despacho de Fachin', 'https://exemplo.test/poder'),
+    ]
+    return [{'editor': editor, 'titulo': titulo, 'url': url} for editor, titulo, url in nomes]
+
+
+def _item_master_ctx():
+    item = _item_master()
+    item['fontes_item'] = _fontes_ctx()
+    item['link'] = item['fontes_item'][0]['url']
+    item['quem'] = [
+        {'n_relacoes': 0, 'nome': nome, 'tipo': 'nao_informado'}
+        for nome in (
+            'Polícia Federal', 'Alexandre de Moraes', 'Dias Toffoli', 'Kassio Nunes Marques',
+            'André Mendonça', 'Banco Master', 'Daniel Vorcaro', 'Banco Central', 'BRB',
+            'Edson Fachin', 'PGR', 'STF', 'PF', 'FGC', 'Folha', 'G1',
+        )
+    ]
+    item['contexto_base'] = {'atores': [], 'ligacoes': [], 'vazio': ['Banco Master', 'Daniel Vorcaro']}
+    item['contexto_pesquisa'] = {
+        'atribuido_pela_imprensa': [
+            'Mendonça: a Folha diz não haver indícios.',
+        ],
+        'divergencias_nao_resolvidas': [
+            'Data da prisão de Vorcaro: 17/11/2025 ou 18/11/2025.',
+            'Contrato de R$ 131 milhões ou R$ 108 milhões.',
+            'Mendonça como relator ou relator afastado.',
+        ],
+        'linha_do_tempo': [
+            {'data': '28/03/2025', 'fato': 'O BRB pediu ao Banco Central autorização para comprar o Banco Master.', 'fonte': 'BRB', 'fonte_i': 5},
+            {'data': '03/09/2025', 'fato': 'O Banco Central indeferiu a compra do Banco Master pelo BRB.', 'fonte': 'BRB', 'fonte_i': 5},
+            {'data': '18/11/2025', 'fato': 'Liquidação do Banco Master e fase 1 da operação.', 'fonte': 'STF', 'fonte_i': 6},
+            {'data': '19/11/2025', 'fato': '18 fundos previdenciários tinham R$ 1,86 bilhão no Master.', 'fonte': 'G1', 'fonte_i': 8},
+            {'data': '18/02/2026', 'fato': 'O rombo no FGC fica em cerca de R$ 51,8 bilhões.', 'fonte': 'G1', 'fonte_i': 9},
+            {'data': '04/03/2026', 'fato': 'O STF noticiou a prisão na fase 3.', 'fonte': 'STF', 'fonte_i': 6},
+            {'data': '16/04/2026', 'fato': 'O STF noticiou a prisão na fase 4.', 'fonte': 'STF', 'fonte_i': 7},
+            {'data': '03/12/2026', 'fato': 'Fachin deu dez dias e o caminho segue à PGR.', 'fonte': 'Poder360', 'fonte_i': 10},
+        ],
+        'relatorios_sigilosos': 'Os relatórios da PF são sigilosos.',
+    }
+    item['resumo'] = (
+        'F1 Folha: a PF diz ver indícios. André Mendonça sem indícios. '
+        'Lei orgânica da magistratura. Banco Central, BRB, FGC, G1, STF, PGR, Fachin.'
+    )
+    return item
+
+
+_BOM_CTX = (
+    'A Polícia Federal diz ver indícios de crimes de Alexandre de Moraes, Dias Toffoli e Kassio Nunes Marques '
+    'no caso Master, segundo a Folha [1]. '
+    'Segundo a Folha, um quarto relatório não vê indícios sobre André Mendonça [1]. '
+    'Procurados, os três ministros não se manifestaram [1].\n\n'
+    'A base não tem cobertura do Banco Master, de Daniel Vorcaro nem dos ministros citados. '
+    'Em 28/03/2025 o BRB pediu ao Banco Central autorização para comprar o Banco Master [5]. '
+    'Em 03/09/2025 o Banco Central indeferiu a compra [5]. '
+    'Em 18/11/2025 o Banco Central liquidou o Banco Master e a fase 1 foi deflagrada [6]. '
+    'Segundo o G1, em 19/11/2025, 18 fundos de previdência de estados e municípios tinham R$ 1,86 bilhão no Master [8]. '
+    'Segundo o G1, o rombo no FGC fica em cerca de R$ 51,8 bilhões [9]. '
+    'O STF noticiou a prisão na fase 3 [6]. '
+    'O STF noticiou a prisão na fase 4 [7]. '
+    'Fachin deu dez dias e o material segue à PGR [10].\n\n'
+    'Fachin pode encaminhar o material à PGR, que decide se pede inquérito, e o foro pode ser o do STF [1]. '
+    'A PF enquadrou esse caminho na lei orgânica da magistratura, segundo a Folha [1]. '
+    'Pode haver tensão entre a PF e a direção da PF e o STF [1]. '
+    'O mercado pode sentir efeito sobre o FGC e sobre os fundos de previdência dos entes [9]. '
+    'A hipótese, não comprovada, é que esses fundos sintam o efeito [8].'
+)
+
+
+def _troca(frase: str) -> str:
+    partes = _BOM_CTX.rsplit(' ', 1)
+    return _BOM_CTX + ' ' + frase
+
+
+class MasterContextoTest(unittest.TestCase):
+    def test_insumo_entra_no_hash_e_no_prompt(self):
+        bruto = _item_master_ctx()
+        ins = insumo_de(bruto)
+        self.assertIn('contexto_pesquisa', ins)
+        self.assertEqual(ins['contexto_pesquisa']['linha_do_tempo'][0]['fonte_i'], 5)
+        self.assertNotEqual(hash_insumo(bruto), hash_insumo(_item_master()))
+        mut = _item_master_ctx()
+        mut['contexto_pesquisa']['linha_do_tempo'][0]['fato'] += ' complemento'
+        self.assertNotEqual(hash_insumo(mut), hash_insumo(bruto))
+        self.assertEqual(teto_redacao(ins), 1900)
+        self.assertEqual(teto_redacao(insumo_de(_item_master())), 2400)
+        texto = prompt_redacao([ins])
+        self.assertIn('1700 caracteres', texto)
+        self.assertNotIn('1900 caracteres', texto)
+        self.assertIn('28/03/2025', texto)
+        self.assertIn('segundo o G1', texto)
+        self.assertIn('as fontes divergem', texto)
+        self.assertIn('André Mendonça', texto)
+        self.assertIn('não mencione', texto)
+        self.assertIn('1,86', texto)
+
+    def test_texto_bom_passa_e_divergencia_ou_impacto_sem_marca_reprova(self):
+        ins = insumo_de(_item_master_ctx())
+        self.assertLessEqual(len(_BOM_CTX), 1900)
+        self.assertEqual(problemas_atribuicao(_BOM_CTX, ins), [])
+        self.assertTrue(validar_redacao(_BOM_CTX, ins), problemas_atribuicao(_BOM_CTX, ins))
+        preso = _troca('Vorcaro foi preso em 17/11 [1].')
+        contrato = _troca('O contrato é de R$ 131 milhões [1].')
+        relator = _troca('Mendonça é o relator do caso [1].')
+        impacto = _troca('O mercado sente o caso no FGC [9].')
+        sem_fonte = _BOM_CTX.replace('Em 28/03/2025 o BRB pediu ao Banco Central autorização para comprar o Banco Master [5].', 'Em 28/03/2025 o BRB pediu ao Banco Central autorização para comprar o Banco Master.')
+        self.assertIn('divergencia_sem_marca', problemas_atribuicao(preso, ins))
+        self.assertIn('divergencia_sem_marca', problemas_atribuicao(contrato, ins))
+        self.assertIn('divergencia_sem_marca', problemas_atribuicao(relator, ins))
+        self.assertIn('impacto_sem_marca', problemas_atribuicao(impacto, ins))
+        self.assertIn('linha_sem_fonte', problemas_atribuicao(sem_fonte, ins))
+        self.assertIn('termo_sem_atribuicao', problemas_atribuicao(_troca('Ele foi condenado [1].'), ins))
+        for ruim in (preso, contrato, relator, impacto, sem_fonte):
+            self.assertFalse(validar_redacao(ruim, ins))
+        marcado = _troca('As fontes divergem: uma cita o contrato de R$ 131 milhões e outra o de R$ 108 milhões [1].')
+        self.assertNotIn('divergencia_sem_marca', problemas_atribuicao(marcado, ins))
+        longo = _BOM_CTX + (' O registro permanece no que a Folha já publicou [1].' * 20)
+        self.assertGreater(len(longo), 1900)
+        self.assertLess(len(longo), 2400)
+        self.assertFalse(validar_redacao(longo, ins))
+        self.assertTrue(validar_redacao(_BOM_MASTER, insumo_de(_item_master())))
+
+    def test_grok_simulado_aceita_tres_blocos_e_reprova_prisao_contrato_e_impacto(self):
+        pasta = Path(tempfile.mkdtemp())
+        stub = pasta / 'stub.py'
+        stub.write_text(
+            '#!/usr/bin/env python3\n'
+            'import json, os, sys\n'
+            'from pathlib import Path\n'
+            'args = sys.argv[1:]\n'
+            'prompt = Path(args[args.index("--prompt-file") + 1]).read_text(encoding="utf-8")\n'
+            'i = prompt.index("INICIO_JSON") + len("INICIO_JSON")\n'
+            'j = prompt.index("FIM_JSON", i)\n'
+            'pedido = json.loads(prompt[i:j].strip())\n'
+            'if pedido.get("pedir_redacao_dia"):\n'
+            '    sys.stdout.write(json.dumps({"itens": [], "redacao_dia": {"tese": "A PF e o STF aparecem na cobertura de hoje.", "pergunta": "Que trechos dos relatórios a PGR recebe do STF?"}}))\n'
+            '    raise SystemExit(0)\n'
+            'texto = os.environ["TEXTO_CTX"]\n'
+            'itens = [{"id": ins["id"], "redacao": texto} for ins in pedido.get("itens") or []]\n'
+            'sys.stdout.write(json.dumps({"itens": itens}, ensure_ascii=False))\n',
+            encoding='utf-8',
+        )
+        stub.chmod(0o700)
+        env = os.environ.copy()
+        os.environ['RADAR_GROK_BIN'] = str(stub)
+
+        def rodar(texto):
+            os.environ['TEXTO_CTX'] = texto
+            return redigir(doc_de(_item_master_ctx()))
+
+        try:
+            ruim_preso = rodar(_troca('Vorcaro foi preso em 17/11 [1].'))
+            ruim_contrato = rodar(_troca('O contrato é de R$ 131 milhões [1].'))
+            ruim_impacto = rodar(_troca('O mercado sente o caso no FGC [9].'))
+            bom = rodar(_BOM_CTX)
+        finally:
+            os.environ.clear()
+            os.environ.update(env)
+        self.assertNotIn('x_master', [it['id'] for it in ruim_preso['itens']])
+        self.assertNotIn('x_master', [it['id'] for it in ruim_contrato['itens']])
+        self.assertNotIn('x_master', [it['id'] for it in ruim_impacto['itens']])
+        self.assertIn('x_master', [it['id'] for it in bom['itens']])
+        prosa = bom['itens'][0]['redacao']
+        self.assertGreaterEqual(prosa.count('\n\n'), 2)
+        self.assertIn('1,86', prosa)
+        self.assertIn('51,8', prosa)
+        self.assertIn('pode', prosa)
+
+
+def _textos_dbg() -> dict[str, str]:
+    log = Path(__file__).resolve().parents[2] / 'out' / 'dbg-redigir.log'
+    textos: dict[str, str] = {}
+    for linha in log.read_text(encoding='utf-8').splitlines():
+        if not linha.startswith('DBGTXT '):
+            continue
+        ident, resto = linha[len('DBGTXT '):].split(' ', 1)
+        textos[ident] = resto[1:-1]
+    return textos
+
+
+class EnchimentoEDescarteTest(unittest.TestCase):
+    def test_frases_reais_reprovam_e_analise_boa_passa(self):
+        ins = insumo_de(item('nbr'))
+        ins['brasileiro'] = True
+        ins['resumo'] = 'Motta também anunciou o deputado Claudio Cajado…'
+        resumo = 'O BNDES obteve R$ 200 milhões para a QI Tech. O Cade aprovou a venda da CSN Cimentos à Huaxin.'
+        apoio = 'Em 31/03/2026, a IUPAR detinha 51,71% e o deslocamento muda a posição [1].'
+        ruins = [
+            'Os R$ 200 milhões saem do BNDES para a QI Tech [1].',
+            'O Cade é o órgão da aprovação, a CSN Cimentos é o ativo vendido e a Huaxin é a compradora [1].',
+            'A QI Tech é quem recebe o crédito e o BNDES é quem aprova [1].',
+            'O retrato é o dessa data, sem início nem fim datados [1].',
+            'A imagem do g1 nomeia os ministros citados no registro [1].',
+            'A ligação vai de André Esteves ao BTG Pactual e registra os cargos [1].',
+            'Motta também anunciou o deputado Claudio Cajado [1].',
+        ]
+        for frase in ruins:
+            achados = problemas_enchimento(f'{resumo}\n\n{frase} {apoio}', ins)
+            self.assertTrue(achados, frase)
+            self.assertNotEqual(achados, ['2-4'])
+        boa = (
+            f'{resumo}\n\n'
+            'Em 31/03/2026, a IUPAR detinha 51,71% das ações ordinárias [1]. '
+            'O deslocamento altera a posição de controle no capital votante [1].'
+        )
+        self.assertEqual(problemas_enchimento(boa, ins), [])
+
+    def test_dica_encurta_master_para_1700(self):
+        self.assertEqual(
+            dica_motivos(['R4:1900']),
+            'encurte para até 1700 caracteres sem perder datas, fontes e divergências',
+        )
+
+    def test_item_derrubado_entra_em_descartes(self):
+        bruto = item('nbr')
+        bruto['brasileiro'] = True
+        bruto['aviso'] = 'base_sem_cobertura:Banco Master'
+        doc = doc_de(bruto)
+        with patch('radar_redigir.chamar_grok', return_value='nao-json'):
+            saida = redigir(doc)
+        ids = [it['id'] for it in saida['itens']]
+        self.assertNotIn('nbr', ids)
+        linhas = saida.get('_descartes') or []
+        self.assertTrue(any(row.get('id') == 'nbr' and row.get('etapa') == 'redator' for row in linhas))
+        self.assertTrue(any(row.get('prioritario') is True for row in linhas))
+
+
+class FormaRealTest(unittest.TestCase):
+    def test_partido_uf_ignora_espaco_e_hifen(self):
+        corpus = '( Republicanos -PB) (PT-RS) (PP - BA) PL-SP'
+        self.assertTrue(partido_uf_no_corpus(corpus, 'Republicanos-PB'))
+        self.assertTrue(partido_uf_no_corpus(corpus, 'PT-RS'))
+        self.assertTrue(partido_uf_no_corpus(corpus, 'PP-BA'))
+        self.assertTrue(partido_uf_no_corpus(corpus, 'PL-SP'))
+        self.assertFalse(partido_uf_no_corpus(corpus, 'PSD-RJ'))
+
+    def test_prompt_pede_resumo_e_analise(self):
+        texto = prompt_redacao([insumo_de(item('n1'))])
+        self.assertIn('{"itens":[{"id":"...","resumo":"...","analise":"..."}]}', texto)
+        self.assertIn('DOIS campos, resumo e analise', texto)
+        junto = montar_redacao_modelo({'resumo': 'Um fato [1].', 'analise': 'Outro fato [1].'}, True)
+        self.assertEqual(junto, 'Um fato [1].\n\nOutro fato [1].')
+
+    def test_paragrafo_unico_dos_textos_reais_parte_sem_mudar_palavras(self):
+        import re as _re
+        textos = _textos_dbg()
+        doc = json.loads((Path(__file__).resolve().parents[2] / 'in' / 'traduzido-1209-p.json').read_text(encoding='utf-8'))
+        por_id = {it['id']: it for it in doc['itens']}
+        for ident in ('n0126', 'n0511', 'n0102', 'x_master_pf_stf_1209'):
+            cru = textos[ident]
+            self.assertEqual(len(cru.split('\n\n')), 1)
+            partido = separar_paragrafo_unico(cru)
+            self.assertEqual(_re.findall(r'\S+', partido), _re.findall(r'\S+', cru))
+            self.assertGreaterEqual(len(partido.split('\n\n')), 2)
+            ins = insumo_de(por_id[ident])
+            self.assertFalse(_forma_extra_ok(cru, ins), ident)
+            if ident == 'x_master_pf_stf_1209':
+                self.assertTrue(_forma_extra_ok(partido, ins), (ident, problemas_atribuicao(partido, ins)))
+            else:
+                self.assertTrue(problemas_enchimento(partido, ins), ident)
+            self.assertTrue(partido_uf_no_corpus(_corpus(ins), 'Republicanos-PB') or ident != 'n0102')
+        self.assertIn('Republicanos-PB', textos['n0102'])
+        self.assertFalse(validar_redacao(separar_paragrafo_unico(textos['n0102']), insumo_de(por_id['n0102'])))
+        curto = 'Um fato [1]. Dois [1]. Três [1]. Quatro [1].'
+        self.assertEqual(separar_paragrafo_unico(curto), curto)
+        tarde = 'Aa aa. Bb bb. Cc cc. Dd dd. Ee cita o registro [1].'
+        self.assertEqual(separar_paragrafo_unico(tarde), tarde)
+        ins = insumo_de(por_id['x_master_pf_stf_1209'])
+        self.assertEqual(problemas_atribuicao(separar_paragrafo_unico(textos['x_master_pf_stf_1209']), ins), [])
+        self.assertIn('crime_como_fato', problemas_atribuicao('Moraes cometeu crime no caso [1].', ins))
+        self.assertIn('delito_qualificado', problemas_atribuicao('A PF prova corrupção no caso [1].', ins))
+        self.assertIn('termo_sem_atribuicao', problemas_atribuicao('Os ministros são culpados [1].', ins))
+        self.assertNotIn('crime_como_fato', problemas_atribuicao('O Globo cita a divisão de crimes financeiros [2].', ins))
+        self.assertNotIn(
+            'impacto_sem_marca',
+            problemas_atribuicao('A PF não nomeia delitos nem opina sobre inquérito [1].', ins),
+        )
 
 
 if __name__ == '__main__':
