@@ -1,4 +1,4 @@
-import { fontesDoItem, jsonCanonico, tituloPtDoItem, validateRadarPayload, type RadarPayload } from './radar_payload.ts'
+import { fontesDoItem, jsonCanonico, tituloPtDoItem, validateRadarPayload, type RadarMarco, type RadarPayload } from './radar_payload.ts'
 
 function assert(v: unknown, msg = 'falhou'): asserts v {
   if (!v) throw new Error(msg)
@@ -100,7 +100,8 @@ Deno.test('v1 não ganha chave derivada; v2 exige tipo e tamanho', () => {
   assert(!validateRadarPayload(payloadMinimo((p) => { p.versao = 3 as 1 })))
   assert(!validateRadarPayload(payloadMinimo((p) => { p.itens[0].titulo_pt = '' })))
   assert(!validateRadarPayload(payloadMinimo((p) => { p.itens[0].titulo_pt = 'a'.repeat(301) })))
-  assert(!validateRadarPayload(payloadMinimo((p) => { p.itens[0].redacao = 'a'.repeat(1601) })))
+  assert(validateRadarPayload(payloadMinimo((p) => { p.itens[0].redacao = 'a'.repeat(2400) })))
+  assert(!validateRadarPayload(payloadMinimo((p) => { p.itens[0].redacao = 'a'.repeat(2401) })))
   assert(!validateRadarPayload(payloadMinimo((p) => { p.itens[0].redacao = null as unknown as string })))
   assert(!validateRadarPayload(payloadMinimo((p) => {
     p.itens[0].fontes_item = [
@@ -136,4 +137,93 @@ Deno.test('v1 não ganha chave derivada; v2 exige tipo e tamanho', () => {
   assert(!('titulo_pt_pendente' in falso.itens[0]))
   assert(!validateRadarPayload(payloadMinimo((p) => { p.itens[0].titulo_pt_pendente = 'sim' as unknown as boolean })))
   assert(!validateRadarPayload(payloadMinimo((p) => { p.itens[0].titulo_pt_pendente = null as unknown as boolean })))
+})
+
+Deno.test('contexto_base válido permanece e ligação inválida ou a quinta rejeita', () => {
+  const lig = {
+    grau: 'documentado' as const,
+    de: 'Entidade A',
+    para: 'Entidade B',
+    tipo: 'participacao',
+    periodo: '2024',
+    estado: 'retrato_documental',
+    afirmacao: 'Entidade A detinha participação.',
+    limite: 'Não fecha o fato.',
+    peso: 3,
+    fontes: [{ titulo: 'Registro', editor: 'Diário', url: 'https://exemplo.test/ctx' }],
+  }
+  const ok = validateRadarPayload(payloadMinimo((p) => {
+    p.versao = 2
+    p.itens[0].contexto_base = {
+      atores: [{ nome: 'Entidade A', nos: ['Entidade A'] }],
+      ligacoes: [lig],
+      vazio: ['QI Tech'],
+    }
+    ;(p.itens[0].contexto_base as unknown as Record<string, unknown>).nota = 'nao'
+  }))
+  assert(ok)
+  const ctx = ok.itens[0].contexto_base
+  assert(ctx)
+  assert(ctx.vazio[0] === 'QI Tech')
+  assert(ctx.ligacoes.length === 1)
+  assert(!('nota' in (ctx as unknown as Record<string, unknown>)))
+  assert(!validateRadarPayload(payloadMinimo((p) => {
+    p.itens[0].contexto_base = {
+      atores: [],
+      ligacoes: Array.from({ length: 5 }, () => lig),
+      vazio: [],
+    }
+  })))
+  assert(!validateRadarPayload(payloadMinimo((p) => {
+    p.itens[0].contexto_base = {
+      atores: [{ nome: 'Entidade A', nos: [] }],
+      ligacoes: [{ ...lig, grau: 'boato' as 'documentado' }],
+      vazio: [],
+    }
+  })))
+})
+
+Deno.test('contexto_pesquisa opcional cabe no schema e estoura no limite', () => {
+  const marco = {
+    data: '28/03/2025',
+    fato: 'O BRB pediu ao Banco Central autorização para comprar o Banco Master.',
+    fonte: 'BRB',
+    fonte_i: 1,
+  }
+  const ok = validateRadarPayload(payloadMinimo((p) => {
+    p.versao = 2
+    p.itens[0].fontes_item = [
+      { titulo: 'Notícia', editor: 'Folha', url: 'https://exemplo.test/n1' },
+      { titulo: 'BRB', editor: 'BRB', url: 'https://exemplo.test/brb' },
+    ]
+    p.itens[0].contexto_pesquisa = {
+      linha_do_tempo: [{ ...marco, fonte_i: 2, url_extra: 'nao' } as RadarMarco],
+      atribuido_pela_imprensa: ['Segundo a Folha, há menção a um contrato.'],
+      divergencias_nao_resolvidas: ['As fontes divergem sobre a data.'],
+      relatorios_sigilosos: 'Os relatórios são sigilosos.',
+      origem: 'nao',
+    } as never
+  }))
+  assert(ok)
+  const ctx = ok.itens[0].contexto_pesquisa
+  assert(ctx)
+  assert(ctx.linha_do_tempo[0].fonte_i === 2)
+  assert(!('url_extra' in (ctx.linha_do_tempo[0] as unknown as Record<string, unknown>)))
+  assert(!('origem' in (ctx as unknown as Record<string, unknown>)))
+  assert(!validateRadarPayload(payloadMinimo((p) => {
+    p.itens[0].contexto_pesquisa = {
+      linha_do_tempo: [{ ...marco, fato: 'x'.repeat(401) }],
+      atribuido_pela_imprensa: [],
+      divergencias_nao_resolvidas: [],
+      relatorios_sigilosos: '',
+    }
+  })))
+  assert(!validateRadarPayload(payloadMinimo((p) => {
+    p.itens[0].contexto_pesquisa = {
+      linha_do_tempo: Array.from({ length: 13 }, () => marco),
+      atribuido_pela_imprensa: [],
+      divergencias_nao_resolvidas: [],
+      relatorios_sigilosos: '',
+    }
+  })))
 })
