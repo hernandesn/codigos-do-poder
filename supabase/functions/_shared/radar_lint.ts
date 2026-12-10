@@ -116,7 +116,7 @@ const ATRIB_PF = re(
 )
 const ATRIB_VERBO = re(
   BORDA_ANTES +
-    '(?:diz(?:em|e)?|afirm\\p{L}*|apont\\p{L}*|inform\\p{L}*|v[eê](?:em)?|segundo|conforme|ind[ií]cios)' +
+    '(?:diz(?:em|e)?|afirm\\p{L}*|apont\\p{L}*|inform\\p{L}*|notici\\p{L}*|relat(?:a|am|ou|aram)|v[eê](?:em)?|segundo|conforme|ind[ií]cios|supost\\p{L}*)' +
     BORDA_DEPOIS,
 )
 const DELITO = re(
@@ -129,7 +129,7 @@ const GRAVE = re(
   BORDA_ANTES + '(?:condenad[oa]s?|culpad[oa]s?|propinas?|corrup\\p{L}*)' + BORDA_DEPOIS,
 )
 const ATRIB_GRAVE = re(
-  BORDA_ANTES + '(?:segundo|conforme|diverg\\p{L}*|diz(?:em|e)?|afirm\\p{L}*|apont\\p{L}*|atribui\\p{L}*)' + BORDA_DEPOIS,
+  BORDA_ANTES + '(?:segundo|conforme|diverg\\p{L}*|diz(?:em|e)?|afirm\\p{L}*|apont\\p{L}*|atribui\\p{L}*|notici\\p{L}*|relat(?:a|am|ou|aram)|supost\\p{L}*)' + BORDA_DEPOIS,
 )
 const ADJETIVO = re(
   BORDA_ANTES +
@@ -724,12 +724,116 @@ function normFrase(frase: string): string {
   return semAcentos(frase.toLowerCase()).replace(/\s+/g, ' ').trim()
 }
 
-/** «o fato citado no título» e «contexto documentado sobre o fato», sem nome de ator. */
+/** «o fato citado no título», «contexto documentado sobre o fato» e «a base tem registros anteriores». */
 export function ausenciaGenerica(frase: string): boolean {
   const n = normFrase(frase)
   if (/fato citado no titulo/.test(n)) return true
   if (/(?:contexto documentado|traz registro) sobre o fato\b/.test(n)) return true
+  if (/a base tem registros anteriores/.test(n)) return true
   return false
+}
+
+const MODAL_PODE = /(?:^|[^\p{L}\p{N}_])(?:pode|podem|podera|poderao)(?![\p{L}\p{N}_])/u
+const VERBO_CONCRETO = /(?:^|[^\p{L}\p{N}_])(?:encaminh\p{L}*|decid\p{L}*|pedi\p{L}*|pede|pedem|pediu|public\p{L}*|vot\p{L}*|aprov\p{L}*|envi\p{L}*|determin\p{L}*|abri\p{L}*|abre|arquiv\p{L}*|apresent\p{L}*|protocol\p{L}*|ofici\p{L}*|complement\p{L}*|rejeit\p{L}*|autoriz\p{L}*|indef\p{L}*|liquid\p{L}*|compr\p{L}*|vend\p{L}*|reduz\p{L}*|aument\p{L}*|cobr\p{L}*|pag\p{L}*|assin\p{L}*|manifest\p{L}*|opin\p{L}*|enquadr\p{L}*|divulg\p{L}*|analis\p{L}*|julg\p{L}*|decret\p{L}*|prend\p{L}*|solicit\p{L}*|requer\p{L}*|conced\p{L}*|recus\p{L}*|sancion\p{L}*|regulament\p{L}*|tribut\p{L}*|cort\p{L}*|estim\p{L}*|calcul\p{L}*|projet\p{L}*|cair|cai|caem|perde\p{L}*|ganh\p{L}*|arrecad\p{L}*|destin\p{L}*|repass\p{L}*|capt\p{L}*|financ\p{L}*|nomeia\p{L}*|apont\p{L}*|indic\p{L}*|ser|sera|forem)(?![\p{L}\p{N}_])/u
+
+function atorNomeado(frase: string, n: string): boolean {
+  if (/(?:^|[^\p{L}\p{N}_])(?:pf|stf|pgr|brb|fgc|cade|folha|bndes|itau|bradesco|santander|fachin|moraes|toffoli|goldman|febraban|xp|btg)(?![\p{L}\p{N}_])/u.test(n)) {
+    return true
+  }
+  return /\p{Lu}[\p{L}\p{M}'’-]{2,}/u.test(frase)
+}
+
+/** «pode/poderá/a hipótese é» sem ator, verbo concreto e objeto, ou impacto sem mecanismo. */
+export function impactoVago(frase: string): boolean {
+  const n = normFrase(frase)
+  const pode = MODAL_PODE.test(n)
+  const hipotese = /(?:^|[^\p{L}\p{N}_])a hipotese(?![\p{L}\p{N}_])/u.test(n)
+  if (!pode && !hipotese) return false
+  if (/(?:^|[^\p{L}\p{N}_])pode haver(?![\p{L}\p{N}_])/u.test(n)) return true
+  if (/(?:^|[^\p{L}\p{N}_])(?:pode|podem|podera|poderao) gerar(?![\p{L}\p{N}_])/u.test(n)
+    && /(?:repercuss|desgaste|press|ruido|impacto|reflexo)/.test(n)) return true
+  if (/(?:pode|podem) sentir|sentir efeito|sint\p{L}* o efeito/u.test(n)) return true
+  if (/(?:^|[^\p{L}\p{N}_])o mercado pode(?![\p{L}\p{N}_])/u.test(n)) return true
+  if (hipotese && !pode) return false
+  if (!/\[\d{1,3}\]/.test(frase)) return true
+  const verbo = VERBO_CONCRETO.exec(n)
+  if (!atorNomeado(frase, n)) {
+    // «que pode ir a voto» no meio de um fato já quantificado e citado.
+    const semCita = frase.replace(/\[\d{1,3}\]/g, ' ')
+    const subordinada = /(?:^|[^\p{L}\p{N}_])(?:que|se|quando|caso)\s+(?:pode|podem|podera|poderao)(?![\p{L}\p{N}_])/u.test(n)
+    const temValor = /R\$|\d|%|(?:^|[^\p{L}\p{N}_])(?:milh|bilh)\p{L}*(?![\p{L}\p{N}_])/iu.test(semCita)
+    if (!subordinada || !temValor || !verbo) return true
+  }
+  if (!verbo || verbo.index === undefined) return true
+  const depois = n.slice(verbo.index + verbo[0].length)
+  if (!/\p{L}{3,}/u.test(depois) && !/\d/.test(depois)) return true
+  return false
+}
+
+export function violacoesImpactoVago(prosa: string): Violacao[] {
+  for (const frase of sentencas(prosa)) {
+    if (!impactoVago(frase)) continue
+    return [{ regra: 'R9', codigo: 'impacto_vago', trecho: 'impacto_vago' }]
+  }
+  return []
+}
+
+/** 2ª frase que só comenta a atribuição («a atribuição é», «não está assentada»). */
+export function segundaFraseMeta(texto: string): boolean {
+  const frases = sentencas(texto)
+  if (frases.length < 2) return false
+  const n = normFrase(frases[1])
+  return /a atribuicao e\b/.test(n) || /nao esta assentad/.test(n)
+}
+
+export function violacoesSegundaFrase(prosa: string): Violacao[] {
+  if (!segundaFraseMeta(prosa)) return []
+  return [{ regra: 'R9', codigo: 'meta_abertura', trecho: 'meta_abertura' }]
+}
+
+/** Uma frase «A base não traz registro sobre <1 a 3 nomes>.» Os nomes saem sem acento. */
+export function nomesDaLacuna(frase: string): string[] | null {
+  const n = normFrase(frase).replace(/[.]+$/g, '')
+  const m = /^a base nao traz registro sobre (.+)$/.exec(n)
+  if (!m) return null
+  const corpo = m[1].replace(/\bnem sobre\b/g, ',').replace(/\bnem\b/g, ',')
+  const nomes = corpo.split(',').map((s) => s.trim()).filter(Boolean)
+  if (nomes.length < 1 || nomes.length > 3) return null
+  if (nomes.some((nome) => /\bfato\b|\btitulo\b/.test(nome))) return null
+  return nomes
+}
+
+export function violacoesLacuna(prosa: string, corpus: string): Violacao[] {
+  const base = normFrase(corpus)
+  const saida: Violacao[] = []
+  let vezes = 0
+  for (const frase of sentencas(prosa)) {
+    const nomes = nomesDaLacuna(frase)
+    if (!nomes) continue
+    vezes++
+    if (vezes > 1) {
+      saida.push({ regra: 'R9', codigo: 'lacuna_repetida', trecho: 'lacuna_repetida' })
+      continue
+    }
+    if (nomes.some((nome) => !base.includes(nome))) {
+      saida.push({ regra: 'R9', codigo: 'lacuna_fora_do_item', trecho: nomes[0].slice(0, 40) })
+    }
+  }
+  return saida
+}
+
+const LIMITE_DESCARTADO = /edital nao informa a data de inicio|sem data de inicio nem de fim/
+
+/** Repete o limite de uma ligação que não está no insumo. */
+export function violacoesLimiteNaoUsado(prosa: string, corpus: string): Violacao[] {
+  const base = normFrase(corpus)
+  if (LIMITE_DESCARTADO.test(base)) return []
+  const saida: Violacao[] = []
+  for (const frase of sentencas(prosa)) {
+    if (!LIMITE_DESCARTADO.test(normFrase(frase))) continue
+    saida.push({ regra: 'R9', codigo: 'limite_nao_usado', trecho: frase.trim().slice(0, 80) })
+  }
+  return saida
 }
 
 function normCmp(texto: string): string {
@@ -877,9 +981,14 @@ function temInformacaoNova(frase: string, resumo: string): boolean {
   return false
 }
 
-/** Enchimento na análise do item BR comum. Cada frase precisa de fato novo. 2 a 4 frases. */
-export function violacoesEnchimento(prosa: string, corpus: string, temLigacao: boolean): Violacao[] {
+/** Enchimento na análise do item BR comum. Cada frase precisa de fato novo. 2 a 4 frases.
+ * Item `_curto` aceita um parágrafo e reprova parágrafo de análise. */
+export function violacoesEnchimento(prosa: string, corpus: string, temLigacao: boolean, curto = false): Violacao[] {
   const paras = limpar(prosa).replace(/\r\n/g, '\n').split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean)
+  if (curto) {
+    if (paras.length >= 2) return [{ regra: 'R9', codigo: 'enchimento', trecho: 'curto' }]
+    return []
+  }
   if (paras.length < 2) return []
   const resumo = paras[0]
   const violacoes: Violacao[] = []
@@ -1075,6 +1184,10 @@ export function lintRadarProsa(prosa: string, ctx: ContextoProsa): Violacao[] {
   }
   violacoes.push(...violacoesFidelidade(prosa, ctx.corpus))
   violacoes.push(...violacoesFeitas(prosa))
+  violacoes.push(...violacoesImpactoVago(prosa))
+  violacoes.push(...violacoesSegundaFrase(prosa))
+  violacoes.push(...violacoesLacuna(prosa, ctx.corpus))
+  violacoes.push(...violacoesLimiteNaoUsado(prosa, ctx.corpus))
   return violacoes
 }
 
