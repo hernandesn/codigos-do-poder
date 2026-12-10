@@ -42,6 +42,43 @@ export interface RadarItem {
   redacao?: string
   /** true quando `titulo_pt` ainda é o original em inglês. A função omite a manchete. */
   titulo_pt_pendente?: boolean
+  /** Notícia brasileira pelo assunto (governo, Congresso, STF, estatais, bancos, agro). */
+  brasileiro?: boolean
+  /** Resumo da coleta. Entra no corpus da prosa e não vai para o Telegram. */
+  resumo?: string
+  /** Atores, ligações e nomes sem registro na base. Entra no corpus; não vai solto ao Telegram. */
+  contexto_base?: RadarContextoBase
+  /** Pauta sem nó. Vai ao relatório de avisos, não a uma frase extra ao leitor. */
+  aviso?: string
+  /** Pesquisa de contexto. Não é registro da base. `fonte_i` é o índice em `fontes_item`. */
+  contexto_pesquisa?: RadarContextoPesquisa
+  /** Extra confirmado ou pauta sem cobertura. O dia e o envio não podem ignorá-lo. */
+  prioritario?: boolean
+}
+
+export interface RadarMarco {
+  data: string
+  fato: string
+  fonte: string
+  fonte_i: number
+}
+
+export interface RadarContextoPesquisa {
+  linha_do_tempo: RadarMarco[]
+  atribuido_pela_imprensa: string[]
+  divergencias_nao_resolvidas: string[]
+  relatorios_sigilosos: string
+}
+
+export interface RadarAtorBase {
+  nome: string
+  nos: string[]
+}
+
+export interface RadarContextoBase {
+  atores: RadarAtorBase[]
+  ligacoes: RadarLigacao[]
+  vazio: string[]
 }
 
 export interface RadarRedacaoDia {
@@ -58,6 +95,16 @@ export interface RadarPayload {
   itens: RadarItem[]
   redacao_dia?: RadarRedacaoDia
 }
+
+const LIMITE_MARCOS = 12
+const LIMITE_MARCO_DATA = 20
+const LIMITE_MARCO_FATO = 400
+const LIMITE_MARCO_FONTE = 120
+const LIMITE_ATRIBUICOES = 6
+const LIMITE_ATRIBUICAO = 320
+const LIMITE_DIVERGENCIAS = 6
+const LIMITE_DIVERGENCIA = 320
+const LIMITE_SIGILO = 240
 
 const DIA = /^\d{4}-\d{2}-\d{2}$/
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/
@@ -194,14 +241,120 @@ function item(v: unknown): RadarItem | null {
     saida.fontes_item = fontes
   }
   if ('redacao' in o && o.redacao !== undefined) {
-    if (o.redacao === null || typeof o.redacao !== 'string' || o.redacao.length > 1600) return null
+    if (o.redacao === null || typeof o.redacao !== 'string' || o.redacao.length > 2400) return null
     if (o.redacao.trim().length > 0) saida.redacao = o.redacao
   }
   if ('titulo_pt_pendente' in o && o.titulo_pt_pendente !== undefined) {
     if (typeof o.titulo_pt_pendente !== 'boolean') return null
     if (o.titulo_pt_pendente) saida.titulo_pt_pendente = true
   }
+  if ('brasileiro' in o && o.brasileiro !== undefined) {
+    if (typeof o.brasileiro !== 'boolean') return null
+    if (o.brasileiro) saida.brasileiro = true
+  }
+  if ('resumo' in o && o.resumo !== undefined) {
+    const resumo = texto(o.resumo, 4000)
+    if (resumo === null) return null
+    if (resumo.trim().length > 0) saida.resumo = resumo
+  }
+  if ('contexto_base' in o && o.contexto_base !== undefined) {
+    const ctx = contextoBase(o.contexto_base)
+    if (!ctx) return null
+    saida.contexto_base = ctx
+  }
+  if ('aviso' in o && o.aviso !== undefined) {
+    const aviso = texto(o.aviso, 120)
+    if (aviso === null || !/^base_sem_cobertura:\S/.test(aviso)) return null
+    saida.aviso = aviso
+  }
+  if ('contexto_pesquisa' in o && o.contexto_pesquisa !== undefined) {
+    const ctx = contextoPesquisa(o.contexto_pesquisa, saida.fontes_item?.length ?? 12)
+    if (!ctx) return null
+    saida.contexto_pesquisa = ctx
+  }
+  if ('prioritario' in o && o.prioritario !== undefined) {
+    if (o.prioritario !== true && o.prioritario !== false) return null
+    if (o.prioritario === true) saida.prioritario = true
+  }
   return saida
+}
+
+function listaTextos(v: unknown, maxItens: number, maxTexto: number): string[] | null {
+  if (!Array.isArray(v) || v.length > maxItens) return null
+  const saida: string[] = []
+  for (const item of v) {
+    const t = texto(item, maxTexto)
+    if (t === null || t.trim().length === 0) return null
+    saida.push(t)
+  }
+  return saida
+}
+
+function contextoPesquisa(v: unknown, nFontes: number): RadarContextoPesquisa | null {
+  const o = obj(v)
+  if (!o) return null
+  if (!Array.isArray(o.linha_do_tempo) || o.linha_do_tempo.length > LIMITE_MARCOS) return null
+  const linha: RadarMarco[] = []
+  for (const bruto of o.linha_do_tempo) {
+    const row = obj(bruto)
+    if (!row) return null
+    const data = texto(row.data, LIMITE_MARCO_DATA)
+    const fato = texto(row.fato, LIMITE_MARCO_FATO)
+    const fonteRotulo = texto(row.fonte, LIMITE_MARCO_FONTE)
+    const indice = inteiro(row.fonte_i, 0, Math.max(nFontes, 0))
+    if (!data || !fato || fonteRotulo === null || indice === null) return null
+    if (data.trim().length === 0 || fato.trim().length === 0) return null
+    linha.push({ data, fato, fonte: fonteRotulo, fonte_i: indice })
+  }
+  const atribuicoes = listaTextos(o.atribuido_pela_imprensa, LIMITE_ATRIBUICOES, LIMITE_ATRIBUICAO)
+  const divergencias = listaTextos(o.divergencias_nao_resolvidas, LIMITE_DIVERGENCIAS, LIMITE_DIVERGENCIA)
+  const sigilo = texto(o.relatorios_sigilosos, LIMITE_SIGILO)
+  if (!atribuicoes || !divergencias || sigilo === null) return null
+  if (linha.length === 0 && atribuicoes.length === 0 && divergencias.length === 0 && sigilo.trim().length === 0) {
+    return null
+  }
+  return {
+    atribuido_pela_imprensa: atribuicoes,
+    divergencias_nao_resolvidas: divergencias,
+    linha_do_tempo: linha,
+    relatorios_sigilosos: sigilo,
+  }
+}
+
+function contextoBase(v: unknown): RadarContextoBase | null {
+  const o = obj(v)
+  if (!o) return null
+  if (!Array.isArray(o.atores) || o.atores.length > 6) return null
+  if (!Array.isArray(o.ligacoes) || o.ligacoes.length > 4) return null
+  if (!Array.isArray(o.vazio) || o.vazio.length > 8) return null
+  const atores: RadarAtorBase[] = []
+  for (const bruto of o.atores) {
+    const row = obj(bruto)
+    if (!row) return null
+    const nome = texto(row.nome, 80)
+    if (!nome) return null
+    if (!Array.isArray(row.nos) || row.nos.length > 4) return null
+    const nos: string[] = []
+    for (const no of row.nos) {
+      const n = texto(no, 120)
+      if (!n) return null
+      nos.push(n)
+    }
+    atores.push({ nome, nos })
+  }
+  const ligacoes: RadarLigacao[] = []
+  for (const lig of o.ligacoes) {
+    const ok = ligacao(lig, null)
+    if (!ok) return null
+    ligacoes.push(ok)
+  }
+  const vazio: string[] = []
+  for (const nome of o.vazio) {
+    const n = texto(nome, 80)
+    if (!n) return null
+    vazio.push(n)
+  }
+  return { atores, ligacoes, vazio }
 }
 
 function redacaoDia(v: unknown): RadarRedacaoDia | null {
