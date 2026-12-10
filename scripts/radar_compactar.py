@@ -11,6 +11,9 @@ import json
 import sys
 from typing import Any
 
+from radar_base_br import limitar_contexto
+from radar_pautas_br import sanear_contexto_pesquisa
+
 LIMITE_TEXTO = 1200
 LIMITE_TITULO_PT = 300
 LIMITE_FONTES_ITEM = 12
@@ -171,6 +174,26 @@ def item(bruto: Any) -> dict[str, Any] | None:
         'veiculo': veiculo,
     }
     montado['fontes_item'] = fontes_item(montado)
+    contexto = sanear_contexto_pesquisa(bruto.get('contexto_pesquisa'), montado['fontes_item'])
+    if contexto:
+        montado['contexto_pesquisa'] = contexto
+    if 'contexto_base' in bruto:
+        contexto = limitar_contexto(bruto.get('contexto_base'))
+        if contexto is not None:
+            montado['contexto_base'] = contexto
+    if bruto.get('brasileiro') is True:
+        montado['brasileiro'] = True
+    aviso = bruto.get('aviso')
+    if isinstance(aviso, str) and aviso.startswith('base_sem_cobertura:'):
+        montado['aviso'] = cortar(aviso, 120)
+    if (
+        bruto.get('_promover')
+        or bruto.get('prioritario') is True
+        or (isinstance(aviso, str) and aviso.startswith('base_sem_cobertura:'))
+        or isinstance(bruto.get('contexto_pesquisa'), dict)
+        or str(bruto.get('id') or '').startswith('x_')
+    ):
+        montado['prioritario'] = True
     return montado
 
 
