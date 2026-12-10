@@ -16,7 +16,7 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
-from radar_base_br import carregar_apelidos, carregar_base, recuperar
+from radar_base_br import carregar_apelidos, carregar_base, gancho_incoerente, recuperar
 from radar_pautas_br import dia_contingencia_prioritario, item_prioritario, ler_extras, limpar_item, ordenar_br, varrer
 
 LIMITE_ITENS = 6
@@ -139,6 +139,8 @@ def estrutural(tipo: str) -> bool:
 
 
 def ligacao_coerente(lig: dict[str, Any], texto: str) -> bool:
+    if gancho_incoerente(lig, texto):
+        return False
     de = str(lig.get('de') or '')
     para = str(lig.get('para') or '')
     de_ok = citado(de, texto)
