@@ -13,6 +13,7 @@ import {
   sentencas,
   lintRadarPartes,
   lintRadarProsa,
+  removerMetaFonteDoDado,
   lintRadarTexto,
   RadarLintError,
   semControleDocumentado,
@@ -1409,7 +1410,7 @@ function escolher(payload: RadarPayload, avisos: string[], descartes: string[]):
   const saida: Escolha[] = []
   for (const item of payload.itens) {
     const nomesItem = nomesDoItem(item)
-    const texto = semFraseBase(item.redacao?.trim() ?? '')
+    const texto = removerMetaFonteDoDado(semFraseBase(item.redacao?.trim() ?? ''))
     let prosa: string | null = null
     let reprovada: Violacao[] = []
     if (texto) {
