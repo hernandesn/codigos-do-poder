@@ -1,4 +1,4 @@
-import { lintRadarPartes, lintRadarProsa, lintRadarTexto, nomesPropriosR5, violacoesIngles, violacoesInglesManchete, type ContextoProsa } from './radar_lint.ts'
+import { lintRadarPartes, lintRadarProsa, lintRadarTexto, nomesPropriosR5, violacoesEnchimento, violacoesIngles, violacoesInglesManchete, type ContextoProsa } from './radar_lint.ts'
 
 function codigos(texto: string): string[] {
   return lintRadarTexto(texto).map((v) => `${v.regra}:${v.codigo}`)
@@ -35,6 +35,16 @@ Deno.test('R3 exige acusação e citação na mesma sentença', () => {
   assert(codigos('Houve fraude no contrato [1].').includes('R3:crime_sem_acusacao'))
   assert(!codigos('O tribunal condenou o réu por fraude [1].').length)
   assert(codigos('O tribunal condenou o réu. A fraude ficou no outro parágrafo [1].').includes('R3:crime_sem_acusacao'))
+  assert(!codigos('A PF diz ver indícios de crimes de Moraes [1].').includes('R3:crime_sem_acusacao'))
+  assert(codigos('Moraes cometeu crimes no caso [1].').includes('R3:crime_sem_acusacao'))
+  assert(codigos('A PF diz ver indícios de corrupção [1].').includes('R3:delito_qualificado'))
+  assert(!codigos('A PF diz ver indícios de corrupção [1].').includes('R3:termo_sem_atribuicao'))
+  assert(codigos('O caso é gravíssimo [1].').includes('R9:adjetivo'))
+  assert(codigos('Ele foi condenado [1].').includes('R3:termo_sem_atribuicao'))
+  assert(codigos('Ele é culpado [1].').includes('R3:termo_sem_atribuicao'))
+  assert(codigos('Houve propina no contrato.').includes('R3:termo_sem_atribuicao'))
+  assert(codigos('Isso é corrupção.').includes('R3:termo_sem_atribuicao'))
+  assert(!codigos('Segundo a Folha, ele foi condenado [1].').includes('R3:termo_sem_atribuicao'))
 })
 
 Deno.test('regras novas: mando, coletivo e crime sozinho, com caso que passa', () => {
@@ -192,6 +202,39 @@ Deno.test('R5 da prosa e do texto final tratam instituição do mesmo jeito', ()
   }
 })
 
+Deno.test('R5 trata Master, Will e Pleno e Will Bank como nome', () => {
+  const g1 = 'Segundo o G1, Master, Will e Pleno devem deixar cerca de R$ 51,8 bilhões no FGC.'
+  const will = 'A Will Bank deixou rombo no FGC, segundo o G1.'
+  const ingles = 'The court will block the files today.'
+  const cargo = 'O registro cita Board of Trustees na nota.'
+  assert(!violacoesIngles(g1, nomesPropriosR5([], [g1])).some((v) => v.regra === 'R5'), g1)
+  assert(!violacoesIngles(will, nomesPropriosR5(['Will Bank'], [will])).some((v) => v.regra === 'R5'), will)
+  assert(violacoesIngles(ingles, nomesPropriosR5(['Will Bank', 'Master', 'Pleno'], [ingles])).some((v) => v.regra === 'R5'))
+  assert(violacoesIngles(cargo, nomesPropriosR5(['Board of Trustees'], [cargo])).some((v) => v.regra === 'R5'))
+  assert(violacoesIngles('Federal court blocks administration posting of files').some((v) => v.regra === 'R5'))
+})
+
+Deno.test('enchimento reprova repetição, papel, meta e anúncio cortado', () => {
+  const corpus = 'Motta também anunciou o deputado Claudio Cajado…'
+  const resumo = 'O BNDES obteve R$ 200 milhões para a QI Tech. O Cade aprovou a venda da CSN Cimentos à Huaxin.'
+  const ruins = [
+    'Os R$ 200 milhões saem do BNDES para a QI Tech.',
+    'O Cade é o órgão da aprovação, a CSN Cimentos é o ativo vendido e a Huaxin é a compradora.',
+    'A QI Tech é quem recebe o crédito e o BNDES é quem aprova.',
+    'O retrato é o dessa data, sem início nem fim datados.',
+    'A imagem do g1 nomeia os ministros citados no registro.',
+    'A ligação vai de André Esteves ao BTG Pactual e registra os cargos.',
+    'Motta também anunciou o deputado Claudio Cajado.',
+  ]
+  for (const frase of ruins) {
+    const prosa = `${resumo}\n\n${frase} Em 31/03/2026 a IUPAR detinha 51,71% e o deslocamento muda a posição [1].`
+    const vs = violacoesEnchimento(prosa, corpus, true)
+    assert(vs.some((v) => v.codigo === 'enchimento' && v.trecho.startsWith(frase.slice(0, 40))), frase)
+  }
+  const boa = `${resumo}\n\nEm 31/03/2026, a IUPAR detinha 51,71% das ações ordinárias [1]. O deslocamento altera a posição de controle no capital votante [1].`
+  assert(violacoesEnchimento(boa, corpus, true).length === 0, JSON.stringify(violacoesEnchimento(boa, corpus, true)))
+})
+
 Deno.test('R5 de manchete poupa nome próprio e reprova frase inglesa', () => {
   const n1142 = 'Pesquisador da North Dakota State University recebe bolsa da Gates Foundation para expandir tecnologia de inoculante de leguminosas - WDAY Radio'
   const n1064 = 'Uma nova questão com a USAID, e ela envolve muitos e-mails com a Gates Foundation - Daily Torch'
@@ -222,4 +265,46 @@ Deno.test('R6, R7, R8 e R9 na prosa do item', () => {
   assert(prosa('A Entidade Alfa ocupou o cargo [9].', ctxProsa()).some((v) => v.codigo === 'fonte_ausente'))
   assert(prosa('A Entidade Alfa assinou o acordo em 2020 [2].', ctxProsa({ hipoteses: [] })).some((v) => v.codigo === 'indicado'))
   assert(!prosa('Segundo a Revista Piauí, a Entidade Alfa assinou o acordo em 2020 [2].', ctxProsa({ hipoteses: [] })).some((v) => v.codigo === 'indicado' || v.regra === 'R5'))
+})
+
+Deno.test('R8 aceita partido-UF com espaço ou hífen diferente', () => {
+  const corpus = 'Hugo Motta ( Republicanos -PB) (PT-RS) (PP - BA) PL-SP'
+  const ctx = ctxProsa({ corpus, hipoteses: [], indicados: [], nFontes: 1 })
+  const ok = [
+    'Hugo Motta (Republicanos-PB) falou no plenário [1].',
+    'O deputado do PT-RS votou o texto [1].',
+    'O líder do PP-BA votou o texto [1].',
+    'O líder do PL-SP votou o texto [1].',
+  ]
+  for (const frase of ok) {
+    const vs = lintRadarProsa(frase, ctx).filter((v) => v.regra === 'R8')
+    assert(vs.length === 0, `${frase} ${JSON.stringify(vs)}`)
+  }
+  const fora = lintRadarProsa('O líder do PSD-RJ votou o texto [1].', ctx)
+  assert(fora.some((v) => v.codigo === 'nome' && v.trecho === 'PSD-RJ'), JSON.stringify(fora))
+})
+
+Deno.test('R3 poupa órgão e negação de delito e segue reprovando o fato', () => {
+  const livre = [
+    'O Globo cita a divisão de crimes financeiros [2].',
+    'A Delegacia de Crimes Financeiros enviou a nota [1].',
+    'A coordenação de repressão a crimes financeiros publicou a nota [1].',
+    'A PF não nomeia delitos nem opina sobre inquérito, e os três ministros não se manifestaram [1].',
+    'Um relatório diz não haver fatos criminalmente relevantes sobre André Mendonça [1].',
+  ]
+  for (const frase of livre) {
+    assert(!codigos(frase).some((c) => c.startsWith('R3')), `${frase} ${codigos(frase).join(',')}`)
+  }
+  assert(codigos('Moraes cometeu crime [1].').includes('R3:crime_sem_acusacao'))
+  assert(codigos('A PF prova corrupção [1].').some((c) => c.startsWith('R3')))
+  assert(codigos('Os ministros são culpados [1].').includes('R3:termo_sem_atribuicao'))
+  assert(codigos('A PF não nomeia delitos, mas Moraes cometeu crime [1].').includes('R3:crime_sem_acusacao'))
+})
+
+Deno.test('lintRadarPartes ignora o texto da URL das fontes (slug com prisão não é afirmação)', () => {
+  const partes = [
+    'Radar\n1. Título\nA PF enviou os relatórios ao STF [1].\n\nFontes\n[1] Folha de S.Paulo: reportagem do dia. https://exemplo.test/pf-envia-relatorios-e-ve-indicios-de-crimes-de-ministros-prisao',
+  ]
+  const v = lintRadarPartes(partes, {})
+  if (v.some((x) => x.regra === 'R3')) throw new Error(`R3 em URL: ${JSON.stringify(v)}`)
 })
