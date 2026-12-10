@@ -271,7 +271,26 @@ def caso_compativel(indice: Indice, caso: str, texto: str) -> bool:
     return any(presente(parte, texto) for parte in partes if parte)
 
 
+def gancho_incoerente(lig: dict[str, Any], texto: str) -> bool:
+    """Controle ou subsidiária cujo lado controlado não é o ator da notícia.
+
+    O polo `para` fica se um token próprio dele (fora os do polo `de`) aparece no texto.
+    Participação não entra: Itaúsa → Itaú segue. IUPAR → Itaú segue porque «Itaú» está na notícia.
+    BNDES → BNDESPAR cai: «participações» e «BNDESPAR» não estão no financiamento.
+    """
+    tipo = norm(str(lig.get('tipo') or ''))
+    if 'controle' not in tipo and 'subsidi' not in tipo:
+        return False
+    proprios = tokens(str(lig.get('para') or '')) - tokens(str(lig.get('de') or ''))
+    if not proprios:
+        return False
+    base = norm(texto)
+    return not any(re.search(rf'(?<![a-z0-9]){re.escape(tok)}(?![a-z0-9])', base) for tok in proprios)
+
+
 def _aceitavel(lig: dict[str, Any], texto: str, indice: Indice) -> bool:
+    if gancho_incoerente(lig, texto):
+        return False
     for lado in (lig['_origem'], lig['_destino']):
         if isinstance(lado, str) and lado.startswith('caso_') and not caso_compativel(indice, lado, texto):
             return False
@@ -377,7 +396,7 @@ def recuperar(
     ligs: list[dict[str, Any]] = []
     if 'bndes' in grupos:
         uma = edge_bndespar(indice)
-        if uma:
+        if uma and not gancho_incoerente(uma, texto):
             ligs.append(uma)
         seeds -= {'t11o_bndes', 't11o_bndespar'}
     ja = {(norm(lig['de']), norm(lig['para'])) for lig in ligs}
