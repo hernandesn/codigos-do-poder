@@ -758,8 +758,9 @@ def dia_contingencia_prioritario(item: dict[str, Any]) -> dict[str, str]:
             'A PF diz ver indícios sobre Alexandre de Moraes, Dias Toffoli e Kassio Nunes Marques '
             'em relatórios enviados ao STF.'
         )
+        # A frase «São relatórios sigilosos…» fica só no item 1 (com [1]); a tese do dia não a repete.
         return {
-            'tese': f'{primeira} {segunda}'[:400],
+            'tese': primeira[:400],
             'pergunta': (
                 'Que trechos dos relatórios da PF sobre Moraes, Toffoli e Nunes Marques o STF tornará públicos, '
                 'e o que Fachin e a PGR decidirão sobre pedir inquérito?'
