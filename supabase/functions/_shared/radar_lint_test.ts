@@ -354,3 +354,13 @@ Deno.test('lintRadarPartes ignora o texto da URL das fontes (slug com prisão n�
   const v = lintRadarPartes(partes, {})
   if (v.some((x) => x.regra === 'R3')) throw new Error(`R3 em URL: ${JSON.stringify(v)}`)
 })
+
+Deno.test('R3 v5.2: «supostas» com PF e [n] sem atribuição explícita reprova; atribuição explícita passa', () => {
+  const r3 = (t: string) => lintRadarTexto(t).filter((v) => v.regra === 'R3').length > 0
+  if (!r3('A PF prendeu Vorcaro por supostas fraudes no Banco Master [1].')) throw new Error('PF + supostas + [n] sem atribuição deveria reprovar')
+  if (!r3('Vorcaro é investigado pela PF por supostas fraudes [1].')) throw new Error('investigado pela PF + supostas deveria reprovar')
+  if (r3('A Folha noticiou supostas fraudes no banco [1].')) throw new Error('«A Folha noticiou» é atribuição explícita')
+  if (r3('Segundo a Folha, há supostas fraudes no banco [1].')) throw new Error('«Segundo a Folha» é atribuição explícita')
+  const master = 'O STF noticiou que, em 04/03/2026, André Mendonça determinou a prisão de Daniel Vorcaro na fase 3, a pedido da PF, por supostas fraudes [6]. A PF diz ver indícios de crimes de Alexandre de Moraes [1].'
+  if (r3(master)) throw new Error('texto do Master deve continuar passando')
+})
