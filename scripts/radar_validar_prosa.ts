@@ -1,6 +1,6 @@
 // Valida a prosa da box com o mesmo lint da função. Sem rede.
 import { validateRadarPayload } from '../supabase/functions/_shared/radar_payload.ts'
-import { avaliarRedacao, contextoDaMensagem, nomesDoItem, violacoesDoDia } from '../supabase/functions/_shared/radar_format.ts'
+import { avaliarRedacao, contextoDaMensagem, focoDeItem, itemPrioritario, nomesDoItem, violacoesDoDia } from '../supabase/functions/_shared/radar_format.ts'
 import { tituloPtDoItem } from '../supabase/functions/_shared/radar_payload.ts'
 import type { Violacao } from '../supabase/functions/_shared/radar_lint.ts'
 
@@ -46,10 +46,11 @@ for (const item of payload.itens) {
 
 const ctx = contextoDaMensagem(payload)
 const rd = payload.redacao_dia
+const foco = payload.itens.filter(itemPrioritario).map(focoDeItem).join('\n')
 const dia = rd
   ? (() => {
     const titulos = payload.itens.map((item) => tituloPtDoItem(item))
-    const lista = motivos(violacoesDoDia(rd.tese, rd.pergunta, ctx.nomesPermitidos, ctx.documentosPermitidos, titulos))
+    const lista = motivos(violacoesDoDia(rd.tese, rd.pergunta, ctx.nomesPermitidos, ctx.documentosPermitidos, titulos, foco))
     return { ok: lista.length === 0, motivos: lista }
   })()
   : { ok: false, motivos: ['ausente'] }
