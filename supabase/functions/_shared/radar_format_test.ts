@@ -1,5 +1,5 @@
-import { avaliarRedacao, buildRadarMessages, contextoDaMensagem, diaCuiaba, nomesDoItem, prepararTituloFonte, RadarVazioError, semFraseBase } from './radar_format.ts'
-import { lintRadarPartes, RadarLintError, textoPlanoDeHtml } from './radar_lint.ts'
+import { assuntoDeTituloOmitido, avaliarRedacao, buildRadarMessages, contextoDaMensagem, diaCuiaba, nomesDoItem, noticiaIncoerente, normalizarSiglas, perguntaDeContingencia, polirTextoEditorial, prepararTituloFonte, RadarVazioError, semArtigoVeiculo, semFraseBase, violacoesDoDia, violacoesMaster } from './radar_format.ts'
+import { ausenciaGenerica, lintRadarPartes, RadarLintError, resumoCopiaTitulo, textoPlanoDeHtml, violacoesAnalise, violacoesResumo } from './radar_lint.ts'
 import { jsonCanonico, validateRadarPayload, type RadarLigacao, type RadarPayload } from './radar_payload.ts'
 import { payloadMinimo } from './radar_payload_test.ts'
 
@@ -47,8 +47,8 @@ Deno.test('mensagem traz tese, prosa, pergunta, fonte e rodapé curto', () => {
   const { msg, plano, html } = montar(payloadMinimo())
   assert(plano.includes('terça-feira, 8 de dezembro de 2026'), plano.slice(0, 220))
   assert(plano.includes('Hoje o noticiário toca 1 nome que a base já mapeia: Entidade A.'))
-  assert(plano.includes('Que documento de fonte primária confirmaria a ligação de Entidade A com o fato do dia?'))
-  assert(plano.includes('Nenhuma das ligações acima indica, por si só, relação com os fatos do dia'))
+  assert(plano.includes('Quanto se registra sobre Entidade A, e qual documento guarda esse valor?'))
+  assert(!plano.includes('Nenhuma das ligações acima indica'))
   assert(!plano.includes('«Título simples do dia»'))
   assert(plano.includes('Folha publicou um registro em 7 de dezembro'))
   assert(!plano.includes('Os registros da base incluem'))
@@ -75,13 +75,24 @@ Deno.test('mensagem traz tese, prosa, pergunta, fonte e rodapé curto', () => {
   equal(buildRadarMessages(payloadMinimo()).partes, msg.partes)
 })
 
-Deno.test('título com octopus ou por trás é neutralizado e não é copiado', () => {
+Deno.test('título com octopus ou por trás sai do texto e do radar', () => {
   for (const titulo of ["Mike e o 'USAID octopus'", 'Quem está por trás da decisão']) {
-    const { msg, plano } = montar(payloadMinimo((p) => { p.itens[0].titulo = titulo }))
+    const { msg, plano } = montar(payloadMinimo((p) => {
+      p.itens[0].titulo = titulo
+      p.itens[0].titulo_pt = titulo
+      p.itens.push({
+        ...p.itens[0],
+        id: 'n2',
+        titulo: 'Título simples do dia',
+        titulo_pt: 'Título simples do dia',
+        link: 'https://exemplo.test/n2',
+      })
+    }))
     assert(!plano.toLowerCase().includes('octopus'), titulo)
     assert(!plano.toLowerCase().includes('por trás'), titulo)
-    assert(plano.includes('título omitido pelo filtro editorial'))
-    assert(msg.avisos.some((a) => a.includes('n1')))
+    assert(!plano.includes('título omitido pelo filtro editorial'), titulo)
+    assert(msg.avisos.some((a) => a === 'item_sem_assunto:n1'), msg.avisos.join(' | '))
+    assert(plano.includes('Título simples do dia'))
     assert(!msg.avisos.some((a) => a.toLowerCase().includes('octopus') || a.includes('por trás')))
   }
 })
@@ -91,12 +102,20 @@ Deno.test('título em inglês e título de fonte em inglês não entram na mensa
   const { plano, msg } = montar(payloadMinimo((p) => {
     p.itens[0].titulo = manchete
     p.itens[0].titulo_pt = manchete
+    p.itens.push({
+      ...p.itens[0],
+      id: 'n2',
+      titulo: 'Título simples do dia',
+      titulo_pt: 'Título simples do dia',
+      link: 'https://exemplo.test/n2',
+    })
   }))
   assert(!plano.toLowerCase().includes('administration'), plano)
   assert(!plano.toLowerCase().includes('unredacted'))
   assert(!plano.toLowerCase().includes('court'))
-  assert(plano.includes('título omitido pelo filtro editorial'))
-  assert(plano.includes('Folha: reportagem do dia'))
+  assert(!plano.includes('título omitido pelo filtro editorial'))
+  assert(msg.avisos.some((a) => a === 'item_sem_assunto:n1'))
+  assert(plano.includes('Título simples do dia'))
   assert(!plano.includes('matéria de Folha'))
   const fonte = montar(payloadMinimo((p) => {
     p.itens[0].ligacoes[0].afirmacao = 'A Entidade A ocupou um cargo registrado na Entidade B durante o ano de 2020, conforme o diário oficial.'
@@ -116,7 +135,7 @@ Deno.test('título em inglês e título de fonte em inglês não entram na mensa
   assert(notice.plano.includes('Notificação de decisão'))
   assert(!notice.plano.includes('Decision Notice'))
   assert(fonte.msg.avisos.some((a) => a.includes('titulo_fonte_omitido')))
-  assert(msg.avisos.some((a) => a.includes('titulo_fonte_omitido')))
+  assert(!msg.avisos.some((a) => a.includes('título omitido pelo filtro editorial')))
 })
 
 Deno.test('ligação com família, judeus, fraude sem acusação ou comanda é descartada', () => {
@@ -159,7 +178,7 @@ Deno.test('controle acionário documentado só passa com o tipo permitido', () =
     })]
   }))
   assert(!bloqueado.plano.includes('controle acionário'))
-  assert(bloqueado.plano.includes('Nenhuma das ligações acima indica'))
+  assert(!bloqueado.plano.includes('Nenhuma das ligações acima indica'))
 })
 
 Deno.test('fonte não repete editor, não duplica ponto e separa documento de matéria', () => {
@@ -218,7 +237,7 @@ Deno.test('ligação com controle familiar no limite é descartada', () => {
   assert(!plano.toLowerCase().includes('controle familiar'))
   assert(!plano.includes('Elkann'))
   assert(!plano.includes('sem ligação com o fato de hoje'))
-  assert(plano.includes('Nenhuma das ligações acima indica'))
+  assert(!plano.includes('Nenhuma das ligações acima indica'))
   assert(msg.descartes.some((d) => d.includes('R2')))
 })
 
@@ -263,7 +282,7 @@ Deno.test('prosa reprovada cai na contingência; a válida remapeia [i]', () => 
   assert(!inventado.plano.includes('1888'))
   assert(inventado.msg.avisos.some((a) => a.includes('prosa_reprovada:R8')))
   assert(!inventado.plano.includes('Os registros da base incluem'))
-  assert(inventado.plano.includes('Nenhuma das ligações acima indica'))
+  assert(!inventado.plano.includes('Nenhuma das ligações acima indica'))
 
   const feita = montar(payloadMinimo((p) => {
     p.itens[0].redacao = 'Tudo indica que a Entidade A ocupou o cargo em 2020 [1].'
@@ -362,7 +381,8 @@ Deno.test('fixture v2 traz hipótese, indicado e prosa válida; item sem prosa s
   assert(payload.versao === 2)
   const { msg, plano, html } = montar(payload)
   assert(plano.includes('A Folha registra a Entidade Alfa, e O Globo comenta a Entidade Beta.'))
-  assert(plano.includes('A Entidade Alfa pede a próxima checagem?'))
+  assert(plano.includes('Quanto Entidade Alfa já destinou a Entidade Beta, e qual documento registra a destinação?'))
+  assert(!plano.includes('A Entidade Alfa pede a próxima checagem?'))
   assert(html.includes('<b>1. Alfa assume cargo no conselho em dezembro</b>'))
   assert(plano.includes('assume cargo no conselho [1]'))
   assert(plano.includes('Segundo a Revista Piauí'))
@@ -518,6 +538,140 @@ Deno.test('contexto repetido vira remissão e a fonte é o próprio link', () =>
   assert(plano.includes('https://exemplo.test/rubio'))
 })
 
+Deno.test('título omitido vira assunto real e notícia incoerente sai', () => {
+  const titulo = 'As principais buscas do Google na Austrália em 2026 expostas: Fifa, os arquivos Epstein, alavancagem negativa (negative gearing) e GTA VI'
+  const item = payloadMinimo((p) => {
+    p.itens[0].id = 'n0691'
+    p.itens[0].veiculo = 'The Guardian'
+    p.itens[0].titulo = 'Australia’s top Google searches of 2026 laid bare: Fifa, the Epstein files, negative gearing and GTA VI'
+    p.itens[0].titulo_pt = titulo
+    p.itens[0].quem = [{ nome: 'Jeffrey Epstein', tipo: 'pessoa', n_relacoes: 4 }]
+    p.itens[0].ligacoes = [lig({
+      de: 'Jeffrey Epstein',
+      para: 'Leslie H. Wexner',
+      afirmacao: 'Leslie H. Wexner afirmou que conheceu Jeffrey Epstein em meados da década de 1980 e que os laços se romperam em 2007.',
+    })]
+  }).itens[0]
+  equal(
+    assuntoDeTituloOmitido(item),
+    'Buscas do Google na Austrália sobre os arquivos de Jeffrey Epstein',
+  )
+  assert(noticiaIncoerente(item))
+  const coerente = payloadMinimo((p) => {
+    p.itens[0].id = 'n-cia'
+    p.itens[0].titulo = 'Relatório conclui que a CIA minimizou a síndrome de Havana'
+    p.itens[0].titulo_pt = 'Relatório conclui que a CIA minimizou a síndrome de Havana'
+    p.itens[0].quem = [{ nome: 'Central Intelligence Agency', tipo: 'org', n_relacoes: 2 }]
+    p.itens[0].ligacoes = [lig({
+      de: 'Central Intelligence Agency',
+      para: 'Project MKULTRA',
+      afirmacao: 'A Central Intelligence Agency conduziu o Project MKULTRA de 1953 a 1964, com 149 subprojetos registrados na audiência.',
+    })]
+    p.itens[0].redacao = 'The Guardian noticiou que a Central Intelligence Agency minimizou a síndrome de Havana [1]. A Central Intelligence Agency conduziu o Project MKULTRA de 1953 a 1964 [1].'
+    p.itens[0].veiculo = 'The Guardian'
+  }).itens[0]
+  assert(!noticiaIncoerente(coerente))
+  const { msg, plano } = montar(payloadMinimo((p) => {
+    item.link = 'https://exemplo.test/n0691'
+    coerente.link = 'https://exemplo.test/n-cia'
+    coerente.fontes_item = [{ titulo: 'Relatório da CIA', editor: 'The Guardian', url: coerente.link }]
+    coerente.redacao = 'O The Guardian noticiou que a Central Intelligence Agency conduziu o Project MKULTRA de 1953 a 1964 [1].'
+    p.itens = [item, coerente]
+  }))
+  assert(!plano.includes('título omitido'))
+  assert(!plano.includes('Wexner'))
+  assert(!plano.includes('buscas do Google') && !plano.includes('Buscas do Google'))
+  assert(msg.avisos.some((a) => a === 'item_incoerente:n0691'))
+  assert(plano.includes('The Guardian noticiou'), plano)
+  assert(!plano.includes('O The Guardian'))
+  assert(!plano.includes('Central Intelligence Agency'))
+  assert(plano.includes('CIA'))
+})
+
+Deno.test('artigo indevido, sigla e primeira menção do Cade', () => {
+  const vistos = new Set<string>()
+  const veiculos = ['The Guardian', 'PR Newswire', 'Silere Non Possum', 'Folha de S.Paulo', 'Daily Torch']
+  const prosa = polirTextoEditorial(
+    'O The Guardian noticiou o fato. O PR Newswire noticiou o fato. O Silere Non Possum publicou a nota. A Folha de S.Paulo noticiou o fato. O jornal The Guardian repetiu. O Daily Torch noticiou o fato.',
+    veiculos,
+    vistos,
+  )
+  assert(prosa.includes('The Guardian noticiou'))
+  assert(prosa.includes('PR Newswire noticiou'))
+  assert(prosa.includes('Silere Non Possum publicou'))
+  assert(prosa.includes('A Folha de S.Paulo noticiou'))
+  assert(prosa.includes('O jornal The Guardian repetiu'))
+  assert(!prosa.includes('O The Guardian'))
+  assert(!prosa.includes('O PR Newswire'))
+  assert(!prosa.includes('O Silere'))
+  assert(prosa.includes('Daily Torch noticiou'))
+  assert(!prosa.includes('O Daily Torch'))
+  const siglas = new Set<string>()
+  const uma = normalizarSiglas(
+    'O Conselho Administrativo de Defesa Econômica aprovou. O Conselho Administrativo de Defesa Econômica publicou. A Central Intelligence Agency minimizou. A Central Intelligence Agency repetiu.',
+    siglas,
+  )
+  assert(uma.includes('Conselho Administrativo de Defesa Econômica (Cade)'))
+  assert(uma.includes('O Cade publicou'))
+  assert(!uma.includes('Central Intelligence Agency'))
+  assert((uma.match(/\bCIA\b/g) ?? []).length === 2)
+  const fonteOficial = 'DOU — ata do Conselho Administrativo de Defesa Econômica'
+  equal(normalizarSiglas(fonteOficial, new Set(['Cade'])), 'DOU — ata do Cade')
+  const { plano } = montar(payloadMinimo((p) => {
+    p.itens[0].titulo = 'Cade aprova a venda'
+    p.itens[0].titulo_pt = 'Cade aprova a venda'
+    p.itens[0].veiculo = 'Folha de S.Paulo'
+    p.itens[0].quem = [
+      { nome: 'Conselho Administrativo de Defesa Econômica', tipo: 'org', n_relacoes: 1 },
+      { nome: 'CSN Cimentos', tipo: 'org', n_relacoes: 1 },
+      { nome: 'QI Tech', tipo: 'org', n_relacoes: 1 },
+    ]
+    p.itens[0].ligacoes = [lig({
+      de: 'Conselho Administrativo de Defesa Econômica',
+      para: 'Itaú Unibanco',
+      afirmacao: 'O Conselho Administrativo de Defesa Econômica foi a autoridade decisora no caso OP07, com decisão publicada em 2010.',
+    })]
+    p.itens[0].redacao = 'A Folha de S.Paulo noticiou que o Conselho Administrativo de Defesa Econômica aprovou a venda [1]. O Conselho Administrativo de Defesa Econômica foi a autoridade decisora no caso em 2010 [2].'
+    p.itens[0].fontes_item = [
+      { titulo: 'Cade aprova a venda', editor: 'Folha de S.Paulo', url: 'https://exemplo.test/n1' },
+      { titulo: 'DOU — ata do Conselho Administrativo de Defesa Econômica', editor: 'Imprensa Nacional', url: 'https://exemplo.test/f1' },
+    ]
+    p.redacao_dia = {
+      tese: 'O Cade aprovou a venda da CSN Cimentos e a QI Tech captou recurso.',
+      pergunta: 'Quanto o Cade já destinou à CSN Cimentos, e qual documento registra a destinação?',
+    }
+  }))
+  assert(plano.includes('O Cade aprovou a venda da CSN'))
+  assert(plano.includes('o Cade aprovou a venda') || plano.includes('o Cade foi a autoridade') || plano.includes('Cade'))
+  assert(!plano.includes('Conselho Administrativo de Defesa Econômica aprovou'))
+  assert(plano.includes('ata do Conselho Administrativo de Defesa Econômica'))
+  assert(!noticiaIncoerente(payloadMinimo().itens[0]))
+})
+
+Deno.test('pergunta vaga de confirmação cai na contingência concreta', () => {
+  const pergunta = 'O que o documento inédito de Semeraro, de 8 de dezembro de 2026, e o relatório do comitê da Câmara sobre a síndrome de Havana ainda confirmariam?'
+  const tese = 'O Cade aprovou sem restrições a venda da CSN Cimentos à chinesa Huaxin, e a QI Tech vai captar R$ 200 milhões junto ao BNDES.'
+  const vs = violacoesDoDia(tese, pergunta, ['Cade', 'QI Tech', 'BNDES'], [], [tese])
+  assert(vs.some((v) => v.regra === 'R4' && v.codigo === 'confirmar'), JSON.stringify(vs))
+  const vaga = violacoesDoDia(tese, 'A Entidade Alfa pede a próxima checagem?', ['Cade', 'QI Tech'], [], [tese])
+  assert(vaga.some((v) => v.codigo === 'vaga'), JSON.stringify(vaga))
+  const boa = violacoesDoDia(
+    tese,
+    'Quanto o BNDES já repassou à QI Tech, e qual documento registra a destinação?',
+    ['BNDES', 'QI Tech'],
+    [],
+    [tese],
+  )
+  assert(!boa.some((v) => v.regra === 'R4' && (v.codigo === 'confirmar' || v.codigo === 'vaga' || v.codigo === 'pergunta')), JSON.stringify(boa))
+  assert(perguntaDeContingencia(['Cade', 'QI Tech'], tese).includes('qual documento registra a destinação'))
+  const { plano } = montar(payloadMinimo((p) => {
+    p.redacao_dia = { tese, pergunta }
+  }))
+  assert(!plano.includes('ainda confirmariam'))
+  assert(!plano.includes('O que o documento'))
+  assert(plano.includes('qual documento'))
+})
+
 Deno.test('payload real de 2026-12-08 sem prosa lança radar vazio', async () => {
   const entrada = new URL('../../../../in/radar-2026-12-08.json', import.meta.url)
   try {
@@ -543,4 +697,216 @@ Deno.test('payload real de 2026-12-08 sem prosa lança radar vazio', async () =>
     if (!lancou) throw e
   }
   assert(lancou)
+})
+
+Deno.test('sigla colada com travessão não duplica o BNDES', () => {
+  equal(
+    normalizarSiglas(
+      'subsidiária integral do Banco Nacional de Desenvolvimento Econômico e Social–BNDES.',
+      new Set(),
+    ),
+    'subsidiária integral do BNDES.',
+  )
+})
+
+Deno.test('análise brasileira exige fonte, aceita ausência e recusa insinuação', () => {
+  equal(violacoesAnalise('Folha informou o fato [1].\n\nA base não tem contexto documentado sobre QI Tech.'), [])
+  assert(violacoesAnalise('Folha informou o fato [1].\n\nO banco ganhou posição.').some((v) => v.codigo === 'analise_sem_fonte'))
+  assert(violacoesAnalise('Folha informou o fato [1].\n\nNada é por acaso nesse convite [1].').some((v) => v.codigo === 'insinuacao'))
+  equal(violacoesAnalise('Folha informou o fato [1].'), [])
+})
+
+Deno.test('ausência de contexto não vira remissão de outro item', () => {
+  const { plano } = montar(payloadMinimo((base) => {
+    base.versao = 2
+    base.itens = [0, 1].map((i) => ({
+      ...base.itens[0],
+      id: `n${i}`,
+      link: `https://exemplo.test/n${i}`,
+      titulo: i === 0 ? 'Fato Alfa do dia' : 'Fato Beta do dia',
+      titulo_pt: i === 0 ? 'Fato Alfa do dia' : 'Fato Beta do dia',
+      quem: [{ nome: i === 0 ? 'Entidade Alfa' : 'Entidade Beta', tipo: 'org' as const, n_relacoes: 1 }],
+      ligacoes: [],
+      hipoteses: [],
+      fontes_item: [{
+        titulo: i === 0 ? 'Fato Alfa do dia' : 'Fato Beta do dia',
+        editor: 'Folha',
+        url: `https://exemplo.test/n${i}`,
+      }],
+      redacao: i === 0
+        ? 'Folha informou o fato Alfa em dezembro [1].\n\nA base não tem contexto documentado sobre Entidade Alfa.'
+        : 'Folha informou o fato Beta em dezembro [1].\n\nA base não tem contexto documentado sobre Entidade Beta.',
+    }))
+  }))
+  assert(plano.includes('contexto documentado sobre Entidade Alfa'), plano)
+  assert(plano.includes('contexto documentado sobre Entidade Beta'), plano)
+  assert(!plano.includes('O contexto é o mesmo do item 1'), plano)
+})
+
+Deno.test('aviso de base sem cobertura entra no relatório', () => {
+  const linha = 'A base não tem cobertura do Banco Master, de Daniel Vorcaro nem dos ministros citados.'
+  const bruto = payloadMinimo((base) => {
+    base.versao = 2
+    const item = base.itens[0]
+    item.brasileiro = true
+    item.aviso = 'base_sem_cobertura:Banco Master'
+    item.titulo = 'Relatórios da PF sobre o caso Master'
+    item.titulo_pt = item.titulo
+    item.ligacoes = []
+    item.hipoteses = []
+    item.quem = [
+      { nome: 'Banco Master', tipo: 'org', n_relacoes: 0 },
+      { nome: 'Daniel Vorcaro', tipo: 'pessoa', n_relacoes: 0 },
+      { nome: 'Folha', tipo: 'org', n_relacoes: 0 },
+    ]
+    item.fontes_item = [{ titulo: item.titulo, editor: 'Folha', url: item.link }]
+    item.contexto_base = { atores: [], ligacoes: [], vazio: ['Banco Master', 'Daniel Vorcaro'] }
+    item.redacao = `A Folha descreveu o envio dos relatórios [1].\n\n${linha}`
+  })
+  const payload = validateRadarPayload(bruto)
+  assert(payload?.itens[0].aviso === 'base_sem_cobertura:Banco Master')
+  const msg = buildRadarMessages(payload!)
+  assert(msg.avisos.includes('base_sem_cobertura:Banco Master'), msg.avisos.join(' | '))
+  const plano = msg.partes.join('\n')
+  assert(plano.split(linha).length - 1 === 1, plano)
+})
+
+Deno.test('negação de inquérito com citação não é R7 e o impacto sem marca continua', () => {
+  const bruto = payloadMinimo((base) => {
+    const item = base.itens[0]
+    item.aviso = 'base_sem_cobertura:Banco Master'
+    item.resumo = 'PF Folha inquérito delitos'
+    item.quem = [
+      { nome: 'PF', tipo: 'org', n_relacoes: 0 },
+      { nome: 'Folha', tipo: 'org', n_relacoes: 0 },
+    ]
+    item.redacao = 'A PF não nomeia delitos nem opina sobre inquérito, e os ministros não se manifestaram [1].'
+  })
+  const vs = avaliarRedacao(bruto.itens[0], nomesDoItem(bruto.itens[0]))
+  assert(!vs.some((v) => v.regra === 'R7' || v.regra === 'R3'), JSON.stringify(vs))
+  const ruim = payloadMinimo((base) => {
+    const item = base.itens[0]
+    item.aviso = 'base_sem_cobertura:Banco Master'
+    item.quem = [{ nome: 'Folha', tipo: 'org', n_relacoes: 0 }]
+    item.redacao = 'O mercado sente o caso no inquérito [1].'
+  })
+  const vs2 = avaliarRedacao(ruim.itens[0], nomesDoItem(ruim.itens[0]))
+  assert(vs2.some((v) => v.regra === 'R7'), JSON.stringify(vs2))
+})
+
+Deno.test('menos de quatro itens brasileiros não completa com o noticiário de fora', () => {
+  const { plano, msg } = montar(payloadMinimo((base) => {
+    base.versao = 2
+    const fazer = (id: string, titulo: string, brasileiro: boolean) => ({
+      ...base.itens[0],
+      id,
+      brasileiro: brasileiro ? true : undefined,
+      link: `https://exemplo.test/${id}`,
+      titulo,
+      titulo_pt: titulo,
+      ligacoes: [],
+      hipoteses: [],
+      fontes_item: [{ titulo, editor: 'Folha', url: `https://exemplo.test/${id}` }],
+      redacao: `Folha publicou o registro de Entidade A sobre ${titulo} [1].`,
+    })
+    base.itens = [
+      fazer('n1', 'Imposto brasileiro do dia', true),
+      fazer('n2', 'Emendas brasileiras do dia', true),
+      fazer('n9', 'Fato internacional distinto', false),
+    ]
+  }))
+  assert(msg.avisos.some((a) => a === 'brasil_insuficiente:2'), msg.avisos.join(' | '))
+  assert(msg.avisos.some((a) => a === 'item_sem_analise:n1'), msg.avisos.join(' | '))
+  assert(plano.includes('Imposto brasileiro do dia'), plano)
+  assert(plano.includes('Emendas brasileiras do dia'), plano)
+  assert(!plano.includes('Fato internacional distinto'), plano)
+})
+
+Deno.test('resumo que copia a manchete ou usa informou: é reprovado', () => {
+  const titulo = 'Cade aprova venda da CSN Cimentos para a chinesa Huaxin sem restrições'
+  assert(resumoCopiaTitulo(titulo, titulo))
+  assert(resumoCopiaTitulo(`g1 informou: ${titulo}`, titulo))
+  assert(violacoesResumo(`Valor noticiou: ${titulo}`, titulo).some((v) => v.codigo === 'eco_veiculo'))
+  assert(violacoesResumo(`Folha publicou: ${titulo}`, titulo).some((v) => v.codigo === 'eco_veiculo'))
+  const longo = `A Folha descreveu vários fatos do dia sobre Entidade A e só no fim citou o título curto. ${'Entidade A '.repeat(12)}`
+  assert(!resumoCopiaTitulo(longo, 'Título em português'))
+  assert(ausenciaGenerica('A base não tem contexto documentado sobre o fato citado no título.'))
+  assert(ausenciaGenerica('A base não traz registro sobre o fato citado.'))
+  assert(!ausenciaGenerica('A base não tem contexto documentado sobre Governo Lula.'))
+  assert(!ausenciaGenerica('A base não traz registro sobre QI Tech.'))
+  assert(violacoesResumo(
+    'A Folha descreveu o fato [1].\n\nA base não tem contexto documentado sobre o fato citado no título.',
+    'Fato distinto do dia publicado',
+  ).some((v) => v.codigo === 'ausencia_generica'))
+})
+
+function itemComProsa(id: string, titulo: string, redacao: string, brasileiro = true) {
+  return payloadMinimo((base) => {
+    base.versao = 2
+    base.itens[0] = {
+      ...base.itens[0],
+      id,
+      brasileiro,
+      titulo,
+      titulo_pt: titulo,
+      link: `https://exemplo.test/${id}`,
+      fontes_item: [{ titulo, editor: 'Folha', url: `https://exemplo.test/${id}` }],
+      redacao,
+    }
+  }).itens[0]
+}
+
+Deno.test('não há fecho genérico, com ou sem limite no item', () => {
+  const frase = 'Nenhuma das ligações acima indica, por si só, relação com os fatos do dia'
+  const comLimite = 'A Folha descreveu o fato de Entidade A em dezembro [1].\n\nEm 2020, a Entidade A ocupou o cargo registrado e o limite do registro não fecha o fato [1]. O deslocamento muda a posição de Entidade A no período de 2020 [1].'
+  const sem = montar(payloadMinimo((base) => {
+    base.versao = 2
+    base.itens = [itemComProsa('n0', 'Fato distinto publicado no dia', comLimite)]
+  }))
+  assert(sem.plano.includes('não fecha o fato'), sem.plano)
+  assert(!sem.plano.includes(frase), sem.plano)
+  const semLimite = 'A Folha descreveu o fato de Entidade A em dezembro [1].\n\nEm 2020, a Entidade A ocupou o cargo registrado no período indicado [1]. O deslocamento muda a posição de Entidade A no controle anotado em 2020 [1].'
+  const comFecho = montar(payloadMinimo((base) => {
+    base.versao = 2
+    base.itens = [itemComProsa('n0', 'Fato distinto publicado no dia', semLimite)]
+  }))
+  assert(!comFecho.plano.includes(frase), comFecho.plano)
+})
+
+Deno.test('item longo divide em partes sem cortar frase', () => {
+  const nucleo = 'Em 2020, a Entidade A ocupou o cargo registrado e o limite do registro não fecha o alcance do fato publicado'
+  let frase = `${nucleo} [1].`
+  const miolo = ' O deslocamento muda a posição de Entidade A no período de 2020'
+  while (frase.length < 1600) frase = frase.slice(0, -1) + miolo + '.'
+  const redacao = `A Folha descreveu o fato de Entidade A em dezembro [1].\n\n${[frase, frase, frase].join(' ')}`
+  const { msg, plano } = montar(payloadMinimo((base) => {
+    base.versao = 2
+    base.itens = [itemComProsa('n0', 'Imposto novo sobre o registro do dia', redacao)]
+  }))
+  assert(msg.partes.length > 1, String(msg.partes.length))
+  assert(msg.partes.every((p) => p.length <= 3900))
+  const n = plano.split(nucleo).length - 1
+  assert(n === 3, String(n))
+})
+
+Deno.test('contexto do Master reprova divergência, linha sem fonte e passa com marca', () => {
+  const ctx = {
+    linha_do_tempo: [
+      { data: '28/03/2025', fato: 'O BRB pediu a compra. Havia R$ 1,86 bilhão.', fonte: 'BRB', fonte_i: 1 },
+    ],
+    atribuido_pela_imprensa: [],
+    divergencias_nao_resolvidas: ['17/11 ou 18/11; R$ 131 milhões ou R$ 108 milhões; relator ou relator afastado.'],
+    relatorios_sigilosos: '',
+  }
+  const codigos = (texto: string) => violacoesMaster(texto, ctx).map((v) => v.codigo)
+  assert(codigos('Vorcaro foi preso em 17/11 [1].').includes('divergencia_sem_marca'))
+  assert(codigos('O contrato é de R$ 131 milhões [1].').includes('divergencia_sem_marca'))
+  assert(codigos('Mendonça é o relator afastado [1].').includes('divergencia_sem_marca'))
+  assert(codigos('Em 28/03/2025 o BRB pediu a compra.').includes('linha_sem_fonte'))
+  assert(codigos('O valor citado é R$ 1,86 bilhão.').includes('linha_sem_fonte'))
+  assert(!codigos('Em 28/03/2025 o BRB pediu a compra [1].').includes('linha_sem_fonte'))
+  assert(!codigos('As fontes divergem: contrato de R$ 131 milhões ou de R$ 108 milhões [1].').includes('divergencia_sem_marca'))
+  assert(!codigos('Segundo a Folha, Vorcaro foi preso em 17/11 e as fontes divergem de 18/11 [1].').includes('divergencia_sem_marca'))
+  assert(codigos('x'.repeat(1901)).includes('tamanho'))
+  assert(!codigos('O BRB pediu a compra [1].').includes('tamanho'))
 })
