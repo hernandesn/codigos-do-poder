@@ -85,9 +85,17 @@ interface FonteNum {
   rotulo?: string
 }
 
+/** Link de redirecionamento da Folha («https://redir.folha.com.br/redir/.../*https://www1...») vira só a URL final. */
+export function normalizarUrlFonte(url: string): string {
+  const m = /^https?:\/\/redir\.folha\.com\.br\/.*?\*(https?:\/\/.+)$/i.exec(url.trim())
+  return m ? m[1] : url
+}
+
 class Numerador {
   private mapa = new Map<string, FonteNum>()
-  usar(f: RadarFonte, itemId: string): number {
+  usar(fBruta: RadarFonte, itemId: string): number {
+    const urlNorm = normalizarUrlFonte(fBruta.url)
+    const f = urlNorm === fBruta.url ? fBruta : { ...fBruta, url: urlNorm }
     const ja = this.mapa.get(f.url)
     if (ja) return ja.n
     const n = this.mapa.size + 1
