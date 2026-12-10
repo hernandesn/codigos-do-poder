@@ -3,6 +3,8 @@ export interface RadarFonte {
   titulo: string
   editor: string
   url: string
+  /** Texto nosso, no lugar do título da fonte. Sem URL e sem HTML. */
+  rotulo?: string
 }
 
 export interface RadarLigacao {
@@ -54,6 +56,17 @@ export interface RadarItem {
   contexto_pesquisa?: RadarContextoPesquisa
   /** Extra confirmado ou pauta sem cobertura. O dia e o envio não podem ignorá-lo. */
   prioritario?: boolean
+  /** Notícias do mesmo dia e do mesmo tema, de outro registro da coleta. */
+  relacionadas?: RadarRelacionada[]
+  /** Item sem substância para análise: um parágrafo, sem bloco de análise. */
+  _curto?: boolean
+}
+
+export interface RadarRelacionada {
+  veiculo: string
+  titulo: string
+  resumo: string
+  link: string
 }
 
 export interface RadarMarco {
@@ -68,6 +81,8 @@ export interface RadarContextoPesquisa {
   atribuido_pela_imprensa: string[]
   divergencias_nao_resolvidas: string[]
   relatorios_sigilosos: string
+  /** Bruto e líquido do mesmo contrato, quando a pesquisa resolve a divergência de valor. */
+  valor_contrato_resolvido?: string
 }
 
 export interface RadarAtorBase {
@@ -98,7 +113,7 @@ export interface RadarPayload {
 
 const LIMITE_MARCOS = 12
 const LIMITE_MARCO_DATA = 20
-const LIMITE_MARCO_FATO = 400
+const LIMITE_MARCO_FATO = 600
 const LIMITE_MARCO_FONTE = 120
 const LIMITE_ATRIBUICOES = 6
 const LIMITE_ATRIBUICAO = 320
@@ -138,6 +153,18 @@ function diaOk(v: string): boolean {
   return dt.getUTCFullYear() === ano && dt.getUTCMonth() === mes - 1 && dt.getUTCDate() === dia
 }
 
+function sanearRotulo(valor: unknown): string | null {
+  if (valor === undefined || valor === null) return ''
+  if (typeof valor !== 'string') return null
+  let texto = valor.replace(/<[^>]*>/g, ' ').replace(/&\w+;/g, ' ').replace(/\s+/g, ' ').trim()
+  if (/https?:\/\//i.test(texto) || /[<>]/.test(texto)) return ''
+  if (texto.length > 200) {
+    const corte = texto.slice(0, 200).replace(/\s+\S*$/, '').trim()
+    texto = corte || texto.slice(0, 200).trim()
+  }
+  return texto
+}
+
 function fonte(v: unknown): RadarFonte | null {
   const o = obj(v)
   if (!o) return null
@@ -145,7 +172,11 @@ function fonte(v: unknown): RadarFonte | null {
   const editor = o.editor === undefined || o.editor === null ? '' : texto(o.editor)
   const url = urlOk(o.url)
   if (titulo === null || editor === null || url === null || titulo.length === 0) return null
-  return { titulo, editor, url }
+  const rotulo = sanearRotulo(o.rotulo)
+  if (rotulo === null) return null
+  const saida: RadarFonte = { titulo, editor, url }
+  if (rotulo) saida.rotulo = rotulo
+  return saida
 }
 
 function ligacao(v: unknown, grauForcado: RadarLigacao['grau'] | null): RadarLigacao | null {
@@ -276,6 +307,31 @@ function item(v: unknown): RadarItem | null {
     if (o.prioritario !== true && o.prioritario !== false) return null
     if (o.prioritario === true) saida.prioritario = true
   }
+  if ('relacionadas' in o && o.relacionadas !== undefined) {
+    const relacionadas = relacionadasItem(o.relacionadas)
+    if (!relacionadas) return null
+    if (relacionadas.length) saida.relacionadas = relacionadas
+  }
+  if ('_curto' in o && o._curto !== undefined) {
+    if (o._curto !== true && o._curto !== false) return null
+    if (o._curto === true) saida._curto = true
+  }
+  return saida
+}
+
+function relacionadasItem(v: unknown): RadarRelacionada[] | null {
+  if (!Array.isArray(v) || v.length > 8) return null
+  const saida: RadarRelacionada[] = []
+  for (const bruto of v) {
+    const row = obj(bruto)
+    if (!row) return null
+    const veiculo = texto(row.veiculo, 200)
+    const titulo = texto(row.titulo)
+    const resumo = texto(row.resumo, 600)
+    const link = urlOk(row.link)
+    if (!veiculo || !titulo || resumo === null || !link) return null
+    saida.push({ veiculo, titulo, resumo, link })
+  }
   return saida
 }
 
@@ -310,15 +366,23 @@ function contextoPesquisa(v: unknown, nFontes: number): RadarContextoPesquisa | 
   const divergencias = listaTextos(o.divergencias_nao_resolvidas, LIMITE_DIVERGENCIAS, LIMITE_DIVERGENCIA)
   const sigilo = texto(o.relatorios_sigilosos, LIMITE_SIGILO)
   if (!atribuicoes || !divergencias || sigilo === null) return null
-  if (linha.length === 0 && atribuicoes.length === 0 && divergencias.length === 0 && sigilo.trim().length === 0) {
+  let valor = ''
+  if ('valor_contrato_resolvido' in o && o.valor_contrato_resolvido !== undefined && o.valor_contrato_resolvido !== null) {
+    const bruto = texto(o.valor_contrato_resolvido, 600)
+    if (bruto === null) return null
+    valor = bruto.trim()
+  }
+  if (linha.length === 0 && atribuicoes.length === 0 && divergencias.length === 0 && sigilo.trim().length === 0 && !valor) {
     return null
   }
-  return {
+  const saida: RadarContextoPesquisa = {
     atribuido_pela_imprensa: atribuicoes,
     divergencias_nao_resolvidas: divergencias,
     linha_do_tempo: linha,
     relatorios_sigilosos: sigilo,
   }
+  if (valor) saida.valor_contrato_resolvido = valor
+  return saida
 }
 
 function contextoBase(v: unknown): RadarContextoBase | null {
