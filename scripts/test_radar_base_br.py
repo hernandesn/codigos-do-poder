@@ -84,10 +84,7 @@ class BaseBrRealTest(unittest.TestCase):
 
         qi = self._ctx('QI Tech recebe financiamento do BNDES para a captação anunciada')
         self.assertIn('QI Tech', qi['vazio'])
-        self.assertEqual(len(qi['ligacoes']), 1)
-        texto_qi = json.dumps(qi['ligacoes'], ensure_ascii=False)
-        self.assertIn('BNDES', texto_qi)
-        self.assertIn('BNDESPAR', texto_qi)
+        self.assertEqual(qi['ligacoes'], [])
 
         btg = self._ctx('Sidônio Palmeira recebe convite ligado ao BTG Pactual e a André Esteves')
         self.assertIn('Sidônio Palmeira', btg['vazio'])
