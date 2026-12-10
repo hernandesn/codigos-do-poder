@@ -1231,3 +1231,19 @@ class FormaRealTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class V51ReusoECurtoTest(unittest.TestCase):
+    def test_reuso_mesmo_id_com_fonte_extra_no_fim(self):
+        from radar_redigir import _fontes_citadas_estaveis
+        velho = {'redacao': 'Fato [1].', 'fontes_item': [{'url': 'https://a'}]}
+        novo = {'fontes_item': [{'url': 'https://a'}, {'url': 'https://nova'}]}
+        self.assertTrue(_fontes_citadas_estaveis(velho, novo))
+        velho['titulo_pt'] = novo['titulo_pt'] = 'Mesmo título'
+        trocado = {'fontes_item': [{'url': 'https://nova'}, {'url': 'https://a'}]}
+        self.assertFalse(_fontes_citadas_estaveis(velho, trocado))
+
+    def test_teto_palavras_master(self):
+        import radar_redigir
+        self.assertEqual(radar_redigir.LIMITE_PALAVRAS_MASTER, 450)
+        self.assertEqual(radar_redigir.LIMITE_REDACAO_MASTER, 2400)
