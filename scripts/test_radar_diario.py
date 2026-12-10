@@ -260,10 +260,12 @@ class DiarioTest(unittest.TestCase):
         texto = SCRIPT.read_text(encoding='utf-8')
         i_compactar = texto.index('radar_compactar.py')
         i_selecao = texto.index('radar_selecao_br.py')
+        i_relacionadas = texto.index('radar_relacionadas.py')
         i_traduzir = texto.index('radar_traduzir.py')
         i_redigir = texto.index('radar_redigir.py')
         self.assertLess(i_compactar, i_selecao)
-        self.assertLess(i_selecao, i_traduzir)
+        self.assertLess(i_selecao, i_relacionadas)
+        self.assertLess(i_relacionadas, i_traduzir)
         self.assertLess(i_traduzir, i_redigir)
 
     def test_ausente_e_espera(self):
