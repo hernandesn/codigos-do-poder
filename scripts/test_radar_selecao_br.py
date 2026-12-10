@@ -85,9 +85,23 @@ class SelecaoBrTest(unittest.TestCase):
 
     def test_estrutura_do_ator_citado_entra(self):
         ligs = base_minima().ligacoes({'bndes'}, 'A QI Tech vai captar recurso junto ao BNDES')
-        self.assertEqual(len(ligs), 1)
-        self.assertIn('BNDESPAR', ligs[0]['para'])
-        self.assertNotIn('chairman', ligs[0]['fontes'][0]['titulo'].lower())
+        self.assertEqual(ligs, [])
+        self.assertFalse(ligacao_coerente(
+            {
+                'de': 'Banco Nacional de Desenvolvimento Econômico e Social (BNDES)',
+                'para': 'BNDES Participações S.A. — BNDESPAR',
+                'tipo': 'controle',
+            },
+            'A QI Tech vai captar recurso junto ao BNDES',
+        ))
+        self.assertTrue(ligacao_coerente(
+            {'de': 'IUPAR', 'para': 'Itaú Unibanco Holding', 'tipo': 'controle'},
+            'Aumento da CSLL poderia reduzir o lucro do Itaú',
+        ))
+        self.assertTrue(ligacao_coerente(
+            {'de': 'Itaúsa', 'para': 'Itaú Unibanco Holding', 'tipo': 'participacao'},
+            'Aumento da CSLL poderia reduzir o lucro do Itaú',
+        ))
 
     def test_caso_antigo_de_outro_assunto_cai(self):
         self.assertEqual(
