@@ -3,6 +3,30 @@ import { buildRadarMessages, contextoDaMensagem } from '../supabase/functions/_s
 import { lintRadarPartes, textoPlanoDeHtml } from '../supabase/functions/_shared/radar_lint.ts'
 import { validateRadarPayload } from '../supabase/functions/_shared/radar_payload.ts'
 
+function linhasDescarte(bruto: unknown, doFormatador: string[]): string[] {
+  const linhas: string[] = []
+  const vistos = new Set<string>()
+  const add = (linha: string) => {
+    if (!linha || vistos.has(linha)) return
+    vistos.add(linha)
+    linhas.push(linha)
+  }
+  const lista = bruto && typeof bruto === 'object'
+    ? (bruto as { _descartes?: unknown })._descartes
+    : undefined
+  if (Array.isArray(lista)) {
+    for (const row of lista) {
+      if (!row || typeof row !== 'object') continue
+      const id = String((row as { id?: unknown }).id ?? '')
+      const etapa = String((row as { etapa?: unknown }).etapa ?? '')
+      const motivo = String((row as { motivo?: unknown }).motivo ?? '')
+      if (id && etapa && motivo) add(`${id} — ${etapa} — ${motivo}`)
+    }
+  }
+  for (const linha of doFormatador) add(linha)
+  return linhas
+}
+
 const [entrada, arg2, arg3] = Deno.args
 if (!entrada || !arg2 || !arg3) {
   console.error('uso: gerar_previa.ts compacto.json saida.txt saida.plain.txt')
@@ -22,7 +46,8 @@ if (/^\d{4}-\d{2}-\d{2}$/.test(arg2)) {
   saidaPlano = new URL(`previa-radar-${arg2}-${arg3}.plain.txt`, notes).pathname
 }
 
-const payload = validateRadarPayload(JSON.parse(await Deno.readTextFile(entrada)))
+const bruto = JSON.parse(await Deno.readTextFile(entrada))
+const payload = validateRadarPayload(bruto)
 if (!payload) {
   console.error('payload invalido')
   Deno.exit(1)
@@ -34,13 +59,22 @@ if (violacoes.length || msg.partes.length > 6 || msg.partes.some((p) => p.length
   Deno.exit(1)
 }
 
+const descartes = linhasDescarte(bruto, msg.descartes)
+const prioritariosFora: string[] = []
+if (bruto && typeof bruto === 'object' && Array.isArray((bruto as { _descartes?: unknown })._descartes)) {
+  for (const row of (bruto as { _descartes: unknown[] })._descartes) {
+    const r = row as { id?: unknown; prioritario?: unknown }
+    if (r && r.prioritario === true && typeof r.id === 'string') prioritariosFora.push(`item_prioritario_descartado:${r.id}`)
+  }
+}
+for (const a of prioritariosFora) if (!msg.avisos.includes(a)) msg.avisos.push(a)
 const meta = [
   `partes: ${msg.partes.length}`,
   `tamanhos: ${msg.partes.map((p) => p.length).join(', ')}`,
   'avisos:',
   ...(msg.avisos.length ? msg.avisos.map((a) => `- ${a}`) : ['- nenhum']),
   'descartes:',
-  ...(msg.descartes.length ? msg.descartes.map((d) => `- ${d}`) : ['- nenhum']),
+  ...(descartes.length ? descartes.map((d) => `- ${d}`) : ['- nenhum']),
   '',
 ]
 const bloco = (partes: string[]) => partes.map((parte, i) => {
@@ -51,4 +85,4 @@ const bloco = (partes: string[]) => partes.map((parte, i) => {
 await Deno.mkdir(saidaHtml.slice(0, saidaHtml.lastIndexOf('/')), { recursive: true })
 await Deno.writeTextFile(saidaHtml, meta.join('\n') + bloco(msg.partes) + '\n')
 await Deno.writeTextFile(saidaPlano, meta.join('\n') + bloco(msg.partes.map(textoPlanoDeHtml)) + '\n')
-console.log(`partes=${msg.partes.length} avisos=${msg.avisos.length} descartes=${msg.descartes.length}`)
+console.log(`partes=${msg.partes.length} avisos=${msg.avisos.length} descartes=${descartes.length}`)
