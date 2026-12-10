@@ -122,6 +122,10 @@ if [[ -f $cand && -f $coleta ]]; then
     echo "selecao_br falhou" >&2
     exit 1
   fi
+  if ! python3 "$SCRIPT_DIR/radar_relacionadas.py" "$saida/br.json" "$coleta" "$saida/br.json"; then
+    echo "relacionadas falhou" >&2
+    exit 1
+  fi
   entrada_txt=$saida/br.json
 fi
 if ! python3 "$SCRIPT_DIR/radar_traduzir.py" "$entrada_txt" "$saida/traduzido.json"; then
