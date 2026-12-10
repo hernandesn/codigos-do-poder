@@ -1,4 +1,4 @@
-import { assuntoDeTituloOmitido, avaliarRedacao, buildRadarMessages, contextoDaMensagem, diaCuiaba, nomesDoItem, noticiaIncoerente, normalizarSiglas, perguntaDeContingencia, polirTextoEditorial, prepararTituloFonte, RadarVazioError, semArtigoVeiculo, semFraseBase, violacoesDoDia, violacoesMaster } from './radar_format.ts'
+import { assuntoDeTituloOmitido, avaliarRedacao, buildRadarMessages, contextoDaMensagem, diaCuiaba, nomesDoItem, noticiaIncoerente, normalizarUrlFonte, normalizarSiglas, perguntaDeContingencia, polirTextoEditorial, prepararTituloFonte, RadarVazioError, semArtigoVeiculo, semFraseBase, violacoesDoDia, violacoesMaster } from './radar_format.ts'
 import { ausenciaGenerica, lintRadarPartes, RadarLintError, resumoCopiaTitulo, textoPlanoDeHtml, violacoesAnalise, violacoesResumo } from './radar_lint.ts'
 import { jsonCanonico, validateRadarPayload, type RadarLigacao, type RadarPayload } from './radar_payload.ts'
 import { payloadMinimo } from './radar_payload_test.ts'
@@ -912,4 +912,17 @@ Deno.test('contexto do Master reprova divergência, linha sem fonte e passa com 
   assert(codigos('O contrato entrou em troca dos relatórios [1].').includes('troca'))
   assert(!codigos('O contrato, a favor de Vorcaro, não cita os relatórios [1].').includes('troca'))
   assert(!codigos('O BRB pediu a compra [1].').includes('tamanho'))
+})
+
+Deno.test('v5.3: redir.folha vira só a URL final da Folha', () => {
+  const casos: Array<[string, string]> = [
+    ['https://redir.folha.com.br/redir/online/emcimadahora/rss091/*https://www1.folha.uol.com.br/mercado/2026/12/x.shtml', 'https://www1.folha.uol.com.br/mercado/2026/12/x.shtml'],
+    ['https://redir.folha.com.br/redir/online/emcimadahora/rss091/*https://c-level.folha.uol.com.br/negocios/2026/12/y.shtml', 'https://c-level.folha.uol.com.br/negocios/2026/12/y.shtml'],
+    ['https://www1.folha.uol.com.br/poder/2026/12/z.shtml', 'https://www1.folha.uol.com.br/poder/2026/12/z.shtml'],
+    ['https://g1.globo.com/a*b', 'https://g1.globo.com/a*b'],
+  ]
+  for (const [entrada, esperado] of casos) {
+    const saida = normalizarUrlFonte(entrada)
+    if (saida !== esperado) throw new Error(`${entrada} -> ${saida}`)
+  }
 })
