@@ -95,7 +95,36 @@ if ! python3 "$SCRIPT_DIR/radar_compactar.py" "$entrada" > "$saida/compacto.json
   echo "compactar falhou" >&2
   exit 1
 fi
-if ! python3 "$SCRIPT_DIR/radar_traduzir.py" "$saida/compacto.json" "$saida/traduzido.json"; then
+entrada_txt=$saida/compacto.json
+base_dados=$(dirname -- "$entrada")/..
+cand=$base_dados/candidatos/$dia.json
+coleta=$base_dados/coleta/$dia.json
+if [[ -f $cand && -f $coleta ]]; then
+  extras=""
+  mmdd="${dia:5:2}${dia:8:2}"
+  for candidato_extra in \
+    "${RADAR_EXTRAS:-}" \
+    "$base_dados/extras/$dia.json" \
+    "$SCRIPT_DIR/../../in/extras-$dia.json" \
+    "$SCRIPT_DIR/../../in/extras-$mmdd.json"
+  do
+    if [[ -n $candidato_extra && -f $candidato_extra ]]; then
+      extras=$candidato_extra
+      break
+    fi
+  done
+  if [[ -n $extras ]]; then
+    if ! python3 "$SCRIPT_DIR/radar_selecao_br.py" "$saida/compacto.json" "$cand" "$coleta" "$saida/br.json" "$extras"; then
+      echo "selecao_br falhou" >&2
+      exit 1
+    fi
+  elif ! python3 "$SCRIPT_DIR/radar_selecao_br.py" "$saida/compacto.json" "$cand" "$coleta" "$saida/br.json"; then
+    echo "selecao_br falhou" >&2
+    exit 1
+  fi
+  entrada_txt=$saida/br.json
+fi
+if ! python3 "$SCRIPT_DIR/radar_traduzir.py" "$entrada_txt" "$saida/traduzido.json"; then
   echo "traduzir falhou" >&2
   exit 1
 fi
@@ -162,6 +191,17 @@ print(f"traducao_pendente={len(pend)}")
 print(f"bytes={len(bruto)}")
 print(f"sha256={sha}")
 print(f"modo={modo}")
+vistos = []
+for row in doc.get('_descartes') or []:
+    if not isinstance(row, dict) or not row.get('prioritario'):
+        continue
+    ident = str(row.get('id') or '')
+    if ident and ident not in vistos:
+        vistos.append(ident)
+for ident in vistos:
+    print(f"item_prioritario_descartado:{ident}")
+if vistos and modo != 'dry-run':
+    raise SystemExit(1)
 PY
 
 if [[ $modo == "dry-run" ]]; then
