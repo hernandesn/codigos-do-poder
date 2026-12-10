@@ -26,7 +26,7 @@ from radar_idioma import limpar_titulo_fonte, numeros, resultado_parece_ingles, 
 LOTE = 4
 TENTATIVAS = 3
 LIMITE_REDACAO = 2400
-LIMITE_REDACAO_MASTER = 1900
+LIMITE_REDACAO_MASTER = 2400
 LIMITE_PALAVRAS_MASTER = 320
 LIMITE_TESE = 400
 LIMITE_PERGUNTA = 240
@@ -190,7 +190,7 @@ _PARTIDO_UF = re.compile(r'\b([A-Za-zÀ-ÿ]{2,})-([A-Z]{2})\b')
 _ATRIB_PF = re.compile(r'\b(pf|policia federal|delegad\w*)\b')
 _ATRIB_VERBO = re.compile(
     r'\b(diz|disse|dizem|afirma|afirmou|afirmam|aponta|apontam|apontou|'
-    r'informa|informou|informam|ve|veem|segundo|conforme|indicios)\b'
+    r'informa|informou|informam|notici\w*|relat(?:a|am|ou|aram)|ve|veem|segundo|conforme|indicios|supost\w*)\b'
 )
 _ACUSACAO_FRASE = re.compile(r'\b(acus\w*|denunci\w*|conden\w*|reus?|indiciad\w*|processad\w*|sentenc\w*)\b')
 _ADJETIVO = re.compile(
@@ -204,9 +204,19 @@ _MARCA_IMPACTO = re.compile(r'\b(pode|podem|hipotese|eventual|possibilidade)\b')
 _EFEITO = re.compile(r'\b(sente|sentir|afet\w*|pression\w*|efeito|impacto|reage|reagir|reacao|caminho)\b')
 _GRAVE = re.compile(r'\b(condenad[oa]s?|culpad[oa]s?|propinas?|corrup\w*)\b')
 _ATRIB_GRAVE = re.compile(
-    r'\b(segundo|conforme|diverg\w*|diz|disse|dizem|afirma|afirmou|afirmam|apont\w*|atribui\w*)\b'
+    r'\b(segundo|conforme|diverg\w*|diz|disse|dizem|afirma|afirmou|afirmam|apont\w*|atribui\w*|notici\w*|relat(?:a|am|ou|aram)|supost\w*)\b'
 )
 _CONTRATO_DIV = re.compile(r'\bcontrat')
+_TROCA_FIXA = re.compile(
+    r'\bem troca\b|\bpor causa\b|\bgracas\b|\bbeneficio ao\b|\bcontrapartida\b|\bem retribuicao\b'
+)
+
+
+def _conectivo_troca(n: str) -> bool:
+    """Liga contrato e relatórios por troca ou causa. «a favor» sozinho não entra."""
+    if _TROCA_FIXA.search(n):
+        return True
+    return re.search(r'\bfavor\b', re.sub(r'\ba favor\b', ' ', n)) is not None
 _VALOR_DIV = re.compile(r'\b(?:131|108)\b')
 _PRISAO = re.compile(r'\b(?:pres[oa]s?|prisoes|prisao)\b')
 _DATA_PRISAO = re.compile(r'\b(?:17|18)\s*/\s*11\b')
@@ -221,6 +231,8 @@ def _impacto_sem_marca(n: str) -> bool:
         return False
     if 'segundo' in n and 'inquerito' not in n and not _EFEITO.search(n):
         return False
+    if re.search(r'\bnao (?:opina|nomeia|aponta|indica)\b[^.]*\b(?:inquerito|delitos?)\b', n) and not _EFEITO.search(n):
+        return False
     return True
 
 
@@ -232,7 +244,128 @@ def ausencia_generica(texto: str) -> bool:
     n = _baixo(texto)
     if 'fato citado no titulo' in n:
         return True
+    if 'a base tem registros anteriores' in n:
+        return True
     return 'contexto documentado sobre o fato' in n or 'traz registro sobre o fato' in n
+
+
+_MODAL_PODE = re.compile(r'\b(?:pode|podem|podera|poderao)\b')
+_VERBO_CONCRETO = re.compile(
+    r'\b(?:encaminh\w*|decid\w*|pedi\w*|pede|pedem|pediu|public\w*|vot\w*|aprov\w*|'
+    r'envi\w*|determin\w*|abri\w*|abre|arquiv\w*|apresent\w*|protocol\w*|ofici\w*|'
+    r'complement\w*|rejeit\w*|autoriz\w*|indef\w*|liquid\w*|compr\w*|vend\w*|'
+    r'reduz\w*|aument\w*|cobr\w*|pag\w*|assin\w*|manifest\w*|opin\w*|enquadr\w*|'
+    r'divulg\w*|analis\w*|julg\w*|decret\w*|prend\w*|solicit\w*|requer\w*|conced\w*|'
+    r'recus\w*|sancion\w*|regulament\w*|tribut\w*|cort\w*|estim\w*|calcul\w*|projet\w*|'
+    r'cair|cai|caem|perde\w*|ganh\w*|arrecad\w*|destin\w*|repass\w*|capt\w*|financ\w*|'
+    r'nomeia\w*|apont\w*|indic\w*|ser|sera|forem)\b'
+)
+_ATOR_SIGLA = re.compile(
+    r'\b(?:pf|stf|pgr|brb|fgc|cade|folha|bndes|itau|bradesco|santander|'
+    r'fachin|moraes|toffoli|goldman|febraban|xp|btg)\b'
+)
+_ATOR_CAPA = re.compile(r'\b[A-ZÁÉÍÓÚÂÊÔÃÕÇ][\wÀ-ÿ\'’-]{2,}')
+
+
+def impacto_vago(frase: str) -> bool:
+    """«pode/poderá» sem ator, verbo concreto e objeto. «poderia» não entra."""
+    n = _baixo(frase)
+    pode = _MODAL_PODE.search(n) is not None
+    hipotese = re.search(r'\ba hipotese\b', n) is not None
+    if not pode and not hipotese:
+        return False
+    if re.search(r'\bpode haver\b', n):
+        return True
+    if (
+        re.search(r'\b(?:pode|podem|podera|poderao) gerar\b', n)
+        and re.search(r'repercuss|desgaste|press|ruido|impacto|reflexo', n)
+    ):
+        return True
+    if re.search(r'(?:pode|podem) sentir|sentir efeito|sint\w* o efeito', n):
+        return True
+    if re.search(r'\bo mercado pode\b', n):
+        return True
+    if hipotese and not pode:
+        return False
+    if not _CITA.search(frase):
+        return True
+    verbo = _VERBO_CONCRETO.search(n)
+    ator = _ATOR_SIGLA.search(n) is not None or _ATOR_CAPA.search(frase) is not None
+    if not ator:
+        # «que pode ir a voto» no meio de um fato já quantificado e citado.
+        # «Pode haver tensão» e «pode gerar repercussão» já caíram acima.
+        sem_cita = re.sub(r'\[\d{1,3}\]', ' ', frase)
+        subordinada = re.search(r'\b(?:que|se|quando|caso)\s+(?:pode|podem|podera|poderao)\b', n) is not None
+        tem_valor = re.search(r'R\$|\d|%|\b(?:milh|bilh)\w*\b', sem_cita, re.I) is not None
+        if not (subordinada and tem_valor and verbo):
+            return True
+    if not verbo:
+        return True
+    depois = n[verbo.end():]
+    if not re.search(r'[a-z]{3,}|\d', depois):
+        return True
+    return False
+
+
+def problemas_impacto(texto: str) -> list[str]:
+    for frase in _sentencas_pt(texto):
+        if impacto_vago(frase):
+            return ['impacto_vago']
+    return []
+
+
+def segunda_frase_meta(texto: str) -> bool:
+    """A 2ª frase que só comenta a atribuição, sem o fato que tem fonte."""
+    frases = _sentencas_pt(texto)
+    if len(frases) < 2:
+        return False
+    n = _baixo(frases[1])
+    return 'a atribuicao e' in n or 'nao esta assentad' in n
+
+
+def nomes_da_lacuna(frase: str) -> list[str] | None:
+    n = _baixo(frase).strip().rstrip('.')
+    m = re.match(r'^a base nao traz registro sobre (.+)$', n)
+    if not m:
+        return None
+    corpo = re.sub(r'\bnem sobre\b', ',', m.group(1))
+    corpo = re.sub(r'\bnem\b', ',', corpo)
+    nomes = [p.strip() for p in corpo.split(',') if p.strip()]
+    if not 1 <= len(nomes) <= 3:
+        return None
+    if any(re.search(r'\bfato\b|\btitulo\b', nome) for nome in nomes):
+        return None
+    return nomes
+
+
+def problemas_lacuna(texto: str, corpus: str) -> list[str]:
+    base = _baixo(corpus)
+    saida: list[str] = []
+    vezes = 0
+    for frase in _sentencas_pt(texto):
+        nomes = nomes_da_lacuna(frase)
+        if not nomes:
+            continue
+        vezes += 1
+        if vezes > 1:
+            saida.append('lacuna_repetida')
+            continue
+        fora = [nome for nome in nomes if nome not in base]
+        if fora:
+            saida.append('lacuna_fora_do_item')
+    return saida
+
+
+_LIMITE_DESCARTADO = re.compile(r'edital nao informa a data de inicio|sem data de inicio nem de fim')
+
+
+def problemas_limite_nao_usado(texto: str, corpus: str) -> list[str]:
+    if _LIMITE_DESCARTADO.search(_baixo(corpus)):
+        return []
+    for frase in _sentencas_pt(texto):
+        if _LIMITE_DESCARTADO.search(_baixo(frase)):
+            return ['limite_nao_usado']
+    return []
 
 
 def _norm_cmp(texto: str) -> str:
@@ -309,12 +442,13 @@ def problemas_atribuicao(texto: str, insumo: dict[str, Any] | None = None) -> li
         atrib = bool(_ATRIB_PF.search(n) and _ATRIB_VERBO.search(n) and cita)
         if not acus and not atrib:
             saida.append('crime_como_fato')
+    saida.extend(problemas_impacto(texto))
     aviso = _baixo(str((insumo or {}).get('aviso') or ''))
     if aviso.startswith('base_sem_cobertura:'):
         for frase in _sentencas_pt(texto):
             n = _baixo(frase)
             cita = _CITA.search(frase) is not None
-            if _impacto_sem_marca(_sem_falso_crime(n, cita)):
+            if _impacto_sem_marca(n):
                 saida.append('impacto_sem_marca')
                 break
         if 'banco master' in aviso and 'nao tem cobertura do banco master' not in baixo:
@@ -348,6 +482,8 @@ def problemas_atribuicao(texto: str, insumo: dict[str, Any] | None = None) -> li
             relator = bool(_RELATOR.search(n))
             if (contrato or prisao or relator) and not ressalva:
                 saida.append('divergencia_sem_marca')
+            if 'contrat' in n and 'relatorio' in n and _conectivo_troca(n):
+                saida.append('troca')
     uniq: list[str] = []
     for item in saida:
         if item not in uniq:
@@ -411,7 +547,9 @@ def _numeros_data(texto: str) -> set[str]:
 
 
 def _numeros_ok(texto: str, corpus: str) -> bool:
-    return set(numeros(texto)) <= set(numeros(corpus)) | _numeros_data(corpus)
+    """[n] é índice de fonte, não número do fato. O lint TS tira a citação antes do R8."""
+    sem_cita = re.sub(r'\[\d{1,3}\]', ' ', texto)
+    return set(numeros(sem_cita)) <= set(numeros(corpus)) | _numeros_data(corpus)
 
 
 def relevantes(item: dict[str, Any]) -> list[dict[str, Any]]:
@@ -528,12 +666,17 @@ def insumo_de(item: dict[str, Any]) -> dict[str, Any]:
             {
                 'editor': f.get('editor') or '',
                 'i': i + 1,
-                'titulo': limpar_titulo_fonte(f.get('titulo') or ''),
+                'titulo': (
+                    str(f.get('rotulo')).strip()
+                    if isinstance(f.get('rotulo'), str) and str(f.get('rotulo')).strip()
+                    else limpar_titulo_fonte(f.get('titulo') or '')
+                ),
             }
             for i, f in enumerate(fontes)
         ],
         'id': item.get('id') or '',
         'ligacoes': ligacoes,
+        'relacionadas': item.get('relacionadas') if isinstance(item.get('relacionadas'), list) else [],
         'resumo': item.get('resumo') or '',
         'titulo_pt': item.get('titulo_pt') or item.get('titulo') or '',
         'trechos': _trechos(str(item.get('resumo') or '')),
@@ -553,6 +696,8 @@ def insumo_de(item: dict[str, Any]) -> dict[str, Any]:
         insumo['fatos'] = item.get('fatos')
     if item.get('tema'):
         insumo['tema'] = item.get('tema')
+    if item.get('_curto') is True:
+        insumo['_curto'] = True
     return insumo
 
 
@@ -562,11 +707,13 @@ def _com_contexto(insumo: dict[str, Any]) -> bool:
 
 
 def teto_redacao(insumo: dict[str, Any]) -> int:
-    """O Caso Master com pesquisa cabe em 1900 caracteres. Os demais ficam em 2400."""
+    """O Caso Master com pesquisa cabe em 2400 caracteres. Os demais ficam em 2400."""
     return LIMITE_REDACAO_MASTER if _com_contexto(insumo) else LIMITE_REDACAO
 
 
 def _faixa_palavras(insumo: dict[str, Any]) -> tuple[int, int]:
+    if insumo.get('_curto') is True:
+        return 15, 120
     if not insumo.get('brasileiro'):
         return 70, 130
     if _com_contexto(insumo):
@@ -699,6 +846,8 @@ def problemas_enchimento(texto: str, insumo: dict[str, Any]) -> list[str]:
         return []
     if str(insumo.get('id') or '').startswith('x_'):
         return []
+    if insumo.get('_curto') is True:
+        return ['curto'] if len(_paragrafos(texto)) >= 2 else []
     blocos = _paragrafos(texto)
     if len(blocos) < 2:
         return []
@@ -742,6 +891,11 @@ def validar_redacao(texto: str, insumo: dict[str, Any]) -> bool:
     brasileiro = bool(insumo.get('brasileiro'))
     if eco_veiculo(limpo) or resumo_copia_titulo(limpo, titulo, brasileiro) or ausencia_generica(limpo):
         return False
+    if segunda_frase_meta(limpo):
+        return False
+    corpus = _corpus(insumo)
+    if problemas_lacuna(limpo, corpus) or problemas_limite_nao_usado(limpo, corpus):
+        return False
     piso, teto = _faixa_palavras(insumo)
     if not piso <= len(palavras) <= teto:
         return False
@@ -754,7 +908,10 @@ def validar_redacao(texto: str, insumo: dict[str, Any]) -> bool:
     blocos = _paragrafos(limpo)
     if not blocos or any(not _bloco_citado(bloco) for bloco in blocos):
         return False
-    if brasileiro and len(blocos) < 2:
+    if insumo.get('_curto') is True:
+        if len(blocos) != 1:
+            return False
+    elif brasileiro and len(blocos) < 2:
         return False
     corpus = _corpus(insumo)
     if frase_feita(limpo) or proibido(limpo, corpus) or any(frase_base_item(f) for f in _sentencas_pt(limpo)):
@@ -845,6 +1002,8 @@ def validar_dia(bloco: Any, corpus: str, foco: str = '') -> dict[str, str] | Non
         return None
     if _ignora_prioritario(tese, pergunta, foco):
         return None
+    if segunda_frase_meta(tese):
+        return None
     return {'pergunta': pergunta, 'tese': tese}
 
 
@@ -889,6 +1048,10 @@ def dica_motivos(motivos: list[str]) -> str:
             partes.append('não afirme morte, violência ou crime sem acusação ou condenação e [n] na mesma frase')
         elif regra == 'R5':
             partes.append('reescreva em português, sem frase em inglês')
+        elif regra == 'R9' and trecho.strip() == 'troca':
+            partes.append('não ligue o contrato aos relatórios nem sugira troca')
+        elif regra == 'R9' and 'impacto_vago' in baixo:
+            partes.append('nomeie quem faz o quê, ou corte')
         elif regra == 'R9' and ('manchete' in baixo or 'informou' in baixo or 'fato citado' in baixo):
             partes.append('reescreva o resumo em palavras próprias, sem copiar a manchete e sem «informou:»; nomeie o ator se a base não tiver registro')
         elif regra == 'R9':
@@ -897,8 +1060,8 @@ def dica_motivos(motivos: list[str]) -> str:
             partes.append('marque a hipótese como não comprovada, com [n]')
         elif regra == 'R1':
             partes.append('não escreva mando nem controle')
-        elif regra == 'R4' and trecho.strip() == '1900':
-            partes.append('encurte para até 1700 caracteres sem perder datas, fontes e divergências')
+        elif regra == 'R4' and trecho.strip() == '2400':
+            partes.append('encurte para até 2200 caracteres sem perder datas, fontes e divergências')
         elif regra == 'R4' and 'fato' in baixo:
             partes.append('a tese precisa de pelo menos dois fatos concretos do dia')
         elif regra == 'R4' and 'reacao' in baixo:
@@ -952,7 +1115,7 @@ def prompt_redacao(
         'Escreva em português do Brasil a prosa investigativa sóbria do Radar, no estilo do chat v3.\n'
         'Para cada item: 70 a 120 palavras, só fatos do insumo, frases afirmativas, personagem e fato primeiro. '
         'Item com aviso base_sem_cobertura pode ir até 200 palavras, para caber o resumo, a linha da base e os impactos. '
-        'Item do Caso Master com contexto_pesquisa pode ir até 1700 caracteres.\n'
+        'Item do Caso Master com contexto_pesquisa pode ir até 2200 caracteres.\n'
         'Não cite a manchete entre «» e não copie o sufixo « - Veículo» nem « — Veículo». Parafraseie o fato.\n'
         'O contexto da base cabe em 1 ou 2 frases narrativas, com sujeito explícito, '
         'os nomes de personagens que estão no insumo e o período. '
@@ -973,6 +1136,17 @@ def prompt_redacao(
         'O campo analise tem 2 a 4 frases. Cada frase traz informação nova: ator com ligação documentada, '
         'número ou data, movimento de posição, dinheiro ou controle, ou a limitação específica. '
         'Não repita o resumo nem troque só a ordem de sujeito e objeto. '
+        'O insumo pode trazer relacionadas, notícias do mesmo dia e do mesmo tema. Cite o fato com [i] da fonte. '
+        'No item de CSLL, diga quem perde e quanto, só com o que está no insumo ou nas relacionadas: '
+        'BTG: Itaú até 4%, Santander 2%, Bradesco 1%; Goldman: até R$ 8,3 bi em 2027, segundo o InfoMoney; '
+        'Febraban preocupada com o custo do crédito; XP vê efeito administrável. '
+        'Ligue ao ajuste fiscal só se a fonte disser, por exemplo «segundo o g1, o pacote prevê o aumento da tributação para bancos», com [i]. '
+        '«Quem ganha»: só se a fonte disser. Se não disser, não invente. '
+        'Pode dizer que a arrecadação é o objetivo do pacote só se a fonte disser.\n'
+        'Item com _curto true, como Cade/CSN quando a fonte não traz preço ou valor: '
+        '2 frases de resumo e 1 linha «A base não traz registro sobre CSN, Steinbruch nem Huaxin», '
+        'só com os nomes que se aplicam, tudo no campo resumo, em um parágrafo. Deixe analise vazia. '
+        'Se uma relacionada trouxer o valor do negócio, o item deixa de ser curto e o valor entra atribuído à fonte, com [i].\n'
         'Não descreva papéis óbvios, como quem é o órgão, o ativo ou a compradora, nem quem recebe e quem aprova. '
         'Não fale do próprio insumo nem do formato: retrato, imagem, ou ligação que vai de um nome a outro. '
         'Não use trecho do insumo que termina em reticências, nem anúncio de deputado ou senador sem o objeto. '
@@ -1011,18 +1185,36 @@ def prompt_redacao(
         'Fato cuja fonte principal é STF ou BRB sai direto, com [i]. '
         'Fato só de imprensa leva «segundo a Folha», «segundo o G1», «segundo O Globo» ou «segundo a CNN Brasil». '
         'O que a coleta do dia já registrou entra só pelas fontes numeradas do insumo, cada fato com [i].\n'
-        '(c) Outro parágrafo, sem o rótulo O QUE MUDA. Cada impacto é possibilidade, com «pode» ou '
-        '«a hipótese, não comprovada, é que…»: '
-        'Fachin pode encaminhar à PGR, que decide se pede inquérito; '
-        'o foro pode ser o do STF, e a lei orgânica da magistratura, como a PF enquadrou, segundo a Folha; '
-        'pode haver tensão entre a PF e a direção da PF e o STF; '
-        'o mercado pode sentir efeito no FGC e nos fundos de previdência dos entes, só com os fatos do fundo. '
+        'A segunda frase da abertura não é «A atribuição é da PF e não está assentada como fato». '
+        'Se relatorios_sigilosos disser que os relatórios são sigilosos e a Folha disser que a PF não opina '
+        'sobre delitos nem sobre abertura de inquérito, a segunda frase é: '
+        '«São relatórios sigilosos, conhecidos pela imprensa; segundo a Folha, a PF não opina sobre delitos '
+        'nem sobre abertura de inquérito [1].» '
+        'Não escreva «nenhum inquérito foi pedido» nem «nada foi provado» sem fonte. '
+        'Use «Indícios não são prova nem acusação formal» só se esses fatos com fonte não couberem.\n'
+        '(c) Outro parágrafo, sem o rótulo O QUE MUDA. Impactos só como possibilidade concreta, no máximo 2. '
+        'Toda frase com «pode», «poderá» ou «a hipótese é» precisa de ator nomeado, verbo de ação concreto, objeto e [i]. '
+        'Exemplo que passa: «Fachin pode encaminhar o material à PGR, que decide se pede inquérito [i].» '
+        'Reprovado: nomeie quem faz o quê, ou corte. '
+        'Não escreva «Pode haver tensão entre a PF, a direção da PF e o STF», '
+        '«O mercado pode sentir efeito no FGC», «pode gerar repercussão», «desgaste», «pressão» ou «ruído», '
+        'nem «pode haver impacto» ou «reflexo». '
         'Sem insinuação, sem adjetivo, sem qualificar delito e sem afirmar relação entre ministro e crime. '
         'Mercado ou FGC só se o insumo trouxer o fato. Se não trouxer, não mencione.\n'
         '(d) divergencias_nao_resolvidas não são fato assentado. '
-        'Data da prisão de Vorcaro (17/11 ou 18/11), valor do contrato (R$ 131 milhões ou R$ 108 milhões) '
-        'e status de relator de Mendonça (relator ou relator afastado): ou ficam de fora, '
-        'ou entram com «as fontes divergem», as duas versões e [i].\n'
+        'Data da prisão de Vorcaro (17/11 ou 18/11) e status de relator de Mendonça '
+        '(relator ou relator afastado): ou ficam de fora, ou entram com «as fontes divergem», as duas versões e [i]. '
+        'Se valor_contrato_resolvido estiver no insumo, R$ 131 milhões e R$ 108 milhões são o bruto e o líquido '
+        'do mesmo contrato; isso deixa de ser divergência. As outras divergências permanecem. '
+        'Cite o contrato só como atribuição: «segundo a íntegra publicada pelo Poder360» e '
+        '«a imprensa identifica o escritório como o da mulher do ministro Alexandre de Moraes». '
+        'Diga que o contrato é de prestação de serviços e que o escritório nega irregularidades (Folha, 11/09/2026). '
+        'Nunca como registro da base e nunca como provado. '
+        'A frase do contrato fica separada dos relatórios, sem «por isso», «em troca», «ao mesmo tempo que», '
+        '«por causa», «graças», «benefício ao», «contrapartida» ou «em retribuição». '
+        'Não sugira troca de favores nem ligue o contrato aos relatórios. '
+        'Se o campo não estiver, o valor (R$ 131 milhões ou R$ 108 milhões) segue como divergência, '
+        'com as duas versões e [i].\n'
         '(e) Toda frase factual leva [i]. O que está em atribuido_pela_imprensa sai como atribuição à fonte, '
         'nunca como fato do Radar. Se relatorios_sigilosos disser que os relatórios são sigilosos, diga isso com [i].\n'
         'Sem inglês fora de nome próprio de organização, pessoa, lugar, programa ou documento presente no insumo. '
@@ -1067,6 +1259,11 @@ def prompt_dia(fatos: list[dict[str, Any]], dica: str = '') -> str:
         'Se houver item prioritário (aviso base_sem_cobertura, contexto_pesquisa ou id que começa por x_), '
         'a tese e a pergunta saem dele, não de outro item. '
         'A tese traz o fato central com atribuição à PF, sem afirmar crime. '
+        'A segunda frase, se houver, não é meta-comentário («a atribuição é da PF», «não está assentada»). '
+        'Se o insumo tiver relatórios sigilosos e a Folha disser que a PF não opina sobre delitos nem sobre abertura de inquérito, '
+        'a segunda frase é: «São relatórios sigilosos, conhecidos pela imprensa; segundo a Folha, a PF não opina sobre delitos nem sobre abertura de inquérito [1].» '
+        'Não escreva «nenhum inquérito foi pedido» nem «nada foi provado» sem fonte no insumo. '
+        'Use «Indícios não são prova nem acusação formal» só se o fato com fonte não couber. '
         'A pergunta diz quem e qual documento ou decisão. '
         'Exemplo, se o insumo tiver esses nomes: Que trechos dos relatórios da PF sobre Moraes, Toffoli e Nunes Marques '
         'o STF tornará públicos, e o que Fachin e a PGR decidirão sobre pedir inquérito? '
@@ -1219,6 +1416,10 @@ def _forma_extra_ok(texto: str, insumo: dict[str, Any]) -> bool:
     piso, teto = _faixa_palavras(insumo)
     if not piso <= len(palavras) <= teto:
         return False
+    if problemas_lacuna(texto, _corpus(insumo)) or problemas_limite_nao_usado(texto, _corpus(insumo)):
+        return False
+    if insumo.get('_curto') is True:
+        return len(_paragrafos(texto)) == 1 and not problemas_enchimento(texto, insumo)
     if len(_paragrafos(texto)) < 2:
         return False
     return not problemas_enchimento(texto, insumo)
@@ -1278,8 +1479,11 @@ def separar_paragrafo_unico(texto: str) -> str:
     return primeira.rstrip() + '\n\n' + resto
 
 
-def montar_redacao_modelo(row: dict[str, Any], brasileiro: bool) -> str | None:
-    """Junta resumo e analise. Um parágrafo só, no item BR, parte na metade."""
+def montar_redacao_modelo(row: dict[str, Any], brasileiro: bool, curto: bool = False) -> str | None:
+    """Junta resumo e analise. Um parágrafo só, no item BR, parte na metade.
+
+    O item curto publica um parágrafo: as duas frases e a linha da base ficam juntas.
+    """
     def campo(valor: Any) -> str:
         return valor.strip() if isinstance(valor, str) else ''
 
@@ -1287,14 +1491,14 @@ def montar_redacao_modelo(row: dict[str, Any], brasileiro: bool) -> str | None:
     analise = campo(row.get('analise'))
     redacao = campo(row.get('redacao'))
     if resumo and analise:
-        texto = resumo + '\n\n' + analise
+        texto = (resumo + ' ' + analise) if curto else (resumo + '\n\n' + analise)
     elif redacao:
         texto = redacao
     elif resumo or analise:
         texto = resumo or analise
     else:
         return None
-    if brasileiro:
+    if brasileiro and not curto:
         texto = separar_paragrafo_unico(texto)
     return texto
 
@@ -1362,7 +1566,7 @@ def _chamar_lote(lote: list[dict[str, Any]], doc: dict[str, Any]) -> dict[str, s
             ins_row = next((ins for ins in pendentes if ins['id'] == row['id']), None)
             if ins_row is None:
                 continue
-            montada = montar_redacao_modelo(row, bool(ins_row.get('brasileiro')))
+            montada = montar_redacao_modelo(row, bool(ins_row.get('brasileiro')), ins_row.get('_curto') is True)
             if montada:
                 por_id[row['id']] = montada
         candidatos: dict[str, str] = {}
@@ -1396,7 +1600,9 @@ def _chamar_lote(lote: list[dict[str, Any]], doc: dict[str, Any]) -> dict[str, s
                     _log_rejeitado(ins['id'], ['local'], bool(limpo) and _forma_extra_ok(limpo, ins), limpo)
                     ultimos[ins['id']] = ['local']
                     dica_local = 'reescreva dentro do insumo, com citação válida'
-                    if ins.get('brasileiro') and limpo and len(_paragrafos(limpo)) < 2:
+                    if ins.get('_curto') is True:
+                        dica_local = 'mantenha um parágrafo: duas frases do fato e a linha da base sobre o ator nomeado, sem análise'
+                    elif ins.get('brasileiro') and limpo and len(_paragrafos(limpo)) < 2:
                         dica_local = 'devolva os campos resumo e analise, ou dois parágrafos com uma linha em branco'
                     seguir(ins, red, dica_local, ainda, novas)
             pendentes = ainda
@@ -1424,7 +1630,9 @@ def _chamar_lote(lote: list[dict[str, Any]], doc: dict[str, Any]) -> dict[str, s
                 ultimos[ins['id']] = mot_txt
                 if isinstance(red, str) and red:
                     textos[ins['id']] = red
-                if ins.get('brasileiro') and isinstance(red, str) and len(_paragrafos(red)) < 2:
+                if ins.get('_curto') is True and isinstance(red, str) and len(_paragrafos(red)) != 1:
+                    dica = 'mantenha um parágrafo: duas frases do fato e a linha da base sobre o ator nomeado, sem análise'
+                elif ins.get('brasileiro') and isinstance(red, str) and len(_paragrafos(red)) < 2:
                     dica = 'devolva os campos resumo e analise, ou dois parágrafos com uma linha em branco'
                 else:
                     dica = dica_motivos([m for m in motivos if isinstance(m, str)]) or 'reescreva dentro do insumo'
@@ -1432,7 +1640,7 @@ def _chamar_lote(lote: list[dict[str, Any]], doc: dict[str, Any]) -> dict[str, s
         pendentes = ainda
         dicas_item = novas
     for ins in list(pendentes):
-        if ultimos.get(ins['id']) == ['R4:1900'] and textos.get(ins['id']):
+        if ultimos.get(ins['id']) == ['R4:2400'] and textos.get(ins['id']):
             curto = _encurtar(ins, textos[ins['id']], doc, aceitos)
             if curto:
                 aceitos[ins['id']] = curto
@@ -1443,12 +1651,12 @@ def _chamar_lote(lote: list[dict[str, Any]], doc: dict[str, Any]) -> dict[str, s
 
 
 def _encurtar(ins: dict[str, Any], texto: str, doc: dict[str, Any], aceitos: dict[str, str]) -> str:
-    """Passo próprio de encurtamento: o rascunho só falhou no teto de 1900 caracteres."""
+    """Passo próprio de encurtamento: o rascunho só falhou no teto de 2400 caracteres."""
     atual = texto
     for _ in range(2):
         pedido = (
             'TAREFA: encurtar\n'
-            'O texto abaixo só falhou por passar de 1900 caracteres. Encurte para no máximo 1500 caracteres, '
+            'O texto abaixo só falhou por passar de 2400 caracteres. Encurte para no máximo 1800 caracteres, '
             'em dois parágrafos separados por uma linha em branco, mantendo as datas, as citações [n], '
             'a atribuição à PF, as divergências entre fontes e as possibilidades marcadas como tal. '
             'Corte repetição e detalhe secundário. Não acrescente fato nem nome. '
@@ -1538,8 +1746,10 @@ def _fatos_de(por_item: dict[str, dict[str, Any]], aceitos: dict[str, str]) -> l
         fatos.append({
             'blob': blob_item(it),
             'brasileiro': bool(it.get('brasileiro')),
+            'contexto_pesquisa': it.get('contexto_pesquisa') if isinstance(it.get('contexto_pesquisa'), dict) else None,
             'entidades': ents,
             'fato': fato_de(it, red),
+            'fatos': it.get('fatos') if isinstance(it.get('fatos'), list) else [],
             'forte': False,
             'id': ident,
             'prioritario': item_prioritario(it),
@@ -1575,6 +1785,8 @@ def _dia_fallback(fatos: list[dict[str, Any]]) -> dict[str, str] | None:
             'titulo_pt': fato.get('titulo_pt') or '',
             'resumo': fato.get('blob') or '',
             'quem': [{'nome': nome} for nome in fato.get('entidades') or [] if isinstance(nome, str)],
+            'fatos': fato.get('fatos') or [],
+            'contexto_pesquisa': fato.get('contexto_pesquisa'),
         }
         return dia_contingencia_prioritario(item)
     return None
