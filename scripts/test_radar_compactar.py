@@ -160,6 +160,58 @@ class CompactarTest(unittest.TestCase):
         self.assertLessEqual(len(limite), 1200)
         self.assertTrue(limite.endswith('.'))
 
+    def test_contexto_base_passa_e_corta(self):
+        doc = fixture()
+        lig = {
+            'afirmacao': 'A entidade ocupou um cargo registrado.',
+            'de': 'Entidade A',
+            'estado': 'historico',
+            'fontes': [{'editor': 'Diário', 'titulo': 'Registro antigo', 'url': 'https://exemplo.test/f'}],
+            'grau': 'documentado',
+            'limite': 'Não fecha o fato.',
+            'para': 'Entidade B',
+            'periodo': '2020',
+            'peso': 1,
+            'tipo': 'cargo',
+            'nota': 'fora',
+        }
+        doc['itens'][0]['contexto_base'] = {
+            'atores': [{'nome': 'Entidade A', 'nos': ['Entidade A'], 'extra': 1}],
+            'ligacoes': [{**lig, 'para': f'Polo {i}'} for i in range(5)],
+            'vazio': ['QI Tech'],
+            'nota': 'fora',
+        }
+        item = compactar(doc)['itens'][0]
+        ctx = item['contexto_base']
+        self.assertEqual(len(ctx['ligacoes']), 4)
+        self.assertEqual(ctx['vazio'], ['QI Tech'])
+        self.assertNotIn('nota', ctx)
+        self.assertNotIn('extra', ctx['atores'][0])
+        self.assertNotIn('nota', ctx['ligacoes'][0])
+
+    def test_contexto_pesquisa_passa_corta_e_casa_url(self):
+        doc = fixture()
+        doc['itens'][0]['contexto_pesquisa'] = {
+            'origem': 'nao vai',
+            'linha_do_tempo': [{
+                'data': '28/03/2025',
+                'fato': 'O BRB pediu a compra. ' + ('detalhe ' * 80),
+                'fonte': 'BRB',
+                'url_fonte_principal': 'https://exemplo.test/n1',
+            }],
+            'atribuido_pela_imprensa': ['Segundo a Folha, há um contrato.'],
+            'divergencias_nao_resolvidas': ['As fontes divergem sobre o valor.'],
+            'relatorios_sigilosos': 'Os relatórios são sigilosos.',
+        }
+        item = compactar(doc)['itens'][0]
+        ctx = item['contexto_pesquisa']
+        self.assertEqual(ctx['linha_do_tempo'][0]['fonte_i'], 1)
+        self.assertLessEqual(len(ctx['linha_do_tempo'][0]['fato']), 400)
+        self.assertNotIn('origem', ctx)
+        self.assertEqual(ctx['relatorios_sigilosos'], 'Os relatórios são sigilosos.')
+        sem = fixture()
+        self.assertNotIn('contexto_pesquisa', compactar(sem)['itens'][0])
+
     def test_json_real(self):
         if not REAL.is_file():
             self.skipTest('in/radar-2026-12-08.json ausente')
