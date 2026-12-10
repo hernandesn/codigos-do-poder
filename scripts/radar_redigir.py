@@ -190,7 +190,7 @@ _PARTIDO_UF = re.compile(r'\b([A-Za-zÀ-ÿ]{2,})-([A-Z]{2})\b')
 _ATRIB_PF = re.compile(r'\b(pf|policia federal|delegad\w*)\b')
 _ATRIB_VERBO = re.compile(
     r'\b(diz|disse|dizem|afirma|afirmou|afirmam|aponta|apontam|apontou|'
-    r'informa|informou|informam|notici\w*|relat(?:a|am|ou|aram)|ve|veem|segundo|conforme|indicios|supost\w*)\b'
+    r'informa|informou|informam|notici(?:ou|aram|am|a\b)|relat(?:a|am|ou|aram)|ve|veem|segundo|conforme|indicios)\b'
 )
 _ACUSACAO_FRASE = re.compile(r'\b(acus\w*|denunci\w*|conden\w*|reus?|indiciad\w*|processad\w*|sentenc\w*)\b')
 _ADJETIVO = re.compile(
@@ -204,7 +204,7 @@ _MARCA_IMPACTO = re.compile(r'\b(pode|podem|hipotese|eventual|possibilidade)\b')
 _EFEITO = re.compile(r'\b(sente|sentir|afet\w*|pression\w*|efeito|impacto|reage|reagir|reacao|caminho)\b')
 _GRAVE = re.compile(r'\b(condenad[oa]s?|culpad[oa]s?|propinas?|corrup\w*)\b')
 _ATRIB_GRAVE = re.compile(
-    r'\b(segundo|conforme|diverg\w*|diz|disse|dizem|afirma|afirmou|afirmam|apont\w*|atribui\w*|notici\w*|relat(?:a|am|ou|aram)|supost\w*)\b'
+    r'\b(segundo|conforme|diverg\w*|diz|disse|dizem|afirma|afirmou|afirmam|apont\w*|atribui\w*|notici(?:ou|aram|am|a\b)|relat(?:a|am|ou|aram))\b'
 )
 _CONTRATO_DIV = re.compile(r'\bcontrat')
 _TROCA_FIXA = re.compile(
@@ -439,7 +439,7 @@ def problemas_atribuicao(texto: str, insumo: dict[str, Any] | None = None) -> li
         if not _CRIME_FATO.search(base):
             continue
         acus = bool(_ACUSACAO_FRASE.search(n) and cita)
-        atrib = bool(_ATRIB_PF.search(n) and _ATRIB_VERBO.search(n) and cita)
+        atrib = bool(_ATRIB_VERBO.search(n) and cita)
         if not acus and not atrib:
             saida.append('crime_como_fato')
     saida.extend(problemas_impacto(texto))
