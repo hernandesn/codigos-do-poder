@@ -539,6 +539,7 @@ def item_de_extra(extra: dict[str, Any]) -> dict[str, Any] | None:
             str(linha.get('veiculo') or ''),
             str(linha.get('titulo') or titulo),
             str(linha.get('link') or ''),
+            str(linha.get('rotulo') or ''),
         )
         nome = str(linha.get('veiculo') or '')[:200]
         if nome and nome != veiculo and nome not in tambem and len(tambem) < 5:
@@ -739,12 +740,12 @@ def segunda_frase_prioritaria(item: dict[str, Any]) -> str:
     if sigilo and opina:
         return (
             'São relatórios sigilosos, conhecidos pela imprensa; segundo a Folha, '
-            'a PF não opina sobre delitos nem sobre abertura de inquérito [1].'
+            'a PF não opina sobre delitos nem sobre abertura de inquérito.'
         )
     if sigilo:
         return 'São relatórios sigilosos, conhecidos pela imprensa.'
     if opina:
-        return 'Segundo a Folha, a PF não opina sobre delitos nem sobre abertura de inquérito [1].'
+        return 'Segundo a Folha, a PF não opina sobre delitos nem sobre abertura de inquérito.'
     return 'Indícios não são prova nem acusação formal.'
 
 
