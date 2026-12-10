@@ -13,7 +13,10 @@ from radar_idioma import resultado_parece_ingles
 from radar_redigir import (
     _chamar_lote,
     dica_motivos,
+    nomes_da_lacuna,
     problemas_enchimento,
+    problemas_lacuna,
+    problemas_limite_nao_usado,
     _confirmar_reuso,
     _corpus,
     _fatos_de,
@@ -24,8 +27,11 @@ from radar_redigir import (
     insumo_de,
     montar_redacao_modelo,
     partido_uf_no_corpus,
+    ausencia_generica,
+    impacto_vago,
     problemas_atribuicao,
     prompt_dia,
+    segunda_frase_meta,
     prompt_redacao,
     proibido,
     redigir,
@@ -727,7 +733,7 @@ _BOM_MASTER = (
     'O Valor registrou o projeto de venda do BRB [4]. '
     'O ministro da Justiça falou da ordem de Fachin para complementar os relatórios [5]. '
     'O caminho pode ir de Fachin à PGR e, a hipótese, não comprovada, é que haja pedido de inquérito no foro do STF [1]. '
-    'Pode haver tensão entre a PF e a direção da PF [1].'
+    'Fachin pode encaminhar o material à PGR, que decide se pede inquérito [1].'
 )
 
 
@@ -904,10 +910,7 @@ _BOM_CTX = (
     'O STF noticiou a prisão na fase 4 [7]. '
     'Fachin deu dez dias e o material segue à PGR [10].\n\n'
     'Fachin pode encaminhar o material à PGR, que decide se pede inquérito, e o foro pode ser o do STF [1]. '
-    'A PF enquadrou esse caminho na lei orgânica da magistratura, segundo a Folha [1]. '
-    'Pode haver tensão entre a PF e a direção da PF e o STF [1]. '
-    'O mercado pode sentir efeito sobre o FGC e sobre os fundos de previdência dos entes [9]. '
-    'A hipótese, não comprovada, é que esses fundos sintam o efeito [8].'
+    'A PF enquadrou esse caminho na lei orgânica da magistratura, segundo a Folha [1].'
 )
 
 
@@ -926,11 +929,14 @@ class MasterContextoTest(unittest.TestCase):
         mut = _item_master_ctx()
         mut['contexto_pesquisa']['linha_do_tempo'][0]['fato'] += ' complemento'
         self.assertNotEqual(hash_insumo(mut), hash_insumo(bruto))
-        self.assertEqual(teto_redacao(ins), 1900)
+        self.assertEqual(teto_redacao(ins), 2400)
         self.assertEqual(teto_redacao(insumo_de(_item_master())), 2400)
         texto = prompt_redacao([ins])
-        self.assertIn('1700 caracteres', texto)
-        self.assertNotIn('1900 caracteres', texto)
+        self.assertIn('2200 caracteres', texto)
+        self.assertNotIn('1700 caracteres', texto)
+        self.assertIn('íntegra publicada pelo Poder360', texto)
+        self.assertIn('prestação de serviços', texto)
+        self.assertIn('em troca', texto)
         self.assertIn('28/03/2025', texto)
         self.assertIn('segundo o G1', texto)
         self.assertIn('as fontes divergem', texto)
@@ -940,7 +946,7 @@ class MasterContextoTest(unittest.TestCase):
 
     def test_texto_bom_passa_e_divergencia_ou_impacto_sem_marca_reprova(self):
         ins = insumo_de(_item_master_ctx())
-        self.assertLessEqual(len(_BOM_CTX), 1900)
+        self.assertLessEqual(len(_BOM_CTX), 2400)
         self.assertEqual(problemas_atribuicao(_BOM_CTX, ins), [])
         self.assertTrue(validar_redacao(_BOM_CTX, ins), problemas_atribuicao(_BOM_CTX, ins))
         preso = _troca('Vorcaro foi preso em 17/11 [1].')
@@ -958,10 +964,17 @@ class MasterContextoTest(unittest.TestCase):
             self.assertFalse(validar_redacao(ruim, ins))
         marcado = _troca('As fontes divergem: uma cita o contrato de R$ 131 milhões e outra o de R$ 108 milhões [1].')
         self.assertNotIn('divergencia_sem_marca', problemas_atribuicao(marcado, ins))
-        longo = _BOM_CTX + (' O registro permanece no que a Folha já publicou [1].' * 20)
-        self.assertGreater(len(longo), 1900)
-        self.assertLess(len(longo), 2400)
+        medio = _BOM_CTX + (' documentado' * 80) + ' [1].'
+        longo = _BOM_CTX + (' documentado' * 110) + ' [1].'
+        self.assertGreater(len(medio), 2000)
+        self.assertLess(len(medio), 2400)
+        self.assertTrue(validar_redacao(medio, ins), problemas_atribuicao(medio, ins))
+        self.assertGreater(len(longo), 2400)
         self.assertFalse(validar_redacao(longo, ins))
+        troca = _troca('O contrato entrou em troca dos relatórios da PF [1].')
+        a_favor = _troca('O contrato, a favor de Vorcaro, não cita os relatórios [1].')
+        self.assertIn('troca', problemas_atribuicao(troca, ins))
+        self.assertNotIn('troca', problemas_atribuicao(a_favor, ins))
         self.assertTrue(validar_redacao(_BOM_MASTER, insumo_de(_item_master())))
 
     def test_grok_simulado_aceita_tres_blocos_e_reprova_prisao_contrato_e_impacto(self):
@@ -1049,10 +1062,101 @@ class EnchimentoEDescarteTest(unittest.TestCase):
         )
         self.assertEqual(problemas_enchimento(boa, ins), [])
 
-    def test_dica_encurta_master_para_1700(self):
+    def test_impacto_vago_reprova_as_frases_reais_e_deixa_passar_a_concreta(self):
+        ruins = [
+            'Pode haver tensão entre a PF, a direção da PF e o STF [1].',
+            'O mercado pode sentir efeito no FGC e nos fundos [9].',
+            'O anúncio pode gerar repercussão no mercado [1].',
+            'O caso pode gerar desgaste na corte [1].',
+            'A nota pode gerar pressão sobre o ministro [1].',
+            'O fato pode gerar ruído político [1].',
+            'Pode haver impacto no crédito [1].',
+            'Pode haver reflexo nos fundos [1].',
+            'A hipótese, não comprovada, é que esses fundos sintam o efeito [8].',
+        ]
+        for frase in ruins:
+            self.assertTrue(impacto_vago(frase), frase)
+            self.assertIn('impacto_vago', problemas_atribuicao(frase, insumo_de(_item_master_ctx())))
+        boas = [
+            'Fachin pode encaminhar o material à PGR, que decide se pede inquérito [1].',
+            'O corte poderia reduzir o lucro do Itaú em até 4% [1].',
+            'A hipótese, não comprovada, é que a Entidade Alfa atuou em 2020 [1].',
+        ]
+        for frase in boas:
+            self.assertFalse(impacto_vago(frase), frase)
         self.assertEqual(
-            dica_motivos(['R4:1900']),
-            'encurte para até 1700 caracteres sem perder datas, fontes e divergências',
+            dica_motivos(['R9:impacto_vago']),
+            'nomeie quem faz o quê, ou corte',
+        )
+        texto = prompt_redacao([insumo_de(_item_master_ctx())])
+        self.assertIn('no máximo 2', texto)
+        self.assertIn('nomeie quem faz o quê, ou corte', texto)
+        self.assertIn('São relatórios sigilosos, conhecidos pela imprensa', texto)
+        dia = prompt_dia([{'forte': True, 'id': 'x', 'titulo_pt': 'PF'}])
+        self.assertIn('não está assentada', dia)
+        self.assertIn('São relatórios sigilosos, conhecidos pela imprensa', dia)
+
+    def test_lacuna_nomeada_passa_e_generica_ou_repetida_reprova(self):
+        self.assertIsNotNone(nomes_da_lacuna('A base não traz registro sobre QI Tech.'))
+        self.assertEqual(problemas_lacuna('A base não traz registro sobre QI Tech.', 'QI Tech e o BNDES'), [])
+        self.assertEqual(
+            problemas_lacuna('A base não traz registro sobre CSN, Steinbruch nem Huaxin.', 'CSN Steinbruch Huaxin'),
+            [],
+        )
+        self.assertIn('lacuna_repetida', problemas_lacuna(
+            'A base não traz registro sobre QI Tech. A base não traz registro sobre o BNDES.',
+            'QI Tech BNDES',
+        ))
+        self.assertIn('lacuna_fora_do_item', problemas_lacuna('A base não traz registro sobre XPTO.', 'QI Tech'))
+        self.assertTrue(ausencia_generica('A base tem registros anteriores sobre o fato.'))
+        self.assertTrue(ausencia_generica('contexto documentado sobre o fato citado no título'))
+        self.assertEqual(problemas_limite_nao_usado('O edital não informa a data de início do contrato.', 'QI Tech'), ['limite_nao_usado'])
+        self.assertEqual(
+            problemas_limite_nao_usado('O edital não informa a data de início.', 'sem data de início nem de fim'),
+            [],
+        )
+        curto = {
+            'id': 'n0271',
+            'brasileiro': True,
+            '_curto': True,
+            'titulo_pt': 'Cade aprova a venda da CSN',
+            'fontes_item': [{'editor': 'Folha', 'titulo': 'Cade', 'url': 'https://exemplo.test/cade'}],
+            'ligacoes': [],
+            'quem': [{'nome': 'CSN', 'tipo': 'org', 'n_relacoes': 0}],
+        }
+        prosa = (
+            'O Cade aprovou a venda da CSN Cimentos à Huaxin [1]. '
+            'O negócio foi anunciado há um mês [1]. '
+            'A base não traz registro sobre CSN.'
+        )
+        self.assertTrue(validar_redacao(prosa, curto))
+        self.assertEqual(problemas_enchimento(prosa + '\n\nA análise repete o anúncio sem fato novo [1].', curto), ['curto'])
+
+    def test_segunda_frase_meta_reprova_e_a_natural_passa(self):
+        meta = (
+            'A PF diz ver indícios sobre Alexandre de Moraes em relatórios enviados ao STF. '
+            'A atribuição é da PF e não está assentada como fato.'
+        )
+        natural = (
+            'A PF diz ver indícios sobre Alexandre de Moraes em relatórios enviados ao STF. '
+            'São relatórios sigilosos, conhecidos pela imprensa; segundo a Folha, a PF não opina sobre delitos nem sobre abertura de inquérito.'
+        )
+        self.assertTrue(segunda_frase_meta(meta))
+        self.assertFalse(segunda_frase_meta(natural))
+        self.assertIsNone(validar_dia(
+            {'tese': meta, 'pergunta': 'Que documento sobre Moraes a PGR publica?'},
+            'Alexandre de Moraes PF STF relatórios',
+            'Alexandre de Moraes PF',
+        ))
+
+    def test_dica_encurta_master_para_2200(self):
+        self.assertEqual(
+            dica_motivos(['R4:2400']),
+            'encurte para até 2200 caracteres sem perder datas, fontes e divergências',
+        )
+        self.assertEqual(
+            dica_motivos(['R9:troca']),
+            'não ligue o contrato aos relatórios nem sugira troca',
         )
 
     def test_item_derrubado_entra_em_descartes(self):
@@ -1099,7 +1203,8 @@ class FormaRealTest(unittest.TestCase):
             ins = insumo_de(por_id[ident])
             self.assertFalse(_forma_extra_ok(cru, ins), ident)
             if ident == 'x_master_pf_stf_1209':
-                self.assertTrue(_forma_extra_ok(partido, ins), (ident, problemas_atribuicao(partido, ins)))
+                self.assertEqual(problemas_atribuicao(partido, ins), ['impacto_vago'])
+                self.assertFalse(_forma_extra_ok(partido, ins))
             else:
                 self.assertTrue(problemas_enchimento(partido, ins), ident)
             self.assertTrue(partido_uf_no_corpus(_corpus(ins), 'Republicanos-PB') or ident != 'n0102')
@@ -1110,7 +1215,10 @@ class FormaRealTest(unittest.TestCase):
         tarde = 'Aa aa. Bb bb. Cc cc. Dd dd. Ee cita o registro [1].'
         self.assertEqual(separar_paragrafo_unico(tarde), tarde)
         ins = insumo_de(por_id['x_master_pf_stf_1209'])
-        self.assertEqual(problemas_atribuicao(separar_paragrafo_unico(textos['x_master_pf_stf_1209']), ins), [])
+        self.assertEqual(
+            problemas_atribuicao(separar_paragrafo_unico(textos['x_master_pf_stf_1209']), ins),
+            ['impacto_vago'],
+        )
         self.assertIn('crime_como_fato', problemas_atribuicao('Moraes cometeu crime no caso [1].', ins))
         self.assertIn('delito_qualificado', problemas_atribuicao('A PF prova corrupção no caso [1].', ins))
         self.assertIn('termo_sem_atribuicao', problemas_atribuicao('Os ministros são culpados [1].', ins))
