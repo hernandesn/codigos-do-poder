@@ -41,7 +41,7 @@ def chamar_grok(prompt: str, timeout: int | None = None) -> str:
         cmd = [
             binario,
             '--prompt-file', prompt_path,
-            '--reasoning-effort', 'low',
+            '--reasoning-effort', os.environ.get('RADAR_GROK_EFFORT', 'low'),
             '--output-format', 'plain',
             '--disable-web-search',
             '--no-memory',
