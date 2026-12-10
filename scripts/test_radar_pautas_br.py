@@ -171,8 +171,9 @@ class PautasBrTest(unittest.TestCase):
         item = item_de_extra(extra)
         self.assertIn('não opina', item['resumo'])
         dia = dia_contingencia_prioritario(item)
-        self.assertIn('São relatórios sigilosos, conhecidos pela imprensa', dia['tese'])
-        self.assertIn('não opina sobre delitos nem sobre abertura de inquérito', dia['tese'])
+        # v5.2: a frase «São relatórios sigilosos…» fica só no item 1; a tese do dia não a repete.
+        self.assertNotIn('São relatórios sigilosos', dia['tese'])
+        self.assertIn('A PF diz ver indícios sobre Alexandre de Moraes', dia['tese'])
         self.assertNotIn('assentada', dia['tese'])
         self.assertNotIn('nenhum inquérito foi pedido', dia['tese'])
         self.assertNotIn('nada foi provado', dia['tese'])
