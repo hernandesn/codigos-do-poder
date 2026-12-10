@@ -18,7 +18,7 @@ LIMITE_TITULO_PT = 300
 LIMITE_IDS_NOTA = 40
 LIMITE_MARCOS = 12
 LIMITE_MARCO_DATA = 20
-LIMITE_MARCO_FATO = 400
+LIMITE_MARCO_FATO = 600
 LIMITE_MARCO_FONTE = 120
 LIMITE_ATRIBUICOES = 6
 LIMITE_ATRIBUICAO = 320
@@ -310,22 +310,69 @@ def sanear_contexto_pesquisa(bruto: Any, fontes: list[dict[str, Any]]) -> dict[s
         if linha_txt:
             divergencias.append(linha_txt)
     sigilo = _uma_linha(bruto.get('relatorios_sigilosos'), LIMITE_SIGILO)
-    if not linha and not atribuicoes and not divergencias and not sigilo:
+    valor = _uma_linha(bruto.get('valor_contrato_resolvido'), 600)
+    if not linha and not atribuicoes and not divergencias and not sigilo and not valor:
         return None
-    return {
+    saida = {
         'atribuido_pela_imprensa': atribuicoes,
         'divergencias_nao_resolvidas': divergencias,
         'linha_do_tempo': linha,
         'relatorios_sigilosos': sigilo,
     }
+    if valor:
+        saida['valor_contrato_resolvido'] = valor
+    return saida
 
 
-def _fonte(editor: str, titulo: str, url: str) -> dict[str, str]:
-    return {
+def sanear_rotulo(valor: Any) -> str:
+    """Texto nosso do rótulo: sem HTML e sem URL, no máximo 200 caracteres."""
+    if not isinstance(valor, str):
+        return ''
+    texto = re.sub(r'<[^>]*>', ' ', valor)
+    texto = re.sub(r'&\w+;', ' ', texto)
+    texto = re.sub(r'\s+', ' ', texto).strip()
+    if not texto or re.search(r'https?://', texto, re.I) or '<' in texto or '>' in texto:
+        return ''
+    if len(texto) > 200:
+        corte = texto[:200].rsplit(' ', 1)[0].strip()
+        texto = corte or texto[:200].strip()
+    return texto
+
+
+def _fonte(editor: str, titulo: str, url: str, rotulo: str = '') -> dict[str, str]:
+    fonte = {
         'editor': (editor or '')[:200],
         'titulo': (titulo or 'registro')[:300],
         'url': url,
     }
+    rot = sanear_rotulo(rotulo)
+    if rot:
+        fonte['rotulo'] = rot
+    return fonte
+
+
+def _anexar_fonte(
+    fontes: list[dict[str, str]],
+    vistos: set[str],
+    editor: str,
+    titulo: str,
+    url: str,
+    rotulo: str = '',
+) -> None:
+    href = _href(str(url or ''))
+    if not _url_ok(href):
+        return
+    rot = sanear_rotulo(rotulo)
+    if href in vistos:
+        if rot:
+            for fonte in fontes:
+                if fonte.get('url') == href and not fonte.get('rotulo'):
+                    fonte['rotulo'] = rot
+        return
+    if len(fontes) >= LIMITE_FONTES:
+        return
+    vistos.add(href)
+    fontes.append(_fonte(editor, titulo, href, rot))
 
 
 def item_de_grupo(pauta: Pauta, grupo: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -479,37 +526,52 @@ def item_de_extra(extra: dict[str, Any]) -> dict[str, Any] | None:
         return None
     fatos = [f for f in extra.get('fatos') or [] if isinstance(f, dict)]
     etapas = [e for e in extra.get('etapas_anteriores_na_coleta_do_dia') or [] if isinstance(e, dict)]
-    fontes = [_fonte(veiculo, titulo, link)]
-    vistos = {link}
+    ctx_bruto = extra.get('contexto_pesquisa') if isinstance(extra.get('contexto_pesquisa'), dict) else {}
+    fontes: list[dict[str, str]] = []
+    vistos: set[str] = set()
     tambem = []
+    _anexar_fonte(fontes, vistos, veiculo, titulo, link, str(extra.get('rotulo_fonte') or ''))
     for linha in extra.get('confirmacao') or []:
-        if not isinstance(linha, dict) or len(fontes) >= LIMITE_FONTES:
+        if not isinstance(linha, dict):
             continue
-        url = _href(str(linha.get('link') or ''))
-        if not _url_ok(url) or url in vistos:
-            continue
-        vistos.add(url)
-        fontes.append(_fonte(str(linha.get('veiculo') or ''), str(linha.get('titulo') or titulo), url))
+        _anexar_fonte(
+            fontes, vistos,
+            str(linha.get('veiculo') or ''),
+            str(linha.get('titulo') or titulo),
+            str(linha.get('link') or ''),
+        )
         nome = str(linha.get('veiculo') or '')[:200]
         if nome and nome != veiculo and nome not in tambem and len(tambem) < 5:
             tambem.append(nome)
+    fontes_ctx = [f for f in ctx_bruto.get('fontes') or [] if isinstance(f, dict)]
+    marco_urls = {
+        _norm_url(str(m.get('url_fonte_principal') or ''))
+        for m in ctx_bruto.get('linha_do_tempo') or []
+        if isinstance(m, dict)
+    }
+    marco_urls.discard('')
+
+    def _entrar_ctx(fonte_ctx: dict[str, Any]) -> None:
+        _anexar_fonte(
+            fontes, vistos,
+            str(fonte_ctx.get('veiculo') or ''),
+            str(fonte_ctx.get('titulo') or ''),
+            str(fonte_ctx.get('link') or ''),
+            str(fonte_ctx.get('rotulo') or ''),
+        )
+
+    for fonte_ctx in fontes_ctx:
+        if _norm_url(str(fonte_ctx.get('link') or '')) in marco_urls:
+            _entrar_ctx(fonte_ctx)
+    for fonte_ctx in fontes_ctx:
+        _entrar_ctx(fonte_ctx)
     for etapa in etapas:
-        if len(fontes) >= LIMITE_FONTES:
-            break
-        url = _href(str(etapa.get('link') or ''))
-        if not _url_ok(url) or url in vistos:
-            continue
-        vistos.add(url)
-        fontes.append(_fonte(str(etapa.get('veiculo') or ''), str(etapa.get('titulo') or ''), url))
-    ctx_bruto = extra.get('contexto_pesquisa') if isinstance(extra.get('contexto_pesquisa'), dict) else {}
-    for fonte_ctx in ctx_bruto.get('fontes') or []:
-        if not isinstance(fonte_ctx, dict) or len(fontes) >= LIMITE_FONTES:
-            continue
-        url = _href(str(fonte_ctx.get('link') or ''))
-        if not _url_ok(url) or url in vistos:
-            continue
-        vistos.add(url)
-        fontes.append(_fonte(str(fonte_ctx.get('veiculo') or ''), str(fonte_ctx.get('titulo') or ''), url))
+        _anexar_fonte(
+            fontes, vistos,
+            str(etapa.get('veiculo') or ''),
+            str(etapa.get('titulo') or ''),
+            str(etapa.get('link') or ''),
+        )
     contexto = sanear_contexto_pesquisa(ctx_bruto, fontes) if ctx_bruto else None
     cobertura = extra.get('base_cobertura') if isinstance(extra.get('base_cobertura'), dict) else {}
     aviso = str(cobertura.get('aviso') or '').strip() or 'base_sem_cobertura:Banco Master'
@@ -655,15 +717,48 @@ def blob_item(item: dict[str, Any]) -> str:
     return '\n'.join(partes)
 
 
+def _blob_fatos_item(item: dict[str, Any]) -> str:
+    partes = [blob_item(item)]
+    ctx = item.get('contexto_pesquisa')
+    if isinstance(ctx, dict):
+        partes.append(str(ctx.get('relatorios_sigilosos') or ''))
+        for marco in ctx.get('linha_do_tempo') or []:
+            if isinstance(marco, dict):
+                partes.append(str(marco.get('fato') or ''))
+    for fato in item.get('fatos') or []:
+        if isinstance(fato, dict):
+            partes.append(str(fato.get('texto') or ''))
+    return '\n'.join(partes)
+
+
+def segunda_frase_prioritaria(item: dict[str, Any]) -> str:
+    """2ª frase só com fato que tem fonte no item. Sem meta-comentário de atribuição."""
+    n = _sem_acento_foco(_blob_fatos_item(item).casefold())
+    sigilo = 'sigilos' in n and 'relatorio' in n
+    opina = 'nao opina' in n and ('delito' in n or 'inquerito' in n)
+    if sigilo and opina:
+        return (
+            'São relatórios sigilosos, conhecidos pela imprensa; segundo a Folha, '
+            'a PF não opina sobre delitos nem sobre abertura de inquérito [1].'
+        )
+    if sigilo:
+        return 'São relatórios sigilosos, conhecidos pela imprensa.'
+    if opina:
+        return 'Segundo a Folha, a PF não opina sobre delitos nem sobre abertura de inquérito [1].'
+    return 'Indícios não são prova nem acusação formal.'
+
+
 def dia_contingencia_prioritario(item: dict[str, Any]) -> dict[str, str]:
     """Tese e pergunta do item prioritário: fato atribuído à PF, sem afirmar crime."""
     foco = _sem_acento_foco(blob_item(item).casefold())
+    segunda = segunda_frase_prioritaria(item)
     if 'moraes' in foco and 'toffoli' in foco:
+        primeira = (
+            'A PF diz ver indícios sobre Alexandre de Moraes, Dias Toffoli e Kassio Nunes Marques '
+            'em relatórios enviados ao STF.'
+        )
         return {
-            'tese': (
-                'A PF diz ver indícios sobre Alexandre de Moraes, Dias Toffoli e Kassio Nunes Marques '
-                'em relatórios enviados ao STF. A atribuição é da PF e não está assentada como fato.'
-            ),
+            'tese': f'{primeira} {segunda}'[:400],
             'pergunta': (
                 'Que trechos dos relatórios da PF sobre Moraes, Toffoli e Nunes Marques o STF tornará públicos, '
                 'e o que Fachin e a PGR decidirão sobre pedir inquérito?'
@@ -676,11 +771,9 @@ def dia_contingencia_prioritario(item: dict[str, Any]) -> dict[str, str]:
         if chave and chave not in _GENERICOS_FOCO and len(chave) >= 5:
             quem = str(nome)
             break
+    primeira = f'A PF diz ver indícios sobre {quem} no registro do dia.'
     return {
-        'tese': (
-            f'A PF diz ver indícios sobre {quem} no registro do dia. '
-            'A atribuição é da PF e não está assentada como fato.'
-        )[:400],
+        'tese': f'{primeira} {segunda}'[:400],
         'pergunta': f'Que documento sobre {quem} será tornado público, e qual decisão a PGR anuncia?'[:240],
     }
 
