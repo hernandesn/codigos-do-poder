@@ -110,6 +110,33 @@ const ACUSACAO = re(
     BORDA_DEPOIS,
 )
 
+/** Atribuição à PF na mesma sentença conta como acusação citada. */
+const ATRIB_PF = re(
+  BORDA_ANTES + '(?:pol[ií]cia\\s+federal|pf|delegad\\p{L}*)' + BORDA_DEPOIS,
+)
+const ATRIB_VERBO = re(
+  BORDA_ANTES +
+    '(?:diz(?:em|e)?|afirm\\p{L}*|apont\\p{L}*|inform\\p{L}*|v[eê](?:em)?|segundo|conforme|ind[ií]cios)' +
+    BORDA_DEPOIS,
+)
+const DELITO = re(
+  BORDA_ANTES + '(?:peculato|prevaric\\p{L}*|concuss\\p{L}*|improbidade|corrup\\p{L}*|lavagem)' + BORDA_DEPOIS,
+)
+const CONDENA = re(
+  BORDA_ANTES + '(?:conden\\p{L}*|sentenc\\p{L}*|r[eé]us?)' + BORDA_DEPOIS,
+)
+const GRAVE = re(
+  BORDA_ANTES + '(?:condenad[oa]s?|culpad[oa]s?|propinas?|corrup\\p{L}*)' + BORDA_DEPOIS,
+)
+const ATRIB_GRAVE = re(
+  BORDA_ANTES + '(?:segundo|conforme|diverg\\p{L}*|diz(?:em|e)?|afirm\\p{L}*|apont\\p{L}*|atribui\\p{L}*)' + BORDA_DEPOIS,
+)
+const ADJETIVO = re(
+  BORDA_ANTES +
+    '(?:escandalos[oa]s?|vergonhos[oa]s?|grav[ií]ssim[oa]s?|lament[aá]ve(?:l|is)|s[oó]rdid[oa]s?|nefand[oa]s?|repugnantes?|desonest[oa]s?|absurd[oa]s?)' +
+    BORDA_DEPOIS,
+)
+
 const CITACAO = /\[\d{1,3}\]/
 
 const EXCECAO_COMANDA = 'nada aqui afirma que um ator comanda outro'
@@ -348,10 +375,33 @@ export function lintRadarTexto(texto: string): Violacao[] {
   for (const fraseBruta of sentencas(base)) {
     const frase = fraseBruta.toLowerCase()
     const fraseCru = semAcentos(frase)
-    if (achar(CRIME, frase) < 0 && achar(CRIME, fraseCru) < 0) continue
+    const citado = CITACAO.test(frase) || CITACAO.test(fraseCru)
+    const baseCrime = semFalsoCrime(fraseCru, citado)
+    const delito = achar(DELITO, baseCrime) >= 0
+    const condena = achar(CONDENA, frase) >= 0 || achar(CONDENA, fraseCru) >= 0
+    if (delito && !condena) {
+      violacoes.push({ regra: 'R3', codigo: 'delito_qualificado', trecho: frase.slice(0, 80) })
+    }
+    if (achar(ADJETIVO, frase) >= 0 || achar(ADJETIVO, fraseCru) >= 0) {
+      violacoes.push({ regra: 'R9', codigo: 'adjetivo', trecho: frase.slice(0, 80) })
+    }
+    if (achar(CRIME, baseCrime) < 0) continue
     const acusacao = achar(ACUSACAO, frase) >= 0 || achar(ACUSACAO, fraseCru) >= 0
-    if (acusacao && (CITACAO.test(frase) || CITACAO.test(fraseCru))) continue
-    violacoes.push({ regra: 'R3', codigo: 'crime_sem_acusacao', trecho: frase.slice(0, 80) })
+    const pf = achar(ATRIB_PF, frase) >= 0 || achar(ATRIB_PF, fraseCru) >= 0
+    const verbo = achar(ATRIB_VERBO, frase) >= 0 || achar(ATRIB_VERBO, fraseCru) >= 0
+    if (!(citado && (acusacao || (pf && verbo)))) {
+      violacoes.push({ regra: 'R3', codigo: 'crime_sem_acusacao', trecho: frase.slice(0, 80) })
+    }
+  }
+  for (const fraseBruta of sentencas(base)) {
+    const frase = fraseBruta.toLowerCase()
+    const fraseCru = semAcentos(frase)
+    const citado = CITACAO.test(frase) || CITACAO.test(fraseCru)
+    const grave = achar(GRAVE, frase) >= 0 || achar(GRAVE, fraseCru) >= 0
+    if (!grave) continue
+    const atribuido = achar(ATRIB_GRAVE, frase) >= 0 || achar(ATRIB_GRAVE, fraseCru) >= 0
+    if (citado && atribuido) continue
+    violacoes.push({ regra: 'R3', codigo: 'termo_sem_atribuicao', trecho: frase.slice(0, 80) })
   }
   return violacoes
 }
@@ -480,7 +530,14 @@ function sequenciaEhFraseInglesa(seq: string, frase: string): boolean {
   return ingles * 2 >= ts.length
 }
 
-/** Nomes que o R5 ignora: lista explícita e sequências capitalizadas que não são a frase inteira. */
+/** «Master, Will e Pleno»: nomes capitalizados separados por vírgula ou «e». */
+const ENUM_NOME = /(?:\p{Lu}[\p{L}\p{M}'’.-]*)(?:\s*,\s*\p{Lu}[\p{L}\p{M}'’.-]*)+(?:\s+e\s+\p{Lu}[\p{L}\p{M}'’.-]*)?|\p{Lu}[\p{L}\p{M}'’.-]*\s+e\s+\p{Lu}[\p{L}\p{M}'’.-]*/gu
+
+function tokensCapitalizados(texto: string): string[] {
+  return [...texto.matchAll(/\p{Lu}[\p{L}\p{M}'’.-]*/gu)].map((m) => m[0])
+}
+
+/** Nomes que o R5 ignora: lista explícita, sequências e enumerações capitalizadas. */
 export function nomesPropriosR5(nomes: string[], textos: string[] = []): string[] {
   const vistos = new Set<string>()
   const saida: string[] = []
@@ -497,6 +554,15 @@ export function nomesPropriosR5(nomes: string[], textos: string[] = []): string[
         for (const seq of sequenciasCapitalizadas(frase)) {
           if (sequenciaEhFraseInglesa(seq, frase)) continue
           add(seq)
+          for (const tok of tokensCapitalizados(seq)) {
+            const chave = chavePalavra(tok)
+            if (CARGO.has(chave)) continue
+            if (FUNCAO.has(chave) || chave === 'bank' || chave === 'banks') add(tok)
+          }
+        }
+        ENUM_NOME.lastIndex = 0
+        for (const m of frase.matchAll(ENUM_NOME)) {
+          for (const tok of tokensCapitalizados(m[0])) add(tok)
         }
       }
     }
@@ -651,6 +717,227 @@ export function violacoesRotulo(texto: string): Violacao[] {
   return violacoes
 }
 
+const AUSENCIA_ESPECIFICA = /^a base nao (?:tem contexto documentado|traz registro) sobre\b|^a base nao tem cobertura d/
+const ECO_VEICULO = /\b(?:informou|noticiou|publicou)\s*:/i
+
+function normFrase(frase: string): string {
+  return semAcentos(frase.toLowerCase()).replace(/\s+/g, ' ').trim()
+}
+
+/** «o fato citado no título» e «contexto documentado sobre o fato», sem nome de ator. */
+export function ausenciaGenerica(frase: string): boolean {
+  const n = normFrase(frase)
+  if (/fato citado no titulo/.test(n)) return true
+  if (/(?:contexto documentado|traz registro) sobre o fato\b/.test(n)) return true
+  return false
+}
+
+function normCmp(texto: string): string {
+  return semAcentos(texto.toLowerCase())
+    .replace(/\[\d{1,3}\]/g, ' ')
+    .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/^.{0,80}?\b(?:informou|noticiou|publicou)\s+/u, '')
+    .trim()
+}
+
+function bigramas(texto: string): Map<string, number> {
+  const mapa = new Map<string, number>()
+  const base = ` ${texto} `
+  for (let i = 0; i < base.length - 1; i++) {
+    const g = base.slice(i, i + 2)
+    mapa.set(g, (mapa.get(g) ?? 0) + 1)
+  }
+  return mapa
+}
+
+/** Semelhança de Dice entre o resumo e a manchete. 1 quando os dois são iguais. */
+export function similaridadeResumo(resumo: string, titulo: string): number {
+  const a = normCmp(resumo)
+  const b = normCmp(titulo)
+  if (!a || !b) return 0
+  if (a === b) return 1
+  const A = bigramas(a)
+  const B = bigramas(b)
+  let inter = 0
+  for (const [g, n] of A) inter += Math.min(n, B.get(g) ?? 0)
+  return (2 * inter) / (a.length + b.length + 2)
+}
+
+export function resumoCopiaTitulo(prosa: string, titulo: string, estrito = true): boolean {
+  const paras = limpar(prosa).replace(/\r\n/g, '\n').split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean)
+  const resumo = paras[0] ?? ''
+  const a = normCmp(resumo)
+  const b = normCmp(titulo)
+  if (!a || b.length < 12) return false
+  if (a === b) return true
+  if (b.length >= 25 && a.includes(b) && a.length <= Math.floor(b.length * 1.35)) return true
+  // 0,8 pega paráfrase colada da manchete no item brasileiro. Fora dele, a frase que
+  // só reescreve o título («noticiou que…») continua válida.
+  return estrito && similaridadeResumo(resumo, titulo) >= 0.8
+}
+
+/** Reprova «veículo informou: título», o resumo que é a manchete e a ausência genérica. */
+export function violacoesResumo(prosa: string, titulo: string, estrito = true): Violacao[] {
+  const violacoes: Violacao[] = []
+  if (ECO_VEICULO.test(prosa)) {
+    violacoes.push({ regra: 'R9', codigo: 'eco_veiculo', trecho: 'veículo informou:' })
+  }
+  if (resumoCopiaTitulo(prosa, titulo, estrito)) {
+    violacoes.push({ regra: 'R9', codigo: 'resumo_manchete', trecho: 'resumo igual à manchete' })
+  }
+  if (ausenciaGenerica(prosa)) {
+    violacoes.push({ regra: 'R9', codigo: 'ausencia_generica', trecho: 'o fato citado no título' })
+  }
+  return violacoes
+}
+
+/** O parágrafo de análise já declara limite ou ausência de um ator nomeado. */
+export function declaraLimiteProprio(prosa: string): boolean {
+  const paras = limpar(prosa).replace(/\r\n/g, '\n').split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean)
+  if (paras.length < 2) return false
+  const n = normFrase(paras.slice(1).join(' '))
+  if (ausenciaGenerica(n)) return false
+  if (/a base nao (?:tem contexto documentado|traz registro) sobre\b/.test(n)) return true
+  if (/a base nao tem cobertura d/.test(n)) return true
+  return /\b(?:limite|nao comprova|nao indica|nao fecha|nao determina|nao atribui)\b/.test(n)
+}
+
+const PAPEL_OBVIO = /\be (?:o|a) (?:orgao(?: da aprovacao)?|ativo(?: vendido)?|comprad\p{L}*|empresa vendida|quem recebe|quem aprova)\b|\bquem recebe\b.{0,80}\bquem aprova\b|\bquem aprova\b.{0,80}\bquem recebe\b/u
+const META_INSUMO = /\bo retrato\b|\bsem inicio nem fim\b|\ba imagem\b|\ba ligacao vai de\b/
+const MOVIMENTO_OU_LIMITE = /\b(?:ocup\p{L}*|cargos?|posicao|posicoes|controle|participacao|compr\p{L}*|vend\p{L}*|indef\p{L}*|liquid\p{L}*|repass\p{L}*|rombo|assum\p{L}*|deix\p{L}*|desloc\p{L}*|fluxos?|acion\p{L}*|detinha|detem|deteve|dinheiro|reduz\p{L}*|limite|nao fecha|nao comprova|nao determina|nao atribui|nao indica|nao comprovad)\b/u
+
+function numerosSoltos(texto: string): Set<string> {
+  const set = new Set<string>()
+  const limpo = texto.replace(/\[\d{1,3}\]/g, ' ')
+  for (const m of limpo.matchAll(/\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:,\d+)?/g)) set.add(m[0])
+  return set
+}
+
+function conteudoFrase(texto: string): Set<string> {
+  const set = new Set<string>()
+  for (const t of normCmp(texto).split(' ')) {
+    if (t.length >= 3 && !/^(?:para|com|pelo|pela|dos|das|uma|uns|que|nao|sem|por|mais|como|este|esta|esse|essa|sobre|entre|desde|ate|the|and|sao|foi|ser)$/.test(t)) {
+      set.add(t)
+    }
+  }
+  return set
+}
+
+function soReordena(frase: string, outra: string): boolean {
+  const a = conteudoFrase(frase)
+  const b = conteudoFrase(outra)
+  if (a.size < 4 || b.size < 4) return false
+  let inter = 0
+  for (const t of a) if (b.has(t)) inter++
+  const uni = a.size + b.size - inter
+  if (uni > 0 && inter / uni >= 0.6 && Math.abs(a.size - b.size) <= 4) return true
+  const na = numerosSoltos(frase)
+  const nb = numerosSoltos(outra)
+  if (na.size === 0 || na.size !== nb.size) return false
+  for (const n of na) if (!nb.has(n)) return false
+  const dir = /\b(?:sai|saem|para|recebe|recebem|obteve|obtiveram)\b/
+  return dir.test(normFrase(frase)) && dir.test(normFrase(outra)) && inter >= 3
+}
+
+function repeteResumo(frase: string, resumo: string): boolean {
+  for (const outra of sentencas(resumo)) {
+    if (similaridadeResumo(frase, outra) >= 0.6) return true
+    if (soReordena(frase, outra)) return true
+  }
+  return false
+}
+
+function reusaTrechoCortado(frase: string, corpus: string): boolean {
+  const f = normCmp(frase)
+  for (const m of corpus.matchAll(/[^.!?\n]{12,}(?:…|\.\.\.)/g)) {
+    const palavras = normCmp(m[0]).replace(/(?:\.{3}|…)+$/g, '').trim().split(' ').filter((w) => w.length >= 3)
+    if (palavras.length < 5) continue
+    const trecho = palavras.slice(0, 6).join(' ')
+    if (trecho.length >= 12 && f.includes(trecho)) return true
+  }
+  const n = normFrase(frase)
+  const anuncio = /\banunciou o (?:deputado|senador|ministro)\b/.exec(n)
+  if (!anuncio) return false
+  const resto = n.slice(anuncio.index + anuncio[0].length)
+  return !/\b(?:como|para|relator|assum|presid|lider|vot|indic|conduz|frente|comiss|cargo)\b/.test(resto)
+}
+
+function temInformacaoNova(frase: string, resumo: string): boolean {
+  const n = normFrase(frase)
+  if (MOVIMENTO_OU_LIMITE.test(n)) return true
+  for (const num of numerosSoltos(frase)) {
+    if (!numerosSoltos(resumo).has(num)) return true
+  }
+  const base = normCmp(resumo)
+  for (const m of frase.matchAll(/\p{Lu}[\p{L}\p{M}'’-]{3,}/gu)) {
+    const chave = normCmp(m[0])
+    if (chave.length >= 4 && !base.includes(chave)) return true
+  }
+  return false
+}
+
+/** Enchimento na análise do item BR comum. Cada frase precisa de fato novo. 2 a 4 frases. */
+export function violacoesEnchimento(prosa: string, corpus: string, temLigacao: boolean): Violacao[] {
+  const paras = limpar(prosa).replace(/\r\n/g, '\n').split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean)
+  if (paras.length < 2) return []
+  const resumo = paras[0]
+  const violacoes: Violacao[] = []
+  let substantivas = 0
+  let ausencias = 0
+  for (const bruta of sentencas(paras.slice(1).join('\n'))) {
+    const frase = bruta.trim()
+    if (!frase) continue
+    const n = normFrase(frase)
+    if (AUSENCIA_ESPECIFICA.test(n)) {
+      ausencias++
+      if (temLigacao) violacoes.push({ regra: 'R9', codigo: 'enchimento', trecho: frase.slice(0, 80) })
+      continue
+    }
+    substantivas++
+    const papel = PAPEL_OBVIO.test(n)
+    const meta = META_INSUMO.test(n)
+    const corta = reusaTrechoCortado(frase, corpus)
+    const repete = repeteResumo(frase, resumo)
+    const nova = temInformacaoNova(frase, resumo)
+    if (papel || meta || corta || repete || !nova) {
+      violacoes.push({ regra: 'R9', codigo: 'enchimento', trecho: frase.slice(0, 80) })
+    }
+  }
+  const foraDaFaixa = substantivas > 0 && (substantivas < 2 || substantivas > 4)
+  const semNada = substantivas === 0 && (temLigacao || ausencias === 0)
+  if (foraDaFaixa || semNada) {
+    violacoes.push({ regra: 'R4', codigo: 'analise_frases', trecho: '2-4' })
+  }
+  return violacoes
+}
+
+/** Análise do item BR. Sem parágrafo é aviso no formatador, não reprovação. Afirmação sem [n] e insinuação reprovam. */
+export function violacoesAnalise(prosa: string): Violacao[] {
+  const paras = limpar(prosa).replace(/\r\n/g, '\n').split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean)
+  if (paras.length < 2) return []
+  const analise = paras.slice(1).join('\n')
+  const violacoes: Violacao[] = []
+  const norm = normFrase(analise)
+  if (/insinu|nao por acaso|nada e por acaso|interesses ocultos/.test(norm)) {
+    violacoes.push({ regra: 'R9', codigo: 'insinuacao', trecho: 'insinuacao' })
+  }
+  for (const frase of sentencas(analise)) {
+    const f = frase.trim()
+    if (!f) continue
+    const n = normFrase(f)
+    if (ausenciaGenerica(n)) {
+      violacoes.push({ regra: 'R9', codigo: 'ausencia_generica', trecho: 'o fato citado no título' })
+      continue
+    }
+    if (AUSENCIA_ESPECIFICA.test(n)) continue
+    if (!/\[\d{1,3}\]/.test(f)) {
+      violacoes.push({ regra: 'R4', codigo: 'analise_sem_fonte', trecho: f.slice(0, 80) })
+    }
+  }
+  return violacoes
+}
+
 /** R9. Frase-feita derruba a prosa inteira do item. */
 export function violacoesFeitas(texto: string): Violacao[] {
   const norm = semAcentos(limpar(texto).toLowerCase()).replace(/\s+/g, ' ')
@@ -680,12 +967,43 @@ function valoresNumericos(texto: string): Set<string> {
   return set
 }
 
+/** Partido-UF no insumo, com espaços ou hífen diferentes: «Republicanos -PB», «PP - BA», «PT-RS». */
+function partidoUfNoCorpus(corpus: string, palavra: string): boolean {
+  const m = /^([\p{L}\p{M}'’]{2,})-(\p{L}{2})$/u.exec(palavra)
+  if (!m) return false
+  const partido = semAcentos(m[1].toLowerCase())
+  const uf = semAcentos(m[2].toLowerCase())
+  const norm = semAcentos(corpus.toLowerCase())
+  const reUf = new RegExp(
+    `(?:^|[^\\p{L}\\p{N}_])${escapeReg(partido)}\\s*-\\s*${escapeReg(uf)}(?![\\p{L}\\p{N}_])`,
+    'u',
+  )
+  return reUf.test(norm)
+}
+
 function palavraNoCorpus(corpus: string, palavra: string): boolean {
+  if (partidoUfNoCorpus(corpus, palavra)) return true
   const alvo = semAcentos(palavra.toLowerCase())
   for (const m of corpus.matchAll(/\p{L}[\p{L}\p{M}'’-]*/gu)) {
     if (semAcentos(m[0].toLowerCase()) === alvo) return true
   }
   return false
+}
+
+const ORGAO_CRIMES = /(?<![\p{L}\p{N}_])(?:divisao|delegacia|coordenacao)\s+de\s+(?:repressao\s+a\s+)?crimes?(?![\p{L}\p{N}_])/giu
+const NEGA_DELITO =
+  /(?<![\p{L}\p{N}_])(?:nao|nem)\s+nomeia(?:\s+(?:o|a|os|as|qual|quais))?\s+(?:delitos?|crimes?)(?![\p{L}\p{N}_])|(?<![\p{L}\p{N}_])(?:nao|nem)\s+aponta(?:\s+(?:o|a|os|as|qual|quais))?\s+(?:delitos?|crimes?|inqueritos?)(?![\p{L}\p{N}_])|(?<![\p{L}\p{N}_])(?:nao|nem)\s+opina\s+sobre(?:\s+(?:o|a|os|as))?\s+(?:delitos?|crimes?|inqueritos?)(?![\p{L}\p{N}_])|(?<![\p{L}\p{N}_])nao\s+ha(?:ver)?\s+fatos\s+criminalmente\s+relevantes(?![\p{L}\p{N}_])/giu
+
+/** Nome de órgão com «crimes» e, se houver [n], a negação de delito. O resto da frase continua no R3. */
+export function semFalsoCrime(fraseNorm: string, citado: boolean): string {
+  ORGAO_CRIMES.lastIndex = 0
+  let s = fraseNorm.replace(ORGAO_CRIMES, ' ')
+  ORGAO_CRIMES.lastIndex = 0
+  if (!citado) return s
+  NEGA_DELITO.lastIndex = 0
+  s = s.replace(NEGA_DELITO, ' ')
+  NEGA_DELITO.lastIndex = 0
+  return s
 }
 
 /** R8. Número ou nome próprio no meio da frase que o insumo do item não tem. */
@@ -708,6 +1026,8 @@ export function violacoesFidelidade(prosa: string, corpus: string): Violacao[] {
         continue
       }
       if (!/\p{Lu}/u.test(w[0])) continue
+      const fim = (m.index ?? 0) + m[0].length
+      if (fim < frase.length && frase[fim] >= '0' && frase[fim] <= '9') continue
       if (!palavraNoCorpus(corpus, w)) {
         violacoes.push({ regra: 'R8', codigo: 'nome', trecho: w })
       }
@@ -769,7 +1089,7 @@ export function lintRadarPartes(partes: string[], ctx: ContextoLint = {}): Viola
   }
   const texto = plano.join('\n')
   for (const linhaBruta of texto.split('\n')) {
-    const linha = semControleDocumentado(linhaBruta.replaceAll(EXCECAO_COMANDA, ''))
+    const linha = semControleDocumentado(linhaBruta.replace(/https?:\/\/\S+/g, ' ').replaceAll(EXCECAO_COMANDA, ''))
     violacoes.push(...lintRadarTexto(linha))
     if (!linhaBruta.startsWith('• ')) continue
     if (!/^•\s+(?:Documentado|Indicado|Hipótese)(?![\p{L}\p{N}_])/u.test(linhaBruta)) {
