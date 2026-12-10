@@ -24,6 +24,12 @@ function linhasDescarte(bruto: unknown, doFormatador: string[]): string[] {
     }
   }
   for (const linha of doFormatador) add(linha)
+  const teto = linhas.filter((l) => l.includes(' — teto — '))
+  if (teto.length > 3) {
+    const ids = teto.map((l) => l.split(' — ')[0])
+    const resto = linhas.filter((l) => !l.includes(' — teto — '))
+    return [...resto, `${teto.length} itens fora do teto de itens (${ids.join(', ')}) — teto — teto_itens`]
+  }
   return linhas
 }
 
