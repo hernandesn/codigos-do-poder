@@ -1,4 +1,4 @@
-import { lintRadarPartes, lintRadarProsa, lintRadarTexto, nomesPropriosR5, violacoesEnchimento, violacoesIngles, violacoesInglesManchete, type ContextoProsa } from './radar_lint.ts'
+import { impactoVago, lintRadarPartes, lintRadarProsa, lintRadarTexto, nomesDaLacuna, nomesPropriosR5, segundaFraseMeta, violacoesEnchimento, violacoesLacuna, violacoesLimiteNaoUsado, violacoesIngles, violacoesInglesManchete, type ContextoProsa } from './radar_lint.ts'
 
 function codigos(texto: string): string[] {
   return lintRadarTexto(texto).map((v) => `${v.regra}:${v.codigo}`)
@@ -265,6 +265,52 @@ Deno.test('R6, R7, R8 e R9 na prosa do item', () => {
   assert(prosa('A Entidade Alfa ocupou o cargo [9].', ctxProsa()).some((v) => v.codigo === 'fonte_ausente'))
   assert(prosa('A Entidade Alfa assinou o acordo em 2020 [2].', ctxProsa({ hipoteses: [] })).some((v) => v.codigo === 'indicado'))
   assert(!prosa('Segundo a Revista Piauí, a Entidade Alfa assinou o acordo em 2020 [2].', ctxProsa({ hipoteses: [] })).some((v) => v.codigo === 'indicado' || v.regra === 'R5'))
+})
+
+Deno.test('R9 impacto vago e 2ª frase meta', () => {
+  const ruins = [
+    'Pode haver tensão entre a PF, a direção da PF e o STF [1].',
+    'O mercado pode sentir efeito no FGC e nos fundos [9].',
+    'O anúncio pode gerar repercussão no mercado [1].',
+    'O caso pode gerar desgaste na corte [1].',
+    'A nota pode gerar pressão sobre o ministro [1].',
+    'O fato pode gerar ruído político [1].',
+    'Pode haver impacto no crédito [1].',
+    'Pode haver reflexo nos fundos [1].',
+    'A hipótese, não comprovada, é que esses fundos sintam o efeito [8].',
+  ]
+  for (const frase of ruins) {
+    assert(impactoVago(frase), frase)
+    assert(lintRadarProsa(frase, ctxProsa()).some((v) => v.codigo === 'impacto_vago' && v.trecho === 'impacto_vago'), frase)
+  }
+  const boas = [
+    'Fachin pode encaminhar o material à PGR, que decide se pede inquérito [1].',
+    'O corte poderia reduzir o lucro do Itaú em até 4% [1].',
+    'A hipótese, não comprovada, é que a Entidade Alfa atuou em 2020 [1].',
+  ]
+  for (const frase of boas) {
+    assert(!impactoVago(frase), frase)
+    assert(!lintRadarProsa(frase, ctxProsa()).some((v) => v.codigo === 'impacto_vago'), frase)
+  }
+  const meta = 'A PF diz ver indícios sobre Moraes. A atribuição é da PF e não está assentada como fato.'
+  assert(segundaFraseMeta(meta))
+  assert(lintRadarProsa(meta, ctxProsa()).some((v) => v.codigo === 'meta_abertura'))
+  const natural = 'A PF diz ver indícios sobre Moraes. São relatórios sigilosos, conhecidos pela imprensa; segundo a Folha, a PF não opina sobre delitos nem sobre abertura de inquérito.'
+  assert(!segundaFraseMeta(natural))
+  assert(!lintRadarProsa(natural, ctxProsa()).some((v) => v.codigo === 'meta_abertura'))
+})
+
+Deno.test('R9 lacuna nomeada passa e a repetida ou o limite descartado reprova', () => {
+  assert(nomesDaLacuna('A base não traz registro sobre QI Tech.'))
+  assert(violacoesLacuna('A base não traz registro sobre QI Tech.', 'QI Tech e o BNDES').length === 0)
+  assert(violacoesLacuna('A base não traz registro sobre CSN, Steinbruch nem Huaxin.', 'CSN Steinbruch Huaxin').length === 0)
+  assert(violacoesLacuna('A base não traz registro sobre QI Tech. A base não traz registro sobre o BNDES.', 'QI Tech BNDES').some((v) => v.trecho === 'lacuna_repetida'))
+  assert(violacoesLacuna('A base não traz registro sobre XPTO.', 'QI Tech').some((v) => v.codigo === 'lacuna_fora_do_item'))
+  assert(violacoesLimiteNaoUsado('O edital não informa a data de início do contrato.', 'QI Tech').length === 1)
+  assert(violacoesLimiteNaoUsado('O edital não informa a data de início.', 'sem data de início nem de fim').length === 0)
+  const curto = 'O Cade aprovou a venda [1]. A base não traz registro sobre CSN.'
+  assert(violacoesEnchimento(curto, 'CSN', false, true).length === 0)
+  assert(violacoesEnchimento(`${curto}\n\nA análise enche o item [1].`, 'CSN', false, true).some((v) => v.trecho === 'curto'))
 })
 
 Deno.test('R8 aceita partido-UF com espaço ou hífen diferente', () => {
