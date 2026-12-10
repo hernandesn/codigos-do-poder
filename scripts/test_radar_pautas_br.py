@@ -4,7 +4,15 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from radar_pautas_br import PAUTAS, confirmado, item_de_extra, ler_extras, ordenar_br, varrer
+from radar_pautas_br import (
+    PAUTAS,
+    confirmado,
+    dia_contingencia_prioritario,
+    item_de_extra,
+    ler_extras,
+    ordenar_br,
+    varrer,
+)
 
 
 def noticia(ident, titulo, veiculo, resumo=''):
@@ -156,6 +164,47 @@ class PautasBrTest(unittest.TestCase):
             self.assertEqual(urls[marco['fonte_i'] - 1], bruto['url_fonte_principal'])
         self.assertIn('28/03/2025', ctx['linha_do_tempo'][0]['data'])
         self.assertNotIn('origem', ctx)
+
+    def test_contingencia_do_master_usa_sigilo_e_folha(self):
+        caminho = Path(__file__).resolve().parents[2] / 'in' / 'extras-1209-v3.json'
+        extra = json.loads(caminho.read_text(encoding='utf-8'))
+        item = item_de_extra(extra)
+        self.assertIn('não opina', item['resumo'])
+        dia = dia_contingencia_prioritario(item)
+        self.assertIn('São relatórios sigilosos, conhecidos pela imprensa', dia['tese'])
+        self.assertIn('não opina sobre delitos nem sobre abertura de inquérito', dia['tese'])
+        self.assertNotIn('assentada', dia['tese'])
+        self.assertNotIn('nenhum inquérito foi pedido', dia['tese'])
+        self.assertNotIn('nada foi provado', dia['tese'])
+        seco = dia_contingencia_prioritario({'titulo': 'Outro', 'quem': [{'nome': 'Entidade Alfa'}]})
+        self.assertIn('Indícios não são prova nem acusação formal.', seco['tese'])
+
+    def test_extra_v3_copia_rotulo_contrato_e_valor(self):
+        caminho = Path(__file__).resolve().parents[2] / 'in' / 'extras-1209-v3.json'
+        extra = json.loads(caminho.read_text(encoding='utf-8'))
+        item = item_de_extra(extra)
+        self.assertEqual(len(item['fontes_item']), 12)
+        self.assertEqual(
+            item['fontes_item'][0]['rotulo'],
+            extra['rotulo_fonte'],
+        )
+        urls = [f['url'] for f in item['fontes_item']]
+        contrato = 'https://www.poder360.com.br/poder-justica/leia-a-integra-do-contrato-da-mulher-de-moraes-com-o-master/'
+        self.assertIn(contrato, urls)
+        fonte_contrato = next(f for f in item['fontes_item'] if f['url'] == contrato)
+        self.assertIn('Barci de Moraes', fonte_contrato['rotulo'])
+        self.assertNotIn('prisão', fonte_contrato['rotulo'].casefold())
+        ctx = item['contexto_pesquisa']
+        self.assertEqual(len(ctx['linha_do_tempo']), 10)
+        self.assertEqual(len(ctx['divergencias_nao_resolvidas']), 2)
+        marco = ctx['linha_do_tempo'][-1]
+        self.assertEqual(marco['data'], '16/01/2024')
+        self.assertEqual(urls[marco['fonte_i'] - 1], contrato)
+        self.assertIn('131', ctx['valor_contrato_resolvido'])
+        self.assertLessEqual(len(ctx['valor_contrato_resolvido']), 600)
+        self.assertIn('prestação de serviços', marco['fato'])
+        titulos = ' '.join(f['titulo'] for f in item['fontes_item'])
+        self.assertIn('prisão', titulos.casefold())
 
 
 if __name__ == '__main__':
