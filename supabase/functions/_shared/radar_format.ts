@@ -22,6 +22,7 @@ import {
   violacoesEnchimento,
   violacoesResumo,
   violacoesFeitas,
+  violacoesSegundaFrase,
   violacoesIngles,
   violacoesInglesManchete,
   violacoesRotulo,
@@ -29,7 +30,7 @@ import {
 } from './radar_lint.ts'
 
 export const PERGUNTA_PADRAO = 'Quem autorizou os registros do dia, quanto eles somam, e qual documento guarda esses valores?'
-const TESE_MASTER = 'A PF diz ver indícios sobre Alexandre de Moraes, Dias Toffoli e Kassio Nunes Marques em relatórios enviados ao STF. A atribuição é da PF e não está assentada como fato.'
+const PRIMEIRA_MASTER = 'A PF diz ver indícios sobre Alexandre de Moraes, Dias Toffoli e Kassio Nunes Marques em relatórios enviados ao STF.'
 const PERGUNTA_MASTER = 'Que trechos dos relatórios da PF sobre Moraes, Toffoli e Nunes Marques o STF tornará públicos, e o que Fachin e a PGR decidirão sobre pedir inquérito?'
 
 const TIPO_ROTULO: Record<string, string> = {
@@ -80,6 +81,7 @@ interface FonteNum {
   titulo: string
   editor: string
   itemId: string
+  rotulo?: string
 }
 
 class Numerador {
@@ -88,7 +90,14 @@ class Numerador {
     const ja = this.mapa.get(f.url)
     if (ja) return ja.n
     const n = this.mapa.size + 1
-    this.mapa.set(f.url, { n, url: f.url, titulo: f.titulo, editor: f.editor, itemId })
+    this.mapa.set(f.url, {
+      n,
+      url: f.url,
+      titulo: f.titulo,
+      editor: f.editor,
+      itemId,
+      ...(f.rotulo ? { rotulo: f.rotulo } : {}),
+    })
     return n
   }
   lista(): FonteNum[] {
@@ -305,14 +314,16 @@ export function corpusDoItem(item: RadarItem): string {
     dataItemPt(item.data),
     ...item.quem.flatMap((q) => [q.nome, String(q.n_relacoes)]),
     ...[...item.ligacoes, ...item.hipoteses].flatMap((l) => [l.de, l.para, l.afirmacao, l.limite, l.periodo]),
-    ...fontesDoItem(item).flatMap((f) => [f.titulo, f.editor]),
+    ...fontesDoItem(item).flatMap((f) => [f.titulo, f.editor, f.rotulo ?? '']),
     item.resumo ?? '',
     ...(item.contexto_pesquisa ? [
       ...item.contexto_pesquisa.linha_do_tempo.flatMap((m) => [m.data, m.fato, m.fonte, String(m.fonte_i)]),
       ...item.contexto_pesquisa.atribuido_pela_imprensa,
       ...item.contexto_pesquisa.divergencias_nao_resolvidas,
       item.contexto_pesquisa.relatorios_sigilosos,
+      item.contexto_pesquisa.valor_contrato_resolvido ?? '',
     ] : []),
+    ...(item.relacionadas ?? []).flatMap((r) => [r.veiculo, r.titulo, r.resumo, r.link]),
     ...(item.contexto_base ? [
       ...item.contexto_base.atores.flatMap((a) => [a.nome, ...a.nos]),
       ...item.contexto_base.vazio,
@@ -570,11 +581,41 @@ export function focoDeItem(item: RadarItem): string {
   ].join('\n')
 }
 
-function aberturaPrioritaria(item: RadarItem): string {
+function textoPrioritario(item: RadarItem): string {
+  const ctx = item.contexto_pesquisa
+  return [
+    focoDeItem(item),
+    ctx?.relatorios_sigilosos ?? '',
+    ...(ctx?.linha_do_tempo.map((m) => m.fato) ?? []),
+  ].join('\n')
+}
+
+/** 2ª frase só com fato que tem fonte no item. */
+export function segundaFrasePrioritaria(item: RadarItem): string {
+  const n = fold(textoPrioritario(item))
+  const sigilo = n.includes('sigilos') && n.includes('relatorio')
+  const opina = n.includes('nao opina') && (n.includes('delito') || n.includes('inquerito'))
+  if (sigilo && opina) {
+    return 'São relatórios sigilosos, conhecidos pela imprensa; segundo a Folha, a PF não opina sobre delitos nem sobre abertura de inquérito.'
+  }
+  if (sigilo) return 'São relatórios sigilosos, conhecidos pela imprensa.'
+  if (opina) return 'Segundo a Folha, a PF não opina sobre delitos nem sobre abertura de inquérito.'
+  return 'Indícios não são prova nem acusação formal.'
+}
+
+function primeiraFrasePrioritaria(item: RadarItem): string {
   const foco = fold(focoDeItem(item))
-  if (foco.includes('moraes') && foco.includes('toffoli')) return TESE_MASTER.replace(/\.\s+A atribuição[\s\S]*$/, '')
-  const nome = item.quem.map((q) => q.nome.trim()).find((n) => n.length >= 5) || 'o registro'
-  return `A PF diz ver indícios sobre ${nome} no registro do dia, e a atribuição não está assentada como fato`
+  if (foco.includes('moraes') && foco.includes('toffoli')) return PRIMEIRA_MASTER
+  const nome = item.quem.map((q) => q.nome.trim()).find((n) => {
+    const chave = fold(n)
+    return chave.length >= 5 && !GENERICOS_FOCO.has(chave)
+  }) || 'o registro'
+  return `A PF diz ver indícios sobre ${nome} no registro do dia.`
+}
+
+function aberturaPrioritaria(item: RadarItem): string {
+  const segunda = segundaFrasePrioritaria(item).replace(/[.]+$/u, '')
+  return `${primeiraFrasePrioritaria(item)} ${segunda}`
 }
 
 function abertura(item: RadarItem, _omitido: boolean, n: number): string {
@@ -631,16 +672,16 @@ export function avaliarRedacao(item: RadarItem, nomes: string[]): Violacao[] {
     && !item.aviso?.startsWith('base_sem_cobertura:') && !item.id.startsWith('x_')
   if (itemComum) {
     const temLigacao = item.ligacoes.length > 0 || (item.contexto_base?.ligacoes.length ?? 0) > 0
-    vs.push(...violacoesEnchimento(prosa, corpusDoItem(item), temLigacao))
+    vs.push(...violacoesEnchimento(prosa, corpusDoItem(item), temLigacao, item._curto === true))
   }
   if (item.aviso?.startsWith('base_sem_cobertura:')) vs.push(...violacoesImpacto(prosa))
   if (item.contexto_pesquisa) vs.push(...violacoesMaster(prosa, item.contexto_pesquisa))
   return vs
 }
 
-const LIMITE_REDACAO_MASTER = 1900
+const LIMITE_REDACAO_MASTER = 2400
 
-/** Caso Master com pesquisa: divergência, linha do tempo e teto de 1900 caracteres. */
+/** Caso Master com pesquisa: divergência, linha do tempo e teto de 2400 caracteres. */
 export function violacoesMaster(
   prosa: string,
   ctx: NonNullable<RadarItem['contexto_pesquisa']>,
@@ -675,18 +716,30 @@ export function violacoesMaster(
     if ((contrato || prisao || relator) && !ressalva) {
       saida.push({ regra: 'R3', codigo: 'divergencia_sem_marca', trecho: f.slice(0, 80) })
     }
+    if (/\bcontrat/.test(n) && /\brelatorio/.test(n) && conectivoTroca(n)) {
+      saida.push({ regra: 'R9', codigo: 'troca', trecho: 'troca' })
+    }
   }
   return saida
+}
+
+/** Troca ou causa entre contrato e relatórios. «a favor» sozinho não entra. */
+function conectivoTroca(n: string): boolean {
+  if (/\bem troca\b|\bpor causa\b|\bgracas\b|\bbeneficio ao\b|\bcontrapartida\b|\bem retribuicao\b/.test(n)) return true
+  const sem = n.replace(/\ba favor\b/g, ' ')
+  return /\bfavor\b/.test(sem)
 }
 
 function violacoesImpacto(prosa: string): Violacao[] {
   const saida: Violacao[] = []
   for (const frase of sentencas(prosa)) {
     const citado = /\[\d{1,3}\]/.test(frase)
-    const n = semFalsoCrime(fold(frase), citado)
+    const n = fold(frase)
     if (!/(?:^|[^\p{L}\p{N}_])(?:inquerito|fgc|mercado)(?![\p{L}\p{N}_])/u.test(n)) continue
     if (/(?:^|[^\p{L}\p{N}_])(?:pode|podem|hipotese|eventual|possibilidade)(?![\p{L}\p{N}_])/u.test(n)) continue
     const efeito = /(?:^|[^\p{L}\p{N}_])(?:sente|sentir|afet\p{L}*|pression\p{L}*|efeito|impacto|reage|reagir|reacao|caminho)(?![\p{L}\p{N}_])/u.test(n)
+    const negaOpiniao = /\bnao (?:opina|nomeia|aponta|indica)\b[^.]*\b(?:inquerito|delitos?)\b/.test(n)
+    if (negaOpiniao && !efeito) continue
     if (n.includes('segundo') && !n.includes('inquerito') && !efeito) continue
     saida.push({ regra: 'R7', codigo: 'impacto_sem_marca', trecho: frase.trim().slice(0, 80) })
   }
@@ -782,6 +835,7 @@ function violacoesDaTese(tese: string, nomes: string[], docs: string[], titulos:
   const frases = finsDeFrase(tese).length
   if (frases < 1 || frases > 2) vs.push({ regra: 'R4', codigo: 'tese', trecho: 'frases' })
   if (fatosConcretos(tese, corpus) < 2) vs.push({ regra: 'R4', codigo: 'fato', trecho: 'fato' })
+  vs.push(...violacoesSegundaFrase(tese))
   return vs
 }
 
@@ -961,15 +1015,16 @@ function citaExcluido(tese: string, excluidos: RadarItem[], incluidos: RadarItem
 
 function diaDoPrioritario(item: RadarItem): { tese: string; pergunta: string } {
   const foco = fold(focoDeItem(item))
+  const tese = `${primeiraFrasePrioritaria(item)} ${segundaFrasePrioritaria(item)}`
   if (foco.includes('moraes') && foco.includes('toffoli')) {
-    return { tese: TESE_MASTER, pergunta: PERGUNTA_MASTER }
+    return { tese, pergunta: PERGUNTA_MASTER }
   }
   const nome = item.quem.map((q) => q.nome.trim()).find((n) => {
     const chave = fold(n)
     return chave.length >= 5 && !GENERICOS_FOCO.has(chave)
   }) || 'o registro'
   return {
-    tese: `A PF diz ver indícios sobre ${nome} no registro do dia. A atribuição é da PF e não está assentada como fato.`,
+    tese,
     pergunta: `Que documento sobre ${nome} será tornado público, e qual decisão a PGR anuncia?`,
   }
 }
@@ -1314,6 +1369,13 @@ function rotuloDescritivo(f: FonteNum, item: RadarItem | undefined): string {
 }
 
 function rotuloFonte(f: FonteNum, item: RadarItem | undefined): { texto: string; omitido: boolean } {
+  const proprio = (f.rotulo ?? '').trim()
+  if (proprio) {
+    const ruim = tituloRuim(proprio, item ? nomesDoItem(item) : [])
+    if (!ruim) return { texto: proprio, omitido: false }
+    const editor = editorCurto(f.editor)
+    return { texto: editor ? `${editor}: registro` : 'registro', omitido: false }
+  }
   const veiculo = item?.veiculo.trim() ?? ''
   const editor = f.editor.trim()
   const noticia = !!item && f.url === item.link
@@ -1376,7 +1438,7 @@ function escolher(payload: RadarPayload, avisos: string[], descartes: string[]):
         continue
       }
     }
-    if (item.brasileiro && prosa && !temParagrafoDeAnalise(prosa)) {
+    if (item.brasileiro && prosa && !item._curto && !temParagrafoDeAnalise(prosa)) {
       avisos.push(`item_sem_analise:${item.id}`)
     }
     saida.push({ item, omitido, assunto, quem, prosa, reprovada })
