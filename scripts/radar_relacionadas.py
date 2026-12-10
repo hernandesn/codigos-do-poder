@@ -267,8 +267,8 @@ def _urls_que_ficam(item: dict[str, Any], relacionadas: list[dict[str, str]]) ->
 
 def _anexar_fontes(item: dict[str, Any], relacionadas: list[dict[str, str]]) -> None:
     fontes = [f for f in item.get('fontes_item') or [] if isinstance(f, dict)]
-    ficar = _urls_que_ficam(item, relacionadas)
-    fontes = [f for f in fontes if str(f.get('url') or '') in ficar or str(f.get('url') or '') == str(item.get('link') or '')]
+    # Mantém as fontes que o item já tinha, na mesma ordem: a numeração [n] das redações
+    # reaproveitadas não pode mudar. As relacionadas entram só no fim.
     vistas = {str(f.get('url') or '') for f in fontes}
     for rel in relacionadas:
         url = rel.get('link') or ''
@@ -308,7 +308,7 @@ def enriquecer(doc: dict[str, Any], coleta: dict[str, Any] | list[Any]) -> dict[
         relacionadas = buscar(item, noticias, por_id, raros, proprios)
         item['relacionadas'] = relacionadas
         _anexar_fontes(item, relacionadas)
-        if _curto(item, relacionadas):
+        if _curto(item, relacionadas) and not str(item.get('redacao') or '').strip():
             item['_curto'] = True
         else:
             item.pop('_curto', None)
