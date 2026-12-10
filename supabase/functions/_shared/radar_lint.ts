@@ -116,7 +116,7 @@ const ATRIB_PF = re(
 )
 const ATRIB_VERBO = re(
   BORDA_ANTES +
-    '(?:diz(?:em|e)?|afirm\\p{L}*|apont\\p{L}*|inform\\p{L}*|notici\\p{L}*|relat(?:a|am|ou|aram)|v[eê](?:em)?|segundo|conforme|ind[ií]cios|supost\\p{L}*)' +
+    '(?:diz(?:em|e)?|afirm\\p{L}*|apont\\p{L}*|inform\\p{L}*|notici(?:ou|aram|am|a(?![\\p{L}]))|relat(?:a|am|ou|aram)|v[eê](?:em)?|segundo|conforme|ind[ií]cios)' +
     BORDA_DEPOIS,
 )
 const DELITO = re(
@@ -129,7 +129,7 @@ const GRAVE = re(
   BORDA_ANTES + '(?:condenad[oa]s?|culpad[oa]s?|propinas?|corrup\\p{L}*)' + BORDA_DEPOIS,
 )
 const ATRIB_GRAVE = re(
-  BORDA_ANTES + '(?:segundo|conforme|diverg\\p{L}*|diz(?:em|e)?|afirm\\p{L}*|apont\\p{L}*|atribui\\p{L}*|notici\\p{L}*|relat(?:a|am|ou|aram)|supost\\p{L}*)' + BORDA_DEPOIS,
+  BORDA_ANTES + '(?:segundo|conforme|diverg\\p{L}*|diz(?:em|e)?|afirm\\p{L}*|apont\\p{L}*|atribui\\p{L}*|notici(?:ou|aram|am|a(?![\\p{L}]))|relat(?:a|am|ou|aram))' + BORDA_DEPOIS,
 )
 const ADJETIVO = re(
   BORDA_ANTES +
@@ -389,7 +389,7 @@ export function lintRadarTexto(texto: string): Violacao[] {
     const acusacao = achar(ACUSACAO, frase) >= 0 || achar(ACUSACAO, fraseCru) >= 0
     const pf = achar(ATRIB_PF, frase) >= 0 || achar(ATRIB_PF, fraseCru) >= 0
     const verbo = achar(ATRIB_VERBO, frase) >= 0 || achar(ATRIB_VERBO, fraseCru) >= 0
-    if (!(citado && (acusacao || (pf && verbo)))) {
+    if (!(citado && (acusacao || verbo))) {
       violacoes.push({ regra: 'R3', codigo: 'crime_sem_acusacao', trecho: frase.slice(0, 80) })
     }
   }
@@ -909,6 +909,8 @@ export function declaraLimiteProprio(prosa: string): boolean {
 
 const PAPEL_OBVIO = /\be (?:o|a) (?:orgao(?: da aprovacao)?|ativo(?: vendido)?|comprad\p{L}*|empresa vendida|quem recebe|quem aprova)\b|\bquem recebe\b.{0,80}\bquem aprova\b|\bquem aprova\b.{0,80}\bquem recebe\b/u
 const META_INSUMO = /\bo retrato\b|\bsem inicio nem fim\b|\ba imagem\b|\ba ligacao vai de\b/
+/** Frase que só diz de onde vem o dado de um levantamento já citado («O levantamento do g1 usa dados da CGU…»). */
+const META_FONTE_DO_DADO = /^(?:o|a) (?:levantamento|pesquisa|estudo|relatorio) d[oa]s? [\p{L}\p{N}. ]{1,40}? (?:usa|usou|utiliza|utilizou|se baseia|baseia-se|reune|reuniu) (?:os )?dados\b/u
 const MOVIMENTO_OU_LIMITE = /\b(?:ocup\p{L}*|cargos?|posicao|posicoes|controle|participacao|compr\p{L}*|vend\p{L}*|indef\p{L}*|liquid\p{L}*|repass\p{L}*|rombo|assum\p{L}*|deix\p{L}*|desloc\p{L}*|fluxos?|acion\p{L}*|detinha|detem|deteve|dinheiro|reduz\p{L}*|limite|nao fecha|nao comprova|nao determina|nao atribui|nao indica|nao comprovad)\b/u
 
 function numerosSoltos(texto: string): Set<string> {
@@ -981,6 +983,17 @@ function temInformacaoNova(frase: string, resumo: string): boolean {
   return false
 }
 
+/** Remove da análise (parágrafos depois do primeiro) a frase que só diz de onde vem o dado de um
+ * levantamento já citado. A frase da base («A base não traz registro…») fica. */
+export function removerMetaFonteDoDado(prosa: string): string {
+  const paras = prosa.replace(/\r\n/g, '\n').split(/\n\s*\n/)
+  if (paras.length < 2) return prosa
+  const resto = paras.slice(1).map((par) =>
+    sentencas(par).filter((f) => !META_FONTE_DO_DADO.test(normFrase(f.trim()))).map((f) => f.trim()).join(' ')
+  ).filter((p) => p.trim())
+  return [paras[0], ...resto].join('\n\n')
+}
+
 /** Enchimento na análise do item BR comum. Cada frase precisa de fato novo. 2 a 4 frases.
  * Item `_curto` aceita um parágrafo e reprova parágrafo de análise. */
 export function violacoesEnchimento(prosa: string, corpus: string, temLigacao: boolean, curto = false): Violacao[] {
@@ -1005,7 +1018,7 @@ export function violacoesEnchimento(prosa: string, corpus: string, temLigacao: b
     }
     substantivas++
     const papel = PAPEL_OBVIO.test(n)
-    const meta = META_INSUMO.test(n)
+    const meta = META_INSUMO.test(n) || META_FONTE_DO_DADO.test(n)
     const corta = reusaTrechoCortado(frase, corpus)
     const repete = repeteResumo(frase, resumo)
     const nova = temInformacaoNova(frase, resumo)
@@ -1013,7 +1026,9 @@ export function violacoesEnchimento(prosa: string, corpus: string, temLigacao: b
       violacoes.push({ regra: 'R9', codigo: 'enchimento', trecho: frase.slice(0, 80) })
     }
   }
-  const foraDaFaixa = substantivas > 0 && (substantivas < 2 || substantivas > 4)
+  // Uma frase substantiva basta quando a outra frase da análise é a linha da base («A base não traz registro…»).
+  const minimo = ausencias > 0 ? 1 : 2
+  const foraDaFaixa = substantivas > 0 && (substantivas < minimo || substantivas > 4)
   const semNada = substantivas === 0 && (temLigacao || ausencias === 0)
   if (foraDaFaixa || semNada) {
     violacoes.push({ regra: 'R4', codigo: 'analise_frases', trecho: '2-4' })
