@@ -10,7 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from radar_compactar import compactar
 from radar_idioma import limpar_titulo_fonte, normalizar_numero_pt, parece_ingles, titulo_fonte_pendente
-from radar_traduzir import aceita, traduzir
+from radar_traduzir import aceita, prompt_traducao, traduzir
 from test_radar_compactar import REAL, fixture
 
 STUB = r'''#!/usr/bin/env python3
@@ -109,6 +109,12 @@ class IdiomaTest(unittest.TestCase):
         self.assertEqual(ingles, [
             True, True, True, False, True, False, False, False, False, False, False, False,
         ])
+
+    def test_glossario_de_siglas_no_prompt(self):
+        texto = prompt_traducao(['Central Intelligence Agency'])
+        self.assertIn('CIA', texto)
+        self.assertIn('Cade', texto)
+        self.assertIn('BNDES', texto)
 
     def test_portugues_curto_nao_dispara(self):
         self.assertFalse(parece_ingles('Título de teste'))
