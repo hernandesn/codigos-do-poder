@@ -1247,3 +1247,12 @@ class V51ReusoECurtoTest(unittest.TestCase):
         import radar_redigir
         self.assertEqual(radar_redigir.LIMITE_PALAVRAS_MASTER, 450)
         self.assertEqual(radar_redigir.LIMITE_REDACAO_MASTER, 2400)
+
+
+class V52R3AtribuicaoTest(unittest.TestCase):
+    def test_supostas_com_pf_sem_atribuicao_reprova(self):
+        self.assertIn('crime_como_fato', problemas_atribuicao('A PF prendeu Vorcaro por supostas fraudes no Banco Master [1].', None))
+
+    def test_atribuicao_explicita_passa(self):
+        self.assertNotIn('crime_como_fato', problemas_atribuicao('A Folha noticiou supostas fraudes no banco [1].', None))
+        self.assertNotIn('crime_como_fato', problemas_atribuicao('O STF noticiou que, em 04/03/2026, André Mendonça determinou a prisão de Daniel Vorcaro na fase 3, a pedido da PF, por supostas fraudes [6].', None))
