@@ -206,7 +206,8 @@ class CompactarTest(unittest.TestCase):
         item = compactar(doc)['itens'][0]
         ctx = item['contexto_pesquisa']
         self.assertEqual(ctx['linha_do_tempo'][0]['fonte_i'], 1)
-        self.assertLessEqual(len(ctx['linha_do_tempo'][0]['fato']), 400)
+        self.assertLessEqual(len(ctx['linha_do_tempo'][0]['fato']), 600)
+        self.assertGreater(len(ctx['linha_do_tempo'][0]['fato']), 400)
         self.assertNotIn('origem', ctx)
         self.assertEqual(ctx['relatorios_sigilosos'], 'Os relatórios são sigilosos.')
         sem = fixture()
