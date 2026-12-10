@@ -184,16 +184,130 @@ def _mascarar(original: str, traduzido: str) -> str:
     return saida
 
 
+# «via» e «as» são preposição e artigo do português. No texto já marcado como
+# pt, não contam como funcionais do inglês. Fora isso, continuam contando.
+_FUNCIONAL_PT = frozenset({'as', 'via'})
+
+
+_CADEIA = re.compile(
+    r"\b(?:[A-Z][A-Za-zÀ-ÿ0-9'’.-]*|[A-Z]{2,})(?:\s+(?:[A-Z][A-Za-zÀ-ÿ0-9'’.-]*|[A-Z]{2,})){1,5}\b"
+)
+_ENUM_NOME = re.compile(
+    r"\b[A-Z][A-Za-zÀ-ÿ0-9'’.-]*(?:\s*,\s*[A-Z][A-Za-zÀ-ÿ0-9'’.-]*)+(?:\s+e\s+[A-Z][A-Za-zÀ-ÿ0-9'’.-]*)?"
+    r"|\b[A-Z][A-Za-zÀ-ÿ0-9'’.-]*\s+e\s+[A-Z][A-Za-zÀ-ÿ0-9'’.-]*"
+)
+_CARGO_TOKENS = frozenset({
+    'board', 'boards', 'bylaw', 'bylaws', 'chair', 'chairs', 'chairman',
+    'chairwoman', 'chairperson', 'committee', 'committees', 'executive',
+    'executives', 'trustee', 'trustees',
+})
+
+
+def _tokens_cap(texto: str) -> list[str]:
+    return re.findall(r"[A-Z][A-Za-zÀ-ÿ0-9'’.-]*|[A-Z]{2,}", texto)
+
+
+def _cadeia_e_frase_inglesa(cadeia: str) -> bool:
+    """Título inteiro em inglês, com 4+ palavras. Sequência curta de banco continua nome."""
+    partes = tokens(cadeia)
+    if len(partes) < 4:
+        return False
+    ingles = sum(1 for p in partes if p in FORTES or p in LEXICO or p in SOLTAS)
+    return ingles * 2 >= len(partes)
+
+
+def _tem_cargo(texto: str) -> bool:
+    return any(p in _CARGO_TOKENS or p in SOLTAS for p in tokens(texto))
+
+
+def formas_nome_proprio(texto: str) -> list[str]:
+    """Enumerações e cadeias capitalizadas que são nome, não frase inglesa nem cargo."""
+    formas: list[str] = []
+    vistos: set[str] = set()
+
+    def add(bruto: str) -> None:
+        nome = bruto.strip()
+        if len(nome) < 2 or nome in vistos:
+            return
+        vistos.add(nome)
+        formas.append(nome)
+
+    for cad in _CADEIA.findall(texto):
+        if _cadeia_e_frase_inglesa(cad) or _tem_cargo(cad):
+            continue
+        add(cad)
+        for tok in _tokens_cap(cad):
+            chave = _chave(tok)
+            if chave in _CARGO_TOKENS or chave in SOLTAS:
+                continue
+            if chave in FORTES or chave in LEXICO:
+                add(tok)
+    for enum in _ENUM_NOME.findall(texto):
+        if _tem_cargo(enum):
+            continue
+        for tok in _tokens_cap(enum):
+            add(tok)
+    formas.sort(key=len, reverse=True)
+    return formas
+
+
+def mascarar_nomes_proprios(texto: str, origem: str = '') -> str:
+    """Apaga o nome capitalizado. «will» minúsculo, frase inglesa e cargo ficam."""
+    formas = formas_nome_proprio(origem) if origem else []
+    for extra in formas_nome_proprio(texto):
+        if extra not in formas:
+            formas.append(extra)
+    formas.sort(key=len, reverse=True)
+    saida = texto
+    for nome in formas:
+        saida = re.sub(
+            r'(?<![A-Za-zÀ-ÿ])' + re.escape(nome) + r'(?![A-Za-zÀ-ÿ])',
+            ' ',
+            saida,
+        )
+    return saida
+
+
+def _mascarar_siglas_nomes(texto: str) -> str:
+    """Tira siglas e nomes próprios do resultado. Palavra inglesa capitalizada fica."""
+    saida = mascarar_nomes_proprios(texto)
+    saida = re.sub(r'\b[A-Z]{2,}\b', ' ', saida)
+
+    def nome(achado: re.Match[str]) -> str:
+        partes = tokens(achado.group(0))
+        if any(p in FORTES or p in LEXICO or p in SOLTAS for p in partes):
+            return achado.group(0)
+        return ' '
+
+    saida = _NOME.sub(nome, saida)
+
+    def um(achado: re.Match[str]) -> str:
+        chave = _chave(achado.group(0))
+        if chave in FORTES or chave in FUNCIONAIS or chave in LEXICO or chave in SOLTAS:
+            return achado.group(0)
+        return ' '
+
+    return re.sub(r"\b[A-Z][A-Za-zÀ-ÿ0-9'’.-]{1,}\b", um, saida)
+
+
 def resultado_parece_ingles(original: str, traduzido: str) -> bool:
     """True se a tradução ainda é frase inglesa, pela proporção de palavras inglesas.
 
     Uma stopword portuguesa no meio não absolve o resto. Uma glosa entre
-    parênteses, uma vez, sai antes da contagem.
+    parênteses, uma vez, sai antes da contagem. Siglas e nomes próprios do
+    resultado não entram na conta. «via»/«as» em prosa já portuguesa também não.
     """
-    limpo = _GLOSA.sub(' ', _mascarar(original, traduzido), count=1)
+    base = mascarar_nomes_proprios(traduzido, original)
+    limpo = _mascarar_siglas_nomes(_GLOSA.sub(' ', _mascarar(original, base), count=1))
+    limpo = mascarar_nomes_proprios(limpo, original + '\n' + traduzido)
     if not limpo.strip():
         return False
-    _, fortes, funcionais, nlongas, lex = _contagens(limpo)
+    palavras, fortes, funcionais, nlongas, lex = _contagens(limpo)
+    if _marca_portugues(limpo):
+        funcionais = sum(1 for p in palavras if p in FUNCIONAIS and p not in _FUNCIONAL_PT)
+        longas = [p for p in palavras if len(p) >= 3 and p not in _FUNCIONAL_PT]
+        lex = sum(1 for p in longas if p in LEXICO or p in FUNCIONAIS)
+        nlongas = len(longas)
     if fortes >= 1 or funcionais >= 2:
         return True
     return nlongas >= 2 and lex / nlongas >= 0.45
