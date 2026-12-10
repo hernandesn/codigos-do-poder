@@ -124,6 +124,9 @@ def prompt_traducao(lote: list[str]) -> str:
         'Não use (tradução livre) e não deixe a citação em inglês.\n'
         'Traduza cargos e órgãos genéricos: conselho de curadores, presidente do conselho, '
         'comitê executivo, estatuto. Se o termo for inevitável, o original fica entre parênteses uma vez.\n'
+        'Glossário: deixe a sigla, não escreva o nome por extenso, para CIA, FBI, NSA, ONU, UE, FMI, OMS, '
+        'BNDES e USAID. Conselho Administrativo de Defesa Econômica: a primeira menção pode ser '
+        '«Conselho Administrativo de Defesa Econômica (Cade)»; as seguintes, só «Cade».\n'
         'Não resuma e não apague número. Não comente e não use markdown. '
         'Não introduza metáfora de comando (polvo, marionete, títere, comanda, controla).\n'
         'A saída é SOMENTE um array JSON com o mesmo número de strings, na mesma ordem.\n'
@@ -250,8 +253,11 @@ def coletar(doc: dict[str, Any]) -> dict[str, list[Alvo]]:
             return True
 
         _adicionar(grupos, titulo, paths, aplicar_titulo)
-        for kind in ('ligacoes', 'hipoteses'):
-            bloco = item.get(kind)
+        blocos_lig = [('ligacoes', item.get('ligacoes')), ('hipoteses', item.get('hipoteses'))]
+        ctx = item.get('contexto_base')
+        if isinstance(ctx, dict):
+            blocos_lig.append(('contexto_base.ligacoes', ctx.get('ligacoes')))
+        for kind, bloco in blocos_lig:
             if not isinstance(bloco, list):
                 continue
             for j, lig in enumerate(bloco):
@@ -339,8 +345,11 @@ def _limpar_titulos(doc: dict[str, Any]) -> None:
             for fonte in bloco:
                 if isinstance(fonte, dict) and isinstance(fonte.get('titulo'), str):
                     fonte['titulo'] = cortar(limpar_titulo_fonte(fonte['titulo']), LIMITE_TEXTO)
-        for kind in ('ligacoes', 'hipoteses'):
-            bloco = item.get(kind)
+        blocos_lig = [item.get('ligacoes'), item.get('hipoteses')]
+        ctx = item.get('contexto_base')
+        if isinstance(ctx, dict):
+            blocos_lig.append(ctx.get('ligacoes'))
+        for bloco in blocos_lig:
             if not isinstance(bloco, list):
                 continue
             for lig in bloco:
