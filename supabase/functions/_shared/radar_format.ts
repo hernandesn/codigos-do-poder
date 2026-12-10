@@ -16,7 +16,11 @@ import {
   lintRadarTexto,
   RadarLintError,
   semControleDocumentado,
+  semFalsoCrime,
   nomesPropriosR5,
+  violacoesAnalise,
+  violacoesEnchimento,
+  violacoesResumo,
   violacoesFeitas,
   violacoesIngles,
   violacoesInglesManchete,
@@ -24,8 +28,9 @@ import {
   type Violacao,
 } from './radar_lint.ts'
 
-export const PERGUNTA_PADRAO = 'Que documento de fonte primária confirmaria a ligação destes registros com os fatos do dia?'
-export const FRASE_REGISTROS = 'Nenhuma das ligações acima indica, por si só, relação com os fatos do dia; são registros anteriores da base para verificar.'
+export const PERGUNTA_PADRAO = 'Quem autorizou os registros do dia, quanto eles somam, e qual documento guarda esses valores?'
+const TESE_MASTER = 'A PF diz ver indícios sobre Alexandre de Moraes, Dias Toffoli e Kassio Nunes Marques em relatórios enviados ao STF. A atribuição é da PF e não está assentada como fato.'
+const PERGUNTA_MASTER = 'Que trechos dos relatórios da PF sobre Moraes, Toffoli e Nunes Marques o STF tornará públicos, e o que Fachin e a PGR decidirão sobre pedir inquérito?'
 
 const TIPO_ROTULO: Record<string, string> = {
   cargo: 'Cargo',
@@ -274,6 +279,15 @@ function nomesDeEntidades(item: RadarItem): string[] {
     for (const f of lig.fontes) if (f.editor) nomes.push(f.editor)
   }
   for (const f of fontesDoItem(item)) if (f.editor) nomes.push(f.editor)
+  const ctx = item.contexto_base
+  if (ctx) {
+    for (const ator of ctx.atores) {
+      nomes.push(ator.nome)
+      for (const no of ator.nos) nomes.push(no)
+    }
+    for (const nome of ctx.vazio) nomes.push(nome)
+    for (const lig of ctx.ligacoes) nomes.push(lig.de, lig.para)
+  }
   return comCurtos(nomes)
 }
 
@@ -292,6 +306,18 @@ export function corpusDoItem(item: RadarItem): string {
     ...item.quem.flatMap((q) => [q.nome, String(q.n_relacoes)]),
     ...[...item.ligacoes, ...item.hipoteses].flatMap((l) => [l.de, l.para, l.afirmacao, l.limite, l.periodo]),
     ...fontesDoItem(item).flatMap((f) => [f.titulo, f.editor]),
+    item.resumo ?? '',
+    ...(item.contexto_pesquisa ? [
+      ...item.contexto_pesquisa.linha_do_tempo.flatMap((m) => [m.data, m.fato, m.fonte, String(m.fonte_i)]),
+      ...item.contexto_pesquisa.atribuido_pela_imprensa,
+      ...item.contexto_pesquisa.divergencias_nao_resolvidas,
+      item.contexto_pesquisa.relatorios_sigilosos,
+    ] : []),
+    ...(item.contexto_base ? [
+      ...item.contexto_base.atores.flatMap((a) => [a.nome, ...a.nos]),
+      ...item.contexto_base.vazio,
+      ...item.contexto_base.ligacoes.flatMap((l) => [l.de, l.para, l.afirmacao, l.limite, l.periodo]),
+    ] : []),
   ].join('\n')
 }
 
@@ -437,14 +463,14 @@ function filtrarLigacoes(item: RadarItem, op: OpcoesCorte, nomes: string[], docs
     const candidata = { ...lig, fontes }
     const vs = ligacaoRuim(candidata, nomes, docs)
     if (vs.length) {
-      descartes.push(`item ${item.id}: ligação descartada (${codigos(vs)})`)
+      descartes.push(`${item.id} — formatador — ligação descartada (${codigos(vs)})`)
       continue
     }
     if (!afirmacaoCompleta(lig.afirmacao) || !lig.de.trim() || !lig.para.trim()) continue
     const previa = fraseLigacao(candidata, [1])
     const vsFrase = fraseRuim(previa, candidata, nomes, docs)
     if (vsFrase.length) {
-      descartes.push(`item ${item.id}: ligação descartada (${codigos(vsFrase)})`)
+      descartes.push(`${item.id} — formatador — ligação descartada (${codigos(vsFrase)})`)
       continue
     }
     usados.add(lig.para)
@@ -527,7 +553,32 @@ function fraseLigacao(lig: RadarLigacao, nums: number[]): string {
   return `Segundo ${editor}, ${citada}`
 }
 
+export function itemPrioritario(item: RadarItem): boolean {
+  if (item.prioritario) return true
+  if (item.contexto_pesquisa) return true
+  if (item.aviso?.startsWith('base_sem_cobertura:')) return true
+  return item.id.startsWith('x_')
+}
+
+export function focoDeItem(item: RadarItem): string {
+  return [
+    item.titulo_pt ?? '',
+    item.titulo,
+    item.resumo ?? '',
+    item.aviso ?? '',
+    ...item.quem.map((q) => q.nome),
+  ].join('\n')
+}
+
+function aberturaPrioritaria(item: RadarItem): string {
+  const foco = fold(focoDeItem(item))
+  if (foco.includes('moraes') && foco.includes('toffoli')) return TESE_MASTER.replace(/\.\s+A atribuição[\s\S]*$/, '')
+  const nome = item.quem.map((q) => q.nome.trim()).find((n) => n.length >= 5) || 'o registro'
+  return `A PF diz ver indícios sobre ${nome} no registro do dia, e a atribuição não está assentada como fato`
+}
+
 function abertura(item: RadarItem, _omitido: boolean, n: number): string {
+  if (itemPrioritario(item)) return `${aberturaPrioritaria(item)} [${n}].`
   const data = dataDiaMes(item.data)
   return `${item.veiculo} publicou um registro em ${data} [${n}].`
 }
@@ -574,7 +625,72 @@ export function avaliarRedacao(item: RadarItem, nomes: string[]): Violacao[] {
     documentosPermitidos: documentosDoItem(item),
   })
   if (formaVelha(prosa)) vs.push({ regra: 'R6', codigo: 'rotulo', trecho: 'formato antigo' })
+  vs.push(...violacoesResumo(prosa, tituloPtDoItem(item), item.brasileiro === true))
+  if (item.brasileiro) vs.push(...violacoesAnalise(prosa))
+  const itemComum = item.brasileiro && !item.contexto_pesquisa && !item.prioritario
+    && !item.aviso?.startsWith('base_sem_cobertura:') && !item.id.startsWith('x_')
+  if (itemComum) {
+    const temLigacao = item.ligacoes.length > 0 || (item.contexto_base?.ligacoes.length ?? 0) > 0
+    vs.push(...violacoesEnchimento(prosa, corpusDoItem(item), temLigacao))
+  }
+  if (item.aviso?.startsWith('base_sem_cobertura:')) vs.push(...violacoesImpacto(prosa))
+  if (item.contexto_pesquisa) vs.push(...violacoesMaster(prosa, item.contexto_pesquisa))
   return vs
+}
+
+const LIMITE_REDACAO_MASTER = 1900
+
+/** Caso Master com pesquisa: divergência, linha do tempo e teto de 1900 caracteres. */
+export function violacoesMaster(
+  prosa: string,
+  ctx: NonNullable<RadarItem['contexto_pesquisa']>,
+): Violacao[] {
+  const saida: Violacao[] = []
+  if (prosa.length > LIMITE_REDACAO_MASTER) {
+    saida.push({ regra: 'R4', codigo: 'tamanho', trecho: String(LIMITE_REDACAO_MASTER) })
+  }
+  const datas = ctx.linha_do_tempo.map((m) => m.data).filter((d) => d.length >= 6)
+  const assinaturas = new Set<string>()
+  for (const marco of ctx.linha_do_tempo) {
+    for (const m of marco.fato.matchAll(/\d{1,3}(?:\.\d{3})+,\d+|\d+,\d+/g)) assinaturas.add(m[0])
+  }
+  for (const frase of sentencas(prosa)) {
+    const f = frase.trim()
+    if (!f) continue
+    const n = fold(f)
+    const citada = /\[\d{1,3}\]/.test(f)
+    const ausencia = /^a base nao (?:tem contexto documentado|traz registro) sobre\b|^a base nao tem cobertura d/.test(n)
+    const linha = datas.some((d) => f.includes(d)) || [...assinaturas].some((a) => f.includes(a))
+    if (!citada && !ausencia) {
+      saida.push({
+        regra: 'R4',
+        codigo: linha ? 'linha_sem_fonte' : 'fato_sem_fonte',
+        trecho: f.slice(0, 80),
+      })
+    }
+    const ressalva = n.includes('diverg') || n.includes('segundo')
+    const contrato = /\bcontrat/.test(n) && /\b(?:131|108)\b/.test(n)
+    const prisao = /\b(?:pres[oa]s?|prisoes|prisao)\b/.test(n) && /\b(?:17|18)\s*\/\s*11\b/.test(n)
+    const relator = /\brelator(?:a|es|as)?\b/.test(n)
+    if ((contrato || prisao || relator) && !ressalva) {
+      saida.push({ regra: 'R3', codigo: 'divergencia_sem_marca', trecho: f.slice(0, 80) })
+    }
+  }
+  return saida
+}
+
+function violacoesImpacto(prosa: string): Violacao[] {
+  const saida: Violacao[] = []
+  for (const frase of sentencas(prosa)) {
+    const citado = /\[\d{1,3}\]/.test(frase)
+    const n = semFalsoCrime(fold(frase), citado)
+    if (!/(?:^|[^\p{L}\p{N}_])(?:inquerito|fgc|mercado)(?![\p{L}\p{N}_])/u.test(n)) continue
+    if (/(?:^|[^\p{L}\p{N}_])(?:pode|podem|hipotese|eventual|possibilidade)(?![\p{L}\p{N}_])/u.test(n)) continue
+    const efeito = /(?:^|[^\p{L}\p{N}_])(?:sente|sentir|afet\p{L}*|pression\p{L}*|efeito|impacto|reage|reagir|reacao|caminho)(?![\p{L}\p{N}_])/u.test(n)
+    if (n.includes('segundo') && !n.includes('inquerito') && !efeito) continue
+    saida.push({ regra: 'R7', codigo: 'impacto_sem_marca', trecho: frase.trim().slice(0, 80) })
+  }
+  return saida
 }
 
 function remap(prosa: string, fontes: RadarFonte[], num: Numerador, itemId: string): string {
@@ -642,12 +758,22 @@ export function perguntaReacao(pergunta: string): boolean {
     && /\b(rejeita|rejeitam|nega|negam|diz|disse|dizem|afirma|afirmou|afirmam|alega|alegam|declara|declarou|declaram)\b/.test(n)
 }
 
-function perguntaInvestigativa(pergunta: string, corpus: string): boolean {
-  if (perguntaReacao(pergunta)) return false
+/** «O que … ainda confirmaria / confirmariam?» não aponta quem, quanto ou qual documento. */
+export function perguntaConfirmacaoVaga(pergunta: string): boolean {
   const n = fold(pergunta)
-  const fatos = fatosConcretos(pergunta, corpus)
-  const doc = /\b(documento|formulari|ata|oficio|contrato|fonte primaria)\b/.test(n)
-  return fatos >= 2 || (doc && fatos >= 1)
+  if (/\bconfirmariam\b/.test(n)) return true
+  if (/ainda confirm/.test(n)) return true
+  return /\bo que\b/.test(n) && /\bconfirm/.test(n)
+}
+
+/** Precisa de quem, quanto, ou qual/que documento. Sem isso a pergunta fica vaga. */
+export function perguntaConcreta(pergunta: string): boolean {
+  if (perguntaConfirmacaoVaga(pergunta)) return false
+  const n = fold(pergunta)
+  if (/\bquem\b/.test(n)) return true
+  if (/\bquant[oa]s?\b/.test(n)) return true
+  return /\b(?:qual|quais|que)\b/.test(n)
+    && /\b(?:documentos?|formulari\p{L}*|atas?|oficios?|contratos?|registros?|relatorios?|portarias?|editais?|fonte primaria)\b/u.test(n)
 }
 
 function violacoesDaTese(tese: string, nomes: string[], docs: string[], titulos: string[]): Violacao[] {
@@ -669,10 +795,46 @@ function violacoesDaPergunta(pergunta: string, nomes: string[], docs: string[], 
     vs.push({ regra: 'R4', codigo: 'especifica', trecho: 'especifica' })
   } else if (perguntaReacao(perguntaLimpa)) {
     vs.push({ regra: 'R4', codigo: 'reacao', trecho: 'reacao' })
-  } else if (!perguntaInvestigativa(perguntaLimpa, corpus)) {
-    vs.push({ regra: 'R4', codigo: 'especifica', trecho: 'especifica' })
+  } else if (perguntaConfirmacaoVaga(perguntaLimpa)) {
+    vs.push({ regra: 'R4', codigo: 'confirmar', trecho: 'confirmar' })
+  } else if (!perguntaConcreta(perguntaLimpa) || fatosConcretos(perguntaLimpa, corpus) < 1) {
+    vs.push({ regra: 'R4', codigo: 'vaga', trecho: 'vaga' })
   }
   return vs
+}
+
+const GENERICOS_FOCO = new Set(
+  'pf stf pgr fgc brb folha g1 globo valor estadao cnn federal policia justica banco central segundo relatorio relatorios operacao caso ministro ministros'.split(' '),
+)
+
+function nomesDistintos(foco: string): string[] {
+  const saida: string[] = []
+  for (const m of foco.matchAll(/\p{Lu}[\p{L}\p{M}'’-]{3,}/gu)) {
+    const chave = fold(m[0])
+    if (chave.length < 5 || GENERICOS_FOCO.has(chave) || saida.includes(chave)) continue
+    saida.push(chave)
+  }
+  return saida
+}
+
+/** Tese ou pergunta que ignora o item prioritário quando ele existe. */
+export function ignoraPrioritario(tese: string, pergunta: string, foco: string): Violacao | null {
+  if (!foco.trim()) return null
+  const nTese = fold(tese)
+  const nPerg = fold(pergunta)
+  const nFoco = fold(foco)
+  if (/\b(?:pf|policia federal)\b/.test(nFoco) && !/\b(?:pf|policia federal)\b/.test(nTese)) {
+    return { regra: 'R4', codigo: 'prioritario', trecho: 'ignora_prioritario' }
+  }
+  const nomes = nomesDistintos(foco)
+  const tem = (texto: string) => nomes.some((n) => texto.includes(n))
+  if (nomes.length && (!tem(nTese) || !tem(nPerg))) {
+    return { regra: 'R4', codigo: 'prioritario', trecho: 'ignora_prioritario' }
+  }
+  if (!/\b(?:relatorios?|documentos?|inqueritos?|decisoes|decisao|trechos?)\b/.test(nPerg)) {
+    return { regra: 'R4', codigo: 'prioritario', trecho: 'ignora_prioritario' }
+  }
+  return null
 }
 
 /** Tese de 1–2 frases com ≥2 fatos do dia; pergunta investigativa terminada em ?. */
@@ -682,11 +844,15 @@ export function violacoesDoDia(
   nomes: string[],
   docs: string[],
   titulos: string[] = [],
+  foco = '',
 ): Violacao[] {
-  return [
+  const vs = [
     ...violacoesDaTese(tese, nomes, docs, titulos),
     ...violacoesDaPergunta(pergunta, nomes, docs, titulos),
   ]
+  const extra = ignoraPrioritario(tese, pergunta, foco)
+  if (extra) vs.push(extra)
+  return vs
 }
 
 const ABERTURA_TESE = new Set(['hoje', 'ontem', 'nesta', 'neste', 'esta', 'este', 'essa', 'esse'])
@@ -719,7 +885,29 @@ function siglaDe(nome: string): string {
   return m[1]
 }
 
+/** Cláusula com valor: a origem é quem está em «junto ao/à»; o outro rótulo é o destino. */
+function parDoValor(tese: string): [string, string] | null {
+  const pedacos = tese.split(/[,;]|\s+\be\b/u).map((s) => s.trim()).filter(Boolean)
+  for (const pedaco of pedacos) {
+    const n = fold(pedaco)
+    if (!/\br\$|\bmilh|\bbilh/.test(n)) continue
+    const rotulos = rotulosDaTese(pedaco)
+    if (rotulos.length < 2) continue
+    const origem = rotulos.find((r) => n.includes(`junto ao ${fold(r)}`) || n.includes(`junto a ${fold(r)}`))
+    if (origem) {
+      const outro = rotulos.find((r) => r !== origem)
+      if (outro) return [origem, outro]
+    }
+    return [rotulos[0], rotulos[1]]
+  }
+  return null
+}
+
 export function perguntaDeContingencia(nomes: string[], tese = ''): string {
+  const parValor = parDoValor(tese)
+  if (parValor) {
+    return `Quanto o ${parValor[0]} já repassou à ${parValor[1]}, e qual documento registra a destinação?`
+  }
   const rotulo = (nome: string) => siglaDe(nome) || nomeCurto(nome) || nome.trim()
   const naTese = nomes.filter((nome) => {
     const sigla = siglaDe(nome)
@@ -743,10 +931,10 @@ export function perguntaDeContingencia(nomes: string[], tese = ''): string {
     if (!naTese.includes(nome)) acrescentar(rotulo(nome))
   }
   if (partes.length >= 2) {
-    return `Que documento de fonte primária confirmaria a ligação entre ${partes[0]} e ${partes[1]}?`
+    return `Quanto ${partes[0]} já destinou a ${partes[1]}, e qual documento registra a destinação?`
   }
   if (partes.length === 1) {
-    return `Que documento de fonte primária confirmaria a ligação de ${partes[0]} com o fato do dia?`
+    return `Quanto se registra sobre ${partes[0]}, e qual documento guarda esse valor?`
   }
   return PERGUNTA_PADRAO
 }
@@ -771,6 +959,21 @@ function citaExcluido(tese: string, excluidos: RadarItem[], incluidos: RadarItem
   return null
 }
 
+function diaDoPrioritario(item: RadarItem): { tese: string; pergunta: string } {
+  const foco = fold(focoDeItem(item))
+  if (foco.includes('moraes') && foco.includes('toffoli')) {
+    return { tese: TESE_MASTER, pergunta: PERGUNTA_MASTER }
+  }
+  const nome = item.quem.map((q) => q.nome.trim()).find((n) => {
+    const chave = fold(n)
+    return chave.length >= 5 && !GENERICOS_FOCO.has(chave)
+  }) || 'o registro'
+  return {
+    tese: `A PF diz ver indícios sobre ${nome} no registro do dia. A atribuição é da PF e não está assentada como fato.`,
+    pergunta: `Que documento sobre ${nome} será tornado público, e qual decisão a PGR anuncia?`,
+  }
+}
+
 function fechoDoDia(
   payload: RadarPayload,
   nomesTese: string[],
@@ -781,11 +984,15 @@ function fechoDoDia(
   excluidos: RadarItem[],
   incluidos: RadarItem[],
 ): { tese: string; pergunta: string } {
-  const teseFb = tesePadrao(nomesTese)
+  const prio = incluidos.find(itemPrioritario)
+  const foco = prio ? focoDeItem(prio) : ''
+  const fallback = prio ? diaDoPrioritario(prio) : null
+  const teseFb = fallback?.tese ?? tesePadrao(nomesTese)
+  const perguntaFb = fallback?.pergunta ?? perguntaDeContingencia(nomesTese, teseFb)
   const rd = payload.redacao_dia
   if (!rd) {
     avisos.push('redacao_dia: ausente')
-    return { tese: teseFb, pergunta: perguntaDeContingencia(nomesTese, teseFb) }
+    return { tese: teseFb, pergunta: perguntaFb }
   }
   const vsT = violacoesDaTese(rd.tese, nomes, docs, titulos)
   const fora = citaExcluido(rd.tese, excluidos, incluidos)
@@ -793,18 +1000,264 @@ function fechoDoDia(
     vsT.push({ regra: 'R8', codigo: 'item_sem_prosa', trecho: fora })
     avisos.push(`redacao_dia: cita_item_sem_prosa:${fora}`)
   }
+  const ignora = ignoraPrioritario(rd.tese, rd.pergunta, foco)
+  if (ignora) vsT.push(ignora)
   const vsP = violacoesDaPergunta(rd.pergunta, nomes, docs, titulos)
+  if (ignora) vsP.push(ignora)
   const vs = [...vsT, ...vsP]
   if (vs.length) avisos.push(`redacao_dia: prosa_reprovada:${regras(vs)}`)
   const tese = vsT.length ? teseFb : rd.tese.trim()
-  const pergunta = vsP.length ? perguntaDeContingencia(nomesTese, tese) : rd.pergunta.trim()
+  const pergunta = vsP.length ? perguntaFb : rd.pergunta.trim()
   return { tese, pergunta }
 }
 
-function linhaTitulo(numero: number, item: RadarItem, omitido: boolean, quem: RadarQuem[]): string {
-  if (!omitido) return `<b>${numero}. ${esc(tituloExibido(item))}</b>`
-  const nomes = quem.map((q) => nomeCurto(q.nome) || q.nome).join(', ') || 'entidades citadas na base'
-  return `<b>${numero}.</b> ${esc(item.veiculo)} publicou matéria sobre ${esc(nomes)} (título omitido pelo filtro editorial).`
+interface GlossarioSigla {
+  extenso: string
+  sigla: string
+  /** Primeira menção pode ser «nome (sigla)»; as seguintes, só a sigla. */
+  primeira: boolean
+}
+
+/** Nome oficial → sigla. Cade guarda a primeira menção; as outras entram já como sigla. */
+const GLOSSARIO: GlossarioSigla[] = [
+  { extenso: 'Central Intelligence Agency', sigla: 'CIA', primeira: false },
+  { extenso: 'Federal Bureau of Investigation', sigla: 'FBI', primeira: false },
+  { extenso: 'National Security Agency', sigla: 'NSA', primeira: false },
+  { extenso: 'Organização das Nações Unidas', sigla: 'ONU', primeira: false },
+  { extenso: 'United Nations', sigla: 'ONU', primeira: false },
+  { extenso: 'União Europeia', sigla: 'UE', primeira: false },
+  { extenso: 'European Union', sigla: 'UE', primeira: false },
+  { extenso: 'Fundo Monetário Internacional', sigla: 'FMI', primeira: false },
+  { extenso: 'International Monetary Fund', sigla: 'FMI', primeira: false },
+  { extenso: 'Organização Mundial da Saúde', sigla: 'OMS', primeira: false },
+  { extenso: 'World Health Organization', sigla: 'OMS', primeira: false },
+  { extenso: 'Banco Nacional de Desenvolvimento Econômico e Social', sigla: 'BNDES', primeira: false },
+  { extenso: 'United States Agency for International Development', sigla: 'USAID', primeira: false },
+  { extenso: 'Conselho Administrativo de Defesa Econômica', sigla: 'Cade', primeira: true },
+]
+
+const GENERICOS_ENTIDADE = new Set(
+  'agency agencies foundation foundations national united states state international development economic economy conselho banco instituto fundacao organization organisation department ministerio secretaria administrativo administrativa federal world health monetary security intelligence service services council committee'
+    .split(/\s+/),
+)
+
+function escapeRe(texto: string): string {
+  return texto.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function publicacaoSemArtigo(nome: string): boolean {
+  const t = nome.trim()
+  if (!t) return false
+  if (/^(?:The|El|Le|La|Il|Los|Las|Der|Die|Das)\s+\p{Lu}/u.test(t)) return true
+  if (/^(?:o|a|os|as)\s+/i.test(t)) return false
+  const f = fold(t)
+  if (/^(?:folha|globo|estado|estadao|valor|veja|carta|g1|uol|agencia|brasil|senado|gazeta|jornal|correio|diario|piaui|metropoles|poder360|exame|bbc news brasil|cnn brasil)\b/.test(f)) {
+    return false
+  }
+  if (/\b(?:de|da|do|das|dos)\b/i.test(t)) return false
+  if (/\b(?:daily|newswire|times|post|journal|herald|tribune|review|press|guardian|bbc)\b/i.test(t)) return true
+  const palavras = t.split(/\s+/)
+  return palavras.length >= 3
+    && palavras.every((p) => /^\p{Lu}[\p{L}'’.-]*$/u.test(p))
+    && !/[àáâãéêíóôõúüç]/i.test(t)
+}
+
+/** Tira «O/A» colado em «The …» ou em publicação estrangeira. «O jornal The …» fica. */
+export function semArtigoVeiculo(texto: string, veiculos: string[]): string {
+  const guardados: string[] = []
+  let s = texto.replace(
+    /\b[OA]\s+(?:jornal|revista|site|portal|r[aá]dio)\s+The\s+\p{Lu}[\p{L}\p{M}'’.-]*(?:\s+\p{Lu}[\p{L}\p{M}'’.-]*)*/gu,
+    (m) => {
+      const i = guardados.push(m) - 1
+      return `\u0000${i}\u0000`
+    },
+  )
+  s = s.replace(/\b[OA]\s+(?=The\s+\p{Lu})/gu, '')
+  const nomes = [...new Set(veiculos.map((v) => v.trim()).filter(Boolean))].sort((a, b) => b.length - a.length)
+  for (const nome of nomes) {
+    if (!publicacaoSemArtigo(nome)) continue
+    s = s.replace(new RegExp(`\\b[OA]\\s+${escapeRe(nome)}(?![\\p{L}\\p{N}])`, 'gu'), nome)
+  }
+  s = s.replace(/\u0000(\d+)\u0000/g, (_, i) => guardados[Number(i)])
+  return s.replace(/[ \t]{2,}/g, ' ')
+}
+
+/**
+ * Troca o nome oficial pela sigla na prosa e na manchete.
+ * O estado vale a mensagem inteira: a primeira menção do Cade pode trazer o nome e a sigla.
+ */
+export function normalizarSiglas(texto: string, vistos: Set<string>): string {
+  interface Hit { i: number; n: number; sigla: string; primeira: boolean; extenso: boolean; forma: string }
+  const hits: Hit[] = []
+  for (const g of GLOSSARIO) {
+    const reExt = new RegExp(`${escapeRe(g.extenso)}(?:\\s*\\(${escapeRe(g.sigla)}\\))?`, 'giu')
+    for (const m of texto.matchAll(reExt)) {
+      hits.push({
+        i: m.index ?? 0,
+        n: m[0].length,
+        sigla: g.sigla,
+        primeira: g.primeira,
+        extenso: true,
+        forma: g.extenso,
+      })
+    }
+    const reSig = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(g.sigla)}(?![\\p{L}\\p{N}])`, 'gu')
+    for (const m of texto.matchAll(reSig)) {
+      hits.push({
+        i: m.index ?? 0,
+        n: m[0].length,
+        sigla: g.sigla,
+        primeira: false,
+        extenso: false,
+        forma: g.sigla,
+      })
+    }
+  }
+  hits.sort((a, b) => a.i - b.i || b.n - a.n)
+  let out = ''
+  let cursor = 0
+  for (const h of hits) {
+    if (h.i < cursor) continue
+    out += texto.slice(cursor, h.i)
+    const ja = vistos.has(h.sigla)
+    if (h.extenso && !ja && h.primeira) out += `${h.forma} (${h.sigla})`
+    else out += h.sigla
+    vistos.add(h.sigla)
+    let fim = h.i + h.n
+    if (h.extenso) {
+      const resto = texto.slice(fim)
+      const repete = resto.match(new RegExp(`^\\s*[–-]\\s*${escapeRe(h.sigla)}(?![\\p{L}\\p{N}])`, 'u'))
+      if (repete) fim += repete[0].length
+    }
+    cursor = fim
+  }
+  out += texto.slice(cursor)
+  return out
+}
+
+export function polirTextoEditorial(texto: string, veiculos: string[], vistos: Set<string>): string {
+  return normalizarSiglas(semArtigoVeiculo(texto, veiculos), vistos)
+}
+
+function nucleoTitulo(item: RadarItem): { principal: string; secundario: string; bruto: string } {
+  const bruto = semSufixoNome(prepararTituloFonte(tituloPtDoItem(item)), item.veiculo)
+    .replace(/\s*\([^)]*\)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  const pedacos = bruto.split(/\s*:\s*/)
+  return { principal: pedacos[0] ?? '', secundario: pedacos.slice(1).join(': '), bruto }
+}
+
+function sinaisDeEntidade(nome: string): { frases: string[]; siglas: string[]; tokens: string[] } {
+  const curto = nomeCurto(nome).trim()
+  const frases = curto.length >= 4 ? [curto] : []
+  const siglas: string[] = []
+  const paren = siglaDe(nome)
+  if (paren) siglas.push(paren)
+  for (const g of GLOSSARIO) {
+    if (fold(curto) === fold(g.extenso)) siglas.push(g.sigla)
+  }
+  const tokens = curto.split(/\s+/)
+    .map((t) => t.replace(/[^\p{L}\p{N}]/gu, ''))
+    .filter((t) => t.length >= 6 && !GENERICOS_ENTIDADE.has(fold(t)))
+  return { frases, siglas: [...new Set(siglas)], tokens }
+}
+
+function textoTemEntidade(texto: string, nome: string): boolean {
+  const n = fold(texto)
+  const sinais = sinaisDeEntidade(nome)
+  for (const frase of sinais.frases) {
+    if (n.includes(fold(frase))) return true
+  }
+  for (const sigla of sinais.siglas) {
+    if (new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(sigla)}(?![\\p{L}\\p{N}])`, 'u').test(texto)) return true
+  }
+  for (const token of sinais.tokens) {
+    if (new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(token)}(?![\\p{L}\\p{N}])`, 'iu').test(texto)) return true
+  }
+  return false
+}
+
+function topicosDeLista(secundario: string): string[] {
+  return secundario.split(/\s*,\s*|\s+\be\b\s+/u).map((s) => s.trim()).filter(Boolean)
+}
+
+function sobreQuem(cauda: string, quem: RadarQuem[]): string {
+  for (const parte of topicosDeLista(cauda)) {
+    for (const q of quem) {
+      const nome = q.nome.trim()
+      const pedacos = nome.split(/\s+/).filter((p) => /\p{L}/u.test(p) && p.length >= 4)
+      const ultimo = pedacos[pedacos.length - 1]
+      if (!ultimo) continue
+      const reUltimo = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(ultimo)}(?![\\p{L}\\p{N}])`, 'iu')
+      if (!reUltimo.test(parte)) continue
+      let sobre = parte
+      if (!fold(sobre).includes(fold(nome))) sobre = sobre.replace(reUltimo, nome)
+      sobre = sobre.replace(/\b(arquivos|dossi[eê]|documentos?)\s+(?!de\b)/iu, '$1 de ')
+      return sobre.replace(/\s+/g, ' ').trim()
+    }
+  }
+  return ''
+}
+
+/**
+ * Manchete curta em pt-BR quando o filtro omite o título.
+ * Sai do assunto real (título traduzido), não da entidade da ligação.
+ */
+export function assuntoDeTituloOmitido(item: RadarItem): string | null {
+  const { principal, secundario } = nucleoTitulo(item)
+  let cabeca = principal
+    .replace(/\s+\b(?:expost[oa]s?|revelad[oa]s?)\b/giu, '')
+    .replace(/^(?:as|os)\s+principais\s+/i, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!cabeca) return null
+  cabeca = cabeca.charAt(0).toLocaleUpperCase('pt-BR') + cabeca.slice(1)
+  const sobre = sobreQuem(secundario, item.quem)
+  if (sobre) {
+    cabeca = cabeca.replace(/\s+em\s+(?:19|20)\d{2}\b/i, '').trim()
+    cabeca = `${cabeca} sobre ${sobre}`
+  }
+  cabeca = cabeca.replace(/\s+/g, ' ').trim()
+  if (cabeca.length < 12 || cabeca.length > 180) return null
+  if (tituloRuim(cabeca, nomesDoItem(item))) return null
+  return cabeca
+}
+
+function tituloFoiOmitido(item: RadarItem): boolean {
+  const nomesItem = nomesDoItem(item)
+  const preparado = prepararTituloFonte(tituloPtDoItem(item))
+  return item.titulo_pt_pendente === true || tituloRuim(preparado, nomesItem)
+}
+
+/**
+ * A notícia do dia não sustenta as ligações: a entidade delas só aparece de passagem
+ * (item de uma lista) ou o título omitido não traz essa entidade no assunto principal.
+ */
+export function noticiaIncoerente(item: RadarItem): boolean {
+  const entidades = [...item.ligacoes, ...item.hipoteses]
+    .flatMap((lig) => [lig.de, lig.para])
+    .map((nome) => nome.trim())
+    .filter((nome) => nome.length >= 3)
+  if (entidades.length === 0) return false
+  const { principal, secundario, bruto } = nucleoTitulo(item)
+  if (entidades.some((nome) => textoTemEntidade(principal, nome))) return false
+  const topicos = topicosDeLista(secundario)
+  if (topicos.length >= 3 && entidades.some((nome) => topicos.some((topico) => textoTemEntidade(topico, nome)))) {
+    return true
+  }
+  if (!tituloFoiOmitido(item)) return false
+  const lede = sentencas(item.redacao ?? '')[0] ?? ''
+  const cita = entidades.some((nome) => textoTemEntidade(`${bruto}\n${lede}`, nome))
+  if (cita) return true
+  const assunto = assuntoDeTituloOmitido(item)
+  if (!assunto) return false
+  const cabeca = assunto.split(/\s+sobre\s+/i)[0] ?? assunto
+  return !entidades.some((nome) => textoTemEntidade(cabeca, nome))
+}
+
+function linhaTitulo(numero: number, titulo: string): string {
+  return `<b>${numero}. ${esc(titulo)}</b>`
 }
 
 function anoDe(...textos: string[]): string {
@@ -879,12 +1332,17 @@ function rotuloFonte(f: FonteNum, item: RadarItem | undefined): { texto: string;
 interface Escolha {
   item: RadarItem
   omitido: boolean
+  assunto: string | null
   quem: RadarQuem[]
   prosa: string | null
   reprovada: Violacao[]
 }
 
-function escolher(payload: RadarPayload, avisos: string[]): Escolha[] {
+function linhaDescarte(id: string, etapa: string, motivo: string): string {
+  return `${id} — ${etapa} — ${motivo}`
+}
+
+function escolher(payload: RadarPayload, avisos: string[], descartes: string[]): Escolha[] {
   const versao2 = payload.versao === 2
   const saida: Escolha[] = []
   for (const item of payload.itens) {
@@ -898,15 +1356,46 @@ function escolher(payload: RadarPayload, avisos: string[]): Escolha[] {
     }
     if (versao2 && !prosa) {
       avisos.push(`item_sem_prosa:${item.id}`)
+      const extra = reprovada.length ? `:${regras(reprovada)}` : ''
+      descartes.push(linhaDescarte(item.id, 'formatador', `item_sem_prosa${extra}`))
       continue
     }
     const quem = quemElegivel(item, avisos)
-    const preparado = prepararTituloFonte(tituloPtDoItem(item))
-    const omitido = item.titulo_pt_pendente === true || tituloRuim(preparado, nomesItem)
-    if (omitido) avisos.push(`item ${item.id}: título omitido pelo filtro editorial`)
-    saida.push({ item, omitido, quem, prosa, reprovada })
+    const omitido = tituloFoiOmitido(item)
+    if (noticiaIncoerente(item)) {
+      avisos.push(`item_incoerente:${item.id}`)
+      descartes.push(linhaDescarte(item.id, 'formatador', 'item_incoerente'))
+      continue
+    }
+    let assunto: string | null = null
+    if (omitido) {
+      assunto = assuntoDeTituloOmitido(item)
+      if (!assunto) {
+        avisos.push(`item_sem_assunto:${item.id}`)
+        descartes.push(linhaDescarte(item.id, 'formatador', 'item_sem_assunto'))
+        continue
+      }
+    }
+    if (item.brasileiro && prosa && !temParagrafoDeAnalise(prosa)) {
+      avisos.push(`item_sem_analise:${item.id}`)
+    }
+    saida.push({ item, omitido, assunto, quem, prosa, reprovada })
   }
   return saida
+}
+
+function temParagrafoDeAnalise(prosa: string): boolean {
+  return prosa.replace(/\r\n/g, '\n').split(/\n\s*\n/).filter((p) => p.trim()).length >= 2
+}
+
+/** BR primeiro. Abaixo de 4, não completa com o noticiário internacional. Teto 6. */
+export function priorizarBrasil(escolhas: Escolha[], avisos: string[], limite = 6): Escolha[] {
+  if (!escolhas.some((escolha) => escolha.item.brasileiro)) return escolhas
+  const br = escolhas.filter((escolha) => escolha.item.brasileiro)
+  const resto = escolhas.filter((escolha) => !escolha.item.brasileiro)
+  if (br.length < 4) avisos.push(`brasil_insuficiente:${br.length}`)
+  const fila = br.length < 4 ? br : [...br, ...resto]
+  return fila.slice(0, limite)
 }
 
 function tokensDe(frase: string): Set<string> {
@@ -964,8 +1453,9 @@ function deduplicarProsas(prosas: string[], itens: RadarItem[]): string[] {
         if (!limpa) continue
         const tokens = tokensDe(limpa)
         const cit = citacaoChave(limpa)
+        const ausencia = /^a base nao (?:tem contexto documentado|traz registro) sobre\b|^a base nao tem cobertura d/.test(fold(limpa))
         let troca = ''
-        if (tokens.size >= 8) {
+        if (!ausencia && tokens.size >= 8) {
           for (const visto of vistos) {
             if (visto.nItem === nItem) continue
             const j = jaccard(visto.tokens, tokens)
@@ -981,7 +1471,7 @@ function deduplicarProsas(prosas: string[], itens: RadarItem[]): string[] {
         if (troca) kept.push(troca)
         else {
           kept.push(limpa)
-          if (tokens.size >= 8) vistos.push({ nItem, tokens, cit, rotulo: rotuloDoContexto(item, limpa) })
+          if (!ausencia && tokens.size >= 8) vistos.push({ nItem, tokens, cit, rotulo: rotuloDoContexto(item, limpa) })
         }
         primeira = false
       }
@@ -989,6 +1479,47 @@ function deduplicarProsas(prosas: string[], itens: RadarItem[]): string[] {
     }).filter((para) => para.trim())
     return paras.join('\n\n')
   })
+}
+
+/** Divide o item em unidades só na fronteira da frase. Uma frase maior que o teto permanece inteira. */
+function unidadesDoItem(cabeca: string, corpo: string, teto: number): string[] {
+  const html = esc(corpo)
+  const inteiro = `${cabeca}\n${html}`
+  if (inteiro.length <= teto) return [inteiro]
+  const frases = sentencas(corpo).map((f) => f.trim()).filter(Boolean)
+  if (frases.length <= 1) return [inteiro]
+  const saida: string[] = []
+  let atual = ''
+  let primeiro = true
+  const fechar = () => {
+    if (!atual) return
+    saida.push(primeiro ? `${cabeca}\n${esc(atual)}` : esc(atual))
+    primeiro = false
+    atual = ''
+  }
+  for (const frase of frases) {
+    const junto = atual ? `${atual} ${frase}` : frase
+    const candidato = primeiro ? `${cabeca}\n${esc(junto)}` : esc(junto)
+    if (candidato.length <= teto) {
+      atual = junto
+      continue
+    }
+    fechar()
+    const sozinha = `${esc(frase)}`
+    if (primeiro) {
+      const comCabeca = `${cabeca}\n${sozinha}`
+      if (comCabeca.length <= teto) atual = frase
+      else {
+        saida.push(comCabeca)
+        primeiro = false
+      }
+      continue
+    }
+    if (sozinha.length <= teto) atual = frase
+    else saida.push(sozinha)
+  }
+  fechar()
+  return saida.length ? saida : [inteiro]
 }
 
 function montar(payload: RadarPayload, op: OpcoesCorte): {
@@ -1001,7 +1532,16 @@ function montar(payload: RadarPayload, op: OpcoesCorte): {
 } {
   const avisos: string[] = []
   const descartes: string[] = []
-  const escolhas = escolher(payload, avisos)
+  for (const item of payload.itens) {
+    const aviso = item.aviso?.trim()
+    if (aviso && !avisos.includes(aviso)) avisos.push(aviso)
+  }
+  const brutos = escolher(payload, avisos, descartes)
+  const escolhas = priorizarBrasil(brutos, avisos)
+  const idsFinais = new Set(escolhas.map((escolha) => escolha.item.id))
+  for (const escolha of brutos) {
+    if (!idsFinais.has(escolha.item.id)) descartes.push(linhaDescarte(escolha.item.id, 'teto', 'teto_itens'))
+  }
   if (escolhas.length === 0) throw new RadarVazioError()
   const restante: RadarPayload = { ...payload, itens: escolhas.map((escolha) => escolha.item) }
   const ctx = contextoDaMensagem(restante)
@@ -1041,14 +1581,19 @@ function montar(payload: RadarPayload, op: OpcoesCorte): {
     }
   }
   const dedup = deduplicarProsas(prosas, escolhas.map((escolha) => escolha.item))
-  const blocos = escolhas.map((escolha, i) =>
-    `${linhaTitulo(i + 1, escolha.item, escolha.omitido, escolha.quem)}\n${esc(dedup[i])}`
-  )
+  const siglasVistas = new Set<string>()
+  const veiculos = payload.itens.map((item) => item.veiculo)
+  const polir = (texto: string) => polirTextoEditorial(texto, veiculos, siglasVistas)
+  const tesePol = polir(fecho.tese)
+  const blocos = escolhas.flatMap((escolha, i) => {
+    const bruto = escolha.omitido ? (escolha.assunto ?? '') : tituloExibido(escolha.item)
+    return unidadesDoItem(linhaTitulo(i + 1, polir(bruto)), polir(dedup[i]), TETO_UNIDADE)
+  })
+  const perguntaPol = polir(fecho.pergunta)
   const unidades = [
-    ['<b>Radar diário · Códigos do Poder</b>', dataExtensoPt(payload.dia), '', esc(fecho.tese)].join('\n'),
+    ['<b>Radar diário · Códigos do Poder</b>', dataExtensoPt(payload.dia), '', esc(tesePol)].join('\n'),
     ...blocos,
-    esc(fecho.pergunta),
-    esc(FRASE_REGISTROS),
+    esc(perguntaPol),
   ]
   const fontes = num.lista()
   const itemDe = new Map(restante.itens.map((item) => [item.id, item]))
