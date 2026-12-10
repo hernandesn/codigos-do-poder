@@ -212,7 +212,7 @@ Deno.test('contexto_pesquisa opcional cabe no schema e estoura no limite', () =>
   assert(!('origem' in (ctx as unknown as Record<string, unknown>)))
   assert(!validateRadarPayload(payloadMinimo((p) => {
     p.itens[0].contexto_pesquisa = {
-      linha_do_tempo: [{ ...marco, fato: 'x'.repeat(401) }],
+      linha_do_tempo: [{ ...marco, fato: 'x'.repeat(601) }],
       atribuido_pela_imprensa: [],
       divergencias_nao_resolvidas: [],
       relatorios_sigilosos: '',
