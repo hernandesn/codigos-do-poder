@@ -18,9 +18,9 @@ function assertPautaFinal(value: unknown): asserts value is ChatFinal {
   assert(tipos.has('documentado') && tipos.has('hipotese'), 'pauta tem Fato e Hipótese')
   for (const bloco of final.blocos) assertBloco(bloco)
   assert(Array.isArray(final.fontes) && final.fontes.length > 0, 'final.fontes')
-  // UX3a não expõe em_aberto no evento final: a pergunta fecha o texto do último bloco.
+  // UX3a não expõe em_aberto no evento final: nenhuma pergunta é anexada ao último bloco.
   const ultimo = final.blocos.at(-1)
-  assert(typeof ultimo?.texto === 'string' && /\?\s*$/.test(ultimo.texto), 'pergunta de aprofundamento só no fim')
+  assert(typeof ultimo?.texto === 'string' && !/Que documento detalharia/.test(ultimo.texto), 'sem pergunta anexada no fim')
 }
 
 const request = (mensagem: string) => ({ mensagem, modelo: 'basico', contexto: { entidades: [] } })
@@ -182,14 +182,14 @@ Deno.test('pauta: prompt compacto, schema de hipótese, sanitização e contrato
   assert(sanitizeAnswer({ blocos: [{ tipo: 'documentado', texto: 'Eles cometeram crime.', fontes: ['S02'], entidades: ['rockefeller'], relacoes: ['E005'] }] }, ctx).answer.blocos.length === 0)
   assert(!/t14_epstein|Epstein ×|pauta23|\.md|research_cluster/.test(publicChatText('t14_epstein Epstein × família Rothschild pauta23 arquivo.md research_cluster')))
 })
-Deno.test('P1 completo usa modelo mock, fonte real e final no contrato; pergunta só ao final', async () => {
+Deno.test('P1 completo usa modelo mock, fonte real e final no contrato; sem pergunta anexada', async () => {
   const db = createMemoryDb({ clock }); const ctx = await rock(); db.chatContext = async () => ctx
   const model: OpenRouterClient = { async *stream() { yield { delta: JSON.stringify({ blocos: [], sem_base: true, em_aberto: 'você busca controvérsias?' }) } } }
   const result = await runChat({ userId: USER, body: request('sugira pra mim um tema bem polêmico sobre os rockefellers'), db, clock, inferenceKey: key, openrouter: model })
   const event = result.events.find(e => e.event === 'final'); assert(event?.event === 'final'); assertPautaFinal(event.data)
   const final = event.data as ChatFinal
   assert(final.blocos.filter(b => b.tipo === 'documentado').length >= 3 && final.blocos.filter(b => b.tipo === 'documentado').length <= 5)
-  assert(final.blocos.at(-1)?.texto.endsWith('Qual desses temas você quer aprofundar?'))
+  assert(!final.blocos.at(-1)?.texto.endsWith('Qual desses temas você quer aprofundar?'))
   assert(!JSON.stringify(final).includes('busca controvérsias'))
   assert(!result.events.some(e => e.event === 'delta'), 'prosa bruta do modelo não é publicada no SSE de pauta')
   const preparedDb = createMemoryDb({ clock }); preparedDb.chatContext = async () => ctx

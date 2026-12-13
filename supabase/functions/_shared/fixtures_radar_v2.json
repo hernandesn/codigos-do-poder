@@ -1,0 +1,125 @@
+{
+  "versao": 2,
+  "dia": "2026-12-08",
+  "gerado_em": "2026-12-08T06:29:49-04:00",
+  "base": { "entidades": 40, "relacoes": 120, "fontes": 15 },
+  "n_noticias": 4,
+  "redacao_dia": {
+    "tese": "A Folha registra a Entidade Alfa, e O Globo comenta a Entidade Beta.",
+    "pergunta": "A Entidade Alfa pede a próxima checagem?"
+  },
+  "itens": [
+    {
+      "id": "n-alfa",
+      "titulo": "Alfa takes the board seat in December",
+      "titulo_pt": "Alfa assume cargo no conselho em dezembro",
+      "veiculo": "Folha",
+      "data": "2026-12-07T18:00:00-04:00",
+      "link": "https://exemplo.test/alfa",
+      "tambem": [],
+      "quem": [{ "nome": "Entidade Alfa", "tipo": "pessoa", "n_relacoes": 4 }],
+      "ligacoes": [{
+        "grau": "documentado",
+        "de": "Entidade Alfa",
+        "para": "Entidade Beta",
+        "tipo": "cargo",
+        "periodo": "2020",
+        "estado": "historico",
+        "afirmacao": "A Entidade Alfa ocupou um cargo na Entidade Beta em 2020.",
+        "limite": "O cargo não descreve hierarquia.",
+        "peso": 5,
+        "fontes": [{ "titulo": "Registro de cargo", "editor": "Diário Oficial", "url": "https://exemplo.test/alfa-fonte" }]
+      }],
+      "hipoteses": [],
+      "fontes_item": [
+        { "titulo": "Alfa assume cargo no conselho em dezembro", "editor": "Folha", "url": "https://exemplo.test/alfa" },
+        { "titulo": "Registro de cargo", "editor": "Diário Oficial", "url": "https://exemplo.test/alfa-fonte" }
+      ],
+      "redacao": "A Folha publicou em 7 de dezembro de 2026 que a Entidade Alfa assume cargo no conselho [1]. A base tem 4 relações registradas de Entidade Alfa, mas nenhuma ligada ao fato do dia. Em 2020, a Entidade Alfa ocupou um cargo na Entidade Beta [2]."
+    },
+    {
+      "id": "n-beta",
+      "titulo": "Beta comenta o acordo de 2019",
+      "titulo_pt": "Beta comenta o acordo de 2019",
+      "veiculo": "O Globo",
+      "data": "2026-12-07T18:00:00-04:00",
+      "link": "https://exemplo.test/beta",
+      "tambem": [],
+      "quem": [{ "nome": "Entidade Beta", "tipo": "pessoa", "n_relacoes": 5 }],
+      "ligacoes": [{
+        "grau": "indicado",
+        "de": "Entidade Beta",
+        "para": "Entidade Alfa",
+        "tipo": "acordo",
+        "periodo": "2019",
+        "estado": "historico",
+        "afirmacao": "A Entidade Beta assinou o acordo com a Entidade Alfa em 2019.",
+        "limite": "A nota não descreve o teor do acordo.",
+        "peso": 4,
+        "fontes": [{ "titulo": "Nota sobre o acordo", "editor": "Revista Piauí", "url": "https://exemplo.test/beta-fonte" }]
+      }],
+      "hipoteses": [],
+      "fontes_item": [
+        { "titulo": "Beta comenta o acordo de 2019", "editor": "O Globo", "url": "https://exemplo.test/beta" },
+        { "titulo": "Nota sobre o acordo", "editor": "Revista Piauí", "url": "https://exemplo.test/beta-fonte" }
+      ],
+      "redacao": "O Globo publicou em 7 de dezembro de 2026 um comentário sobre a Entidade Beta [1]. A base tem 5 relações registradas de Entidade Beta, mas nenhuma ligada ao fato do dia. Segundo a Revista Piauí, a Entidade Beta assinou o acordo com a Entidade Alfa em 2019 [2]."
+    },
+    {
+      "id": "n-gama",
+      "titulo": "Gama envia nota à redação",
+      "titulo_pt": "Gama envia nota à redação",
+      "veiculo": "Gazeta",
+      "data": "2026-12-07T18:00:00-04:00",
+      "link": "https://exemplo.test/gama",
+      "tambem": [],
+      "quem": [{ "nome": "Entidade Gama", "tipo": "pessoa", "n_relacoes": 2 }],
+      "ligacoes": [],
+      "hipoteses": [{
+        "grau": "hipotese",
+        "de": "Entidade Gama",
+        "para": "Entidade Beta",
+        "tipo": "oficio",
+        "periodo": "2018",
+        "estado": "historico",
+        "afirmacao": "A Entidade Gama teria enviado um ofício à Entidade Beta em 2018.",
+        "limite": "A leitura segue a testar.",
+        "peso": 1,
+        "fontes": [{ "titulo": "Nota interna do ofício", "editor": "Gazeta", "url": "https://exemplo.test/gama-fonte" }]
+      }],
+      "fontes_item": [
+        { "titulo": "Gama envia nota à redação", "editor": "Gazeta", "url": "https://exemplo.test/gama" },
+        { "titulo": "Nota interna do ofício", "editor": "Gazeta", "url": "https://exemplo.test/gama-fonte" }
+      ],
+      "redacao": "A Gazeta publicou em 7 de dezembro de 2026 a nota sobre a Entidade Gama [1]. A base tem 2 relações registradas de Entidade Gama, mas nenhuma ligada ao fato do dia. A hipótese, não comprovada, é que a Entidade Gama teria enviado um ofício à Entidade Beta em 2018 [2]."
+    },
+    {
+      "id": "n-delta",
+      "titulo": "Delta publica balanço do trimestre",
+      "titulo_pt": "Delta publica balanço do trimestre",
+      "veiculo": "Correio",
+      "data": "2026-12-07T18:00:00-04:00",
+      "link": "https://exemplo.test/delta",
+      "tambem": [],
+      "quem": [{ "nome": "Entidade Delta", "tipo": "pessoa", "n_relacoes": 6 }],
+      "ligacoes": [{
+        "grau": "documentado",
+        "de": "Entidade Delta",
+        "para": "Diário Oficial",
+        "tipo": "publicacao",
+        "periodo": "2021",
+        "estado": "historico",
+        "afirmacao": "A Entidade Delta publicou o balanço no Diário Oficial em 2021, e o registro descreve essa publicação.",
+        "limite": "O registro não descreve o teor do balanço.",
+        "peso": 3,
+        "fontes": [{ "titulo": "Board of Directors minutes", "editor": "Diário Oficial", "url": "https://exemplo.test/delta-fonte" }]
+      }],
+      "hipoteses": [],
+      "fontes_item": [
+        { "titulo": "Delta publica balanço do trimestre", "editor": "Correio", "url": "https://exemplo.test/delta" },
+        { "titulo": "Board of Directors minutes", "editor": "Diário Oficial", "url": "https://exemplo.test/delta-fonte" }
+      ],
+      "redacao": "Tudo indica que a Entidade Delta recebeu 9999 reais em 1888."
+    }
+  ]
+}

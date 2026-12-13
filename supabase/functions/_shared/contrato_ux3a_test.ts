@@ -82,8 +82,14 @@ export function assertFinal(value: unknown): void {
   assert(isRecord(value), 'final objeto')
   for (const key of FINAL_KEYS) assert(key in value, `final.${key}`)
   for (const key of Object.keys(value)) {
-    if (key === 'usage') continue
+    if (key === 'usage' || key === 'fontes_numeradas') continue
     assert((FINAL_KEYS as readonly string[]).includes(key), `final campo extra ${key}`)
+  }
+  if ('fontes_numeradas' in value) {
+    assert(Array.isArray(value.fontes_numeradas), 'fontes_numeradas')
+    for (const item of value.fontes_numeradas as unknown[]) {
+      assert(isRecord(item) && typeof item.n === 'number' && typeof item.id === 'string', 'fontes_numeradas item')
+    }
   }
   assert(!('saldo' in value), 'sem alias saldo')
   assert(typeof value.conversa_id === 'string' && value.conversa_id.length > 0, 'final.conversa_id')
@@ -93,7 +99,7 @@ export function assertFinal(value: unknown): void {
     assertBloco(bloco)
     tipos.add((bloco as { tipo: string }).tipo)
   }
-  assert(tipos.has('documentado') && tipos.has('inferencia'), 'os dois tipos de bloco')
+  assert(tipos.has('documentado'), 'bloco documentado')
   assert(Array.isArray(value.entidades), 'final.entidades')
   for (const item of value.entidades) {
     assert(isRecord(item), 'entidade objeto')

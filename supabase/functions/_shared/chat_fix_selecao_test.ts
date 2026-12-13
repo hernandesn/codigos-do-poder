@@ -167,7 +167,8 @@ Deno.test('1 seleção Soros/Lula ignora febre amarela e aponta Lula ausente', a
   assert(finalEv && finalEv.event === 'final', 'sem recusa seca: responde com o mais próximo da base')
   assert(finalEv.data.blocos.some((b) => b.tipo === 'documentado'), 'traz bloco documentado de Soros')
   const blocoAusente = finalEv.data.blocos.find((b) => b.texto.includes('Lula não está na base do atlas.'))
-  assert(blocoAusente && blocoAusente.tipo === 'inferencia', 'aponta Lula ausente em bloco inferencia')
+  assert(blocoAusente, 'aponta Lula ausente')
+  assert(blocoAusente.texto.includes('O que a base não prova:'), 'ausência marcada no corpo, não como fato solto')
   proibido(JSON.stringify(fluxo.emitted), ['febre', 'Febre', 'vacina', 'AP_E39', 'AP_E41', 'Resposta montada direto da base'])
   eq(JSON.stringify(Object.keys(prepared.meta).sort()), JSON.stringify([
     'conversa_id', 'custo_estimado', 'gratis_restantes', 'modelo', 'n_entidades', 'n_fontes', 'saldo_pago',
@@ -250,8 +251,8 @@ Deno.test('6 apelidos [n] no prompt e tradução n/#n/campo errado', () => {
   }
   const prompt = buildSystemPrompt('basico', ctx)
   assert(prompt.includes('[1]'), 'apelido no prompt')
-  assert(prompt.includes('Cite só "[n]".'), 'instrução de apelido')
-  assert(prompt.includes('Não ponha ids no texto.'), 'instrução de ids no texto')
+  assert(prompt.includes('Campos estruturais: só apelidos "[n]".'), 'instrução de apelido')
+  assert(prompt.includes('Não ponha ids internos no texto.'), 'instrução de ids no texto')
   proibido(prompt, ['zz_alpha', 'zz_rel_01', 'zz_fonte_01'])
   const { idPorNumero } = apelidarRecorte(ctx)
   const bruto = {
@@ -419,7 +420,7 @@ Deno.test('troca de id cru é uma passada só', () => {
   eq(ocultarIdsVisiveis('bb_inner sozinho', ctx), 'Nome Interno sozinho', 'o id interno ainda sai do texto original')
 })
 
-Deno.test('9 em_aberto fecha o último bloco em parágrafo próprio', async () => {
+Deno.test('9 em_aberto não é anexado ao último bloco', async () => {
   const store = createMemoryDb({ clock: CLOCK })
   const prepared = await preparar(store, 'Quais as conexões documentadas de Mauá e suas fontes?', ['maua'])
   const fluxo = await fluir(store, prepared, JSON.stringify({
@@ -441,9 +442,9 @@ Deno.test('9 em_aberto fecha o último bloco em parágrafo próprio', async () =
   const final = finalOf(fluxo.emitted)
   const ultimo = final.blocos.at(-1)
   assert(ultimo, 'último bloco')
-  assert(ultimo.texto.includes('\n\nQue documento detalharia o papel de Mauá?'), 'parágrafo próprio, pergunta do código')
+  assert(!ultimo.texto.includes('\n\nQue documento detalharia o papel de Mauá?'), 'sem pergunta do código')
   assert(!ultimo.texto.includes('novo. Que documento'), 'não fica na mesma frase')
-  assert(!ultimo.texto.includes('deixa em aberto'), 'em_aberto do modelo não entra')
+  assert(!ultimo.texto.includes('Que documento detalharia'), 'sem pergunta estrutural')
 })
 
 Deno.test('10 Fundação X troca para foundation só com raiz do tipo fundacao', async () => {

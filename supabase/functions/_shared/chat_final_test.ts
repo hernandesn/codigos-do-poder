@@ -35,7 +35,7 @@ Deno.test('adaptador recebe final do modelo fake, cobra cota e mantém fontes em
   const db=createMemoryDb()
   const model:OpenRouterClient={async *stream(){yield {delta:JSON.stringify({blocos:[{tipo:'documentado',texto:'Mauá aparece no recorte documental.',entidades:['maua'],relacoes:['r1'],fontes:['S1']}],entidades:['maua'],fontes:['S1'],avisos:[],sem_base:false})};yield {usage:{prompt_tokens:20,completion_tokens:20,cost:0.0001}}}}
   const r=await collectChatFinal({userId:USER,body:body(),db,openrouter:model,budgetUsd:3,loadInferenceKey:accepted})
-  assert(r.final);equal(db.commitCalls,1);assert(finalPlainText(r).includes('DOCUMENTADO'));assert(finalPlainText(r).includes('FONTES'));equal(r.final.gratis_restantes,19)
+  assert(r.final);equal(db.commitCalls,1);assert(finalPlainText(r).includes('Mauá'));assert(!finalPlainText(r).includes('DOCUMENTADO'));equal(r.final.gratis_restantes,19)
 })
 Deno.test('adaptador do Telegram responde Fale sobre soros com entidades vazias',async()=>{
   const db=createMemoryDb()

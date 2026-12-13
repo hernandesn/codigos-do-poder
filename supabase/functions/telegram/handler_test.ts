@@ -1,11 +1,13 @@
 import { createTelegramHandler,LINK_INSTRUCTIONS } from './handler.ts'
 import { createTelegramSender,splitTelegramText } from '../_shared/telegram_client.ts'
 import { generateLinkCode,hashLinkCode } from '../_shared/telegram_auth.ts'
+import { TEXTO_RADAR_OFF,TEXTO_RADAR_ON,type RadarSubsDb } from '../_shared/radar_commands.ts'
 import { FAKE_TOKEN,FAKE_PEPPER,FAKE_SECRET,NOW,USER,OTHER,assert,equal,signedInitData,testDb } from '../_shared/telegram_test_fixture.ts'
-function fixture() {
+function fixture(radar?:RadarSubsDb) {
   const state=testDb(),sent:{id:string;text:string}[]=[],asked:{user:string;body:unknown}[]=[],logs:unknown[]=[]
   let dbCalls=0
   const handler=createTelegramHandler({webhookSecret:()=>FAKE_SECRET,botToken:()=>FAKE_TOKEN,linkPepper:()=>FAKE_PEPPER,db:async()=>{dbCalls++;return state.db},now:()=>NOW,
+    ...(radar?{radar}:{}),
     send:async(id,text)=>{sent.push({id,text})},ask:async(user,body)=>{asked.push({user,body});return {status:422,code:'fora_da_base',message:'Não encontrei isso na base do atlas.'}},log:e=>{logs.push(e)}})
   const update=(text='Pergunta sintética',n=1,extra:Record<string,unknown>={})=>({update_id:n,message:{chat:{id:101,type:'private'},from:{id:101},text},...extra})
   const webhook=(body:unknown,secret:string|null=FAKE_SECRET)=>handler(new Request('http://local/telegram',{method:'POST',headers:secret?{'x-telegram-bot-api-secret-token':secret}:{},body:JSON.stringify(body)}))
@@ -157,4 +159,45 @@ Deno.test('falhas de envio não propagam URL/token ou corpo remoto',async()=>{
     let message='';try{await createTelegramSender(FAKE_TOKEN,mock)('101','x')}catch(e){message=(e as Error).message}
     equal(message,'telegram_envio_falhou')
   }
+})
+function radarMem() {
+  const calls:string[]=[]
+  const db:RadarSubsDb={
+    async subscribe(c,u){calls.push(`on:${c}:${u}`);return true},
+    async unsubscribe(c,u){calls.push(`off:${c}:${u}`);return true},
+  }
+  return {calls,db}
+}
+Deno.test('radar privado liga e desliga sem modelo; grupo, bot e argumento extra não chamam o radar',async()=>{
+  const mem=radarMem(),f=fixture(mem.db)
+  f.links.set('101',USER)
+  await f.webhook(f.update('/radar_on'))
+  equal(f.sent[0].text,TEXTO_RADAR_ON);equal(mem.calls,['on:101:101']);equal(f.asked.length,0)
+  await f.webhook(f.update('/RADAR_OFF',2))
+  equal(f.sent[1].text,TEXTO_RADAR_OFF);equal(mem.calls[1],'off:101:101')
+  await f.webhook(f.update('/radar_on@aion_codigosdopoder_bot',3))
+  equal(mem.calls[2],'on:101:101');equal(f.asked.length,0)
+  const antes=mem.calls.length
+  await f.webhook(f.update('/radar_on agora',4));equal(mem.calls.length,antes);equal(f.asked.length,1)
+  const isolado=radarMem(),grupo=fixture(isolado.db)
+  await grupo.webhook(grupo.update('/radar_on',1,{message:{chat:{id:101,type:'group'},from:{id:101},text:'/radar_on'}}))
+  await grupo.webhook(grupo.update('/radar_on',2,{message:{chat:{id:101,type:'private'},from:{id:101,is_bot:true},text:'/radar_on'}}))
+  equal(grupo.dbCalls(),0);equal(grupo.sent.length,0);equal(isolado.calls,[])
+  const dupMem=radarMem(),dup=fixture(dupMem.db)
+  await dup.webhook(dup.update('/radar_on',9));await dup.webhook(dup.update('/radar_on',9))
+  equal(dup.sent.length,1);equal(dupMem.calls,['on:101:101'])
+})
+Deno.test('radar_off com rate esgotado cancela sem gastar rate; radar_on não passa',async()=>{
+  const mem=radarMem(),f=fixture(mem.db)
+  f.rates.set('101',Array.from({length:8},()=>NOW))
+  const ratesAntes=f.calls.filter(x=>x==='rate').length
+  equal((await f.webhook(f.update('/radar_off'))).status,200)
+  equal(f.sent[0].text,TEXTO_RADAR_OFF);equal(mem.calls,['off:101:101']);equal(f.rates.get('101')?.length,8);equal(f.calls.filter(x=>x==='rate').length,ratesAntes)
+  await f.webhook(f.update('/radar_on',2))
+  equal(mem.calls.length,1);equal(f.sent.length,1);equal(f.rates.get('101')?.length,8)
+})
+Deno.test('sem dependência de radar, /radar_on continua sendo mensagem comum',async()=>{
+  const f=fixture();f.links.set('101',USER)
+  await f.webhook(f.update('/radar_on'))
+  equal(f.asked.length,1);equal(f.sent.length,1)
 })

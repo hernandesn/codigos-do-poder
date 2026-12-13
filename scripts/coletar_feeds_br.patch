@@ -1,0 +1,25 @@
+--- a/coletar.py
++++ b/coletar.py
+@@ -29,6 +29,11 @@
+  ('valor', 'Valor Econômico', 'BR', 'https://valor.globo.com/rss/valor/', None),
+  ('cnnbrasil', 'CNN Brasil', 'BR', 'https://www.cnnbrasil.com.br/feed/', None),
+  ('metropoles', 'Metrópoles', 'BR', 'https://www.metropoles.com/feed', None),
++ ('metropoles-politica', 'Metrópoles', 'BR', 'https://www.metropoles.com/brasil/politica/feed', None),
++ ('metropoles-colunas', 'Metrópoles', 'BR', 'https://www.metropoles.com/colunas/feed', None),
++ ('estadao-brasil', 'Estadão', 'BR', 'https://www.estadao.com.br/arc/outboundfeeds/feeds/rss/sections/brasil/', None),
++ ('agencia-senado', 'Agência Senado', 'BR', 'https://www12.senado.leg.br/noticias/rss', None),
++ ('agencia-camara', 'Câmara dos Deputados', 'BR', 'https://www.camara.leg.br/noticias/rss/ultimas-noticias', None),
+  ('apublica', 'Agência Pública', 'BR', 'https://apublica.org/feed/', None),
+  ('intercept-br', 'Intercept Brasil', 'BR', 'https://www.intercept.com.br/feed/', None),
+  ('bbc-brasil', 'BBC News Brasil', 'BR', 'https://feeds.bbci.co.uk/portuguese/rss.xml', None),
+@@ -42,6 +47,10 @@
+  ('lemonde-en', 'Le Monde (EN)', 'MUNDO', 'https://www.lemonde.fr/en/rss/une.xml', None),
+  ('ap-gn', 'AP (via Google News)', 'MUNDO', 'https://news.google.com/rss/search?q=site:apnews.com+when:1d&hl=en-US&gl=US&ceid=US:en', None),
+  ('reuters-gn', 'Reuters (via Google News)', 'MUNDO', 'https://news.google.com/rss/search?q=site:reuters.com+when:1d&hl=en-US&gl=US&ceid=US:en', None),
++ ('gn-tema-master', 'Google News', 'BR', 'https://news.google.com/rss/search?q=%22caso+Master%22+OR+Vorcaro+OR+BRB+when:1d&hl=pt-BR&gl=BR&ceid=BR:pt-419', None),
++ ('gn-tema-stf', 'Google News', 'BR', 'https://news.google.com/rss/search?q=STF+OR+%22Pol%C3%ADcia+Federal%22+OR+PGR+when:1d&hl=pt-BR&gl=BR&ceid=BR:pt-419', None),
++ ('gn-tema-bc', 'Google News', 'BR', 'https://news.google.com/rss/search?q=%22Banco+Central%22+OR+FGC+OR+CVM+when:1d&hl=pt-BR&gl=BR&ceid=BR:pt-419', None),
++ ('gn-tema-tcu', 'Google News', 'BR', 'https://news.google.com/rss/search?q=TCU+OR+%22Tribunal+de+Contas+da+Uni%C3%A3o%22+when:1d&hl=pt-BR&gl=BR&ceid=BR:pt-419', None),
+ ]
+ NS = {'dc': 'http://purl.org/dc/elements/1.1/', 'atom': 'http://www.w3.org/2005/Atom',
+       'rss1': 'http://purl.org/rss/1.0/', 'rdf': 'http://www.w3.org/1999/02/22-rdf-syntax-ns#'}
