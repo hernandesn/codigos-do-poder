@@ -27,9 +27,35 @@ const unionRaw = unionObj ? Buffer.from(stableStringify(unionObj), 'utf8') : nul
 
 const MAX_INDEX_BYTES = 400_000;
 const MAX_INDEX_GZIP_BYTES = 120_000;
+// Meta de folga para novos pacotes. O teto duro continua MAX_INDEX_BYTES.
+const META_INDEX_BYTES = 360_000;
+// mapa.css é o antigo <style> (77.538 bytes). gzip -9: 17.510 (gzip) e 17.599 (zlib do Node, o que este teste mede).
+// 100_000 deixa ~29% no bruto; 25_000 deixa ~42% no gzip.
+const MAX_CSS_BYTES = 100_000;
+const MAX_CSS_GZIP_BYTES = 25_000;
 const MAX_DATA_BYTES = 2_600_000;
 const MAX_DATA_GZIP_BYTES = 520_000;
 const gz = buffer => zlib.gzipSync(buffer, { level: 9 }).length;
+
+function cssUrls(text) {
+  const urls = [];
+  let i = 0;
+  while (i < text.length) {
+    const j = text.indexOf('url(', i);
+    if (j < 0) break;
+    const q = j + 4;
+    if (text[q] === '"' || text[q] === "'") {
+      const end = text.indexOf(text[q], q + 1);
+      urls.push(text.slice(q + 1, end));
+      i = end + 1;
+    } else {
+      const end = text.indexOf(')', q);
+      urls.push(text.slice(q, end).trim());
+      i = end + 1;
+    }
+  }
+  return urls;
+}
 
 function citarFontes(valor, achados) {
   if (!achados) achados = new Set();
@@ -115,9 +141,33 @@ test('tetos de tamanho: index e cada parte, bruto e gzip', () => {
   const index = Buffer.from(html, 'utf8');
   assert.ok(index.length <= MAX_INDEX_BYTES, `index ${index.length} > ${MAX_INDEX_BYTES}`);
   assert.ok(gz(index) <= MAX_INDEX_GZIP_BYTES, `index gzip ${gz(index)} > ${MAX_INDEX_GZIP_BYTES}`);
+  assert.ok(index.length < META_INDEX_BYTES, `index ${index.length} >= meta ${META_INDEX_BYTES}`);
+  const css = fs.readFileSync(path.join(root, 'mapa', 'mapa.css'));
+  assert.ok(css.length <= MAX_CSS_BYTES, `css ${css.length} > ${MAX_CSS_BYTES}`);
+  assert.ok(gz(css) <= MAX_CSS_GZIP_BYTES, `css gzip ${gz(css)} > ${MAX_CSS_GZIP_BYTES}`);
   for (const [name, raw] of [['dados-nucleo.json', nucleoRaw], ['dados-extensao.json', extRaw]]) {
     assert.ok(raw.length <= MAX_DATA_BYTES, `${name} ${raw.length} > ${MAX_DATA_BYTES}`);
     assert.ok(gz(raw) <= MAX_DATA_GZIP_BYTES, `${name} gzip ${gz(raw)} > ${MAX_DATA_GZIP_BYTES}`);
+  }
+});
+
+test('mapa.css substitui o style inline e o ?v= é o prefixo do sha256', () => {
+  assert.equal(html.includes('<style'), false);
+  const css = fs.readFileSync(path.join(root, 'mapa', 'mapa.css'));
+  // O bloco terminava em }\n antes de </style>. O arquivo conserva esses bytes, sem newline extra.
+  assert.equal(css.subarray(-2).toString('utf8'), '}\n');
+  const sha = crypto.createHash('sha256').update(css).digest('hex');
+  const links = [...html.matchAll(/<link rel="stylesheet" href="\/mapa\/mapa\.css\?v=([0-9a-f]{12})">/g)];
+  assert.equal(links.length, 1);
+  assert.equal(links[0][1], sha.slice(0, 12));
+  assert.equal((html.match(/\/mapa\/mapa\.css/g) || []).length, 1);
+  const mapaHref = html.indexOf('/mapa/mapa.css?v=');
+  const grafoHref = html.indexOf('href="/mapa-completo/grafo.css"');
+  assert.ok(mapaHref !== -1 && grafoHref !== -1 && mapaHref < grafoHref, 'mapa.css precisa vir antes de grafo.css');
+  const urls = cssUrls(css.toString('utf8'));
+  assert.ok(urls.length > 0);
+  for (const url of urls) {
+    assert.ok(url.startsWith('/fonts/') || url.startsWith('data:'), url);
   }
 });
 
