@@ -1880,7 +1880,16 @@ def redigir(
         precisam.append(insumo_de(it))
     for inicio in range(0, len(precisam), LOTE):
         aceitos.update(_chamar_lote(precisam[inicio:inicio + LOTE], doc))
-    dia_velho = antigo.get('redacao_dia') if isinstance(antigo, dict) else None
+    # Parcial sem --reaproveitar: o dia da entrada é candidato (antigo vem antes).
+    # Se não houver dia novo aceito, a rodada parcial não apaga o que já estava.
+    parcial = so_itens is not None and not so_dia
+    tinha_dia = 'redacao_dia' in doc
+    if isinstance(antigo, dict):
+        dia_velho = antigo.get('redacao_dia')
+    elif parcial:
+        dia_velho = doc.get('redacao_dia')
+    else:
+        dia_velho = None
     if not so_dia and _dia_aceito(doc, aceitos, dia_velho):
         dia = _dia_candidato(dia_velho)
     else:
@@ -1901,15 +1910,24 @@ def redigir(
             remover.add(id(item))
     # _curto só vale para item ainda sem redação: um texto aprovado (reaproveitado) com dois parágrafos
     # não pode cair no formatador por item_sem_prosa:R9 só porque a pauta foi marcada curta.
+    # Item não pedido na rodada parcial fica intacto, inclusive o _curto.
     for item in itens:
-        if item.get('_curto') is True and str(item.get('redacao') or '').strip():
-            item.pop('_curto', None)
+        if item.get('_curto') is not True or not str(item.get('redacao') or '').strip():
+            continue
+        ident = item.get('id')
+        if parcial and not (isinstance(ident, str) and ident in so_itens):
+            continue
+        item.pop('_curto', None)
     if remover:
         doc['itens'] = [it for it in doc.get('itens') or [] if id(it) not in remover]
     if dia:
         # A tese e a pergunta do dia não levam [n]: o lint do dia reprova citação (R4).
         dia = {k: (re.sub(r'\s*\[\d{1,3}\]', '', v).strip() if isinstance(v, str) else v) for k, v in dia.items()}
         doc['redacao_dia'] = dia
+    elif parcial and tinha_dia and _dia_candidato(doc.get('redacao_dia')) is not None:
+        # Só mantém um dia com forma válida (tese ≤ LIMITE_TESE, pergunta ≤ LIMITE_PERGUNTA):
+        # forma inválida derrubaria o payload inteiro; sem ela o formatador usa a contingência.
+        sys.stderr.write('dia mantido da entrada\n')
     else:
         doc.pop('redacao_dia', None)
     return doc
