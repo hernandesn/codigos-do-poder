@@ -1,4 +1,4 @@
-import { assuntoDeTituloOmitido, avaliarRedacao, buildRadarMessages, contextoDaMensagem, diaCuiaba, nomesDoItem, noticiaIncoerente, normalizarUrlFonte, normalizarSiglas, perguntaDeContingencia, polirTextoEditorial, prepararTituloFonte, RadarVazioError, semArtigoVeiculo, semFraseBase, violacoesDoDia, violacoesMaster } from './radar_format.ts'
+import { assuntoDeTituloOmitido, avaliarRedacao, buildRadarMessages, contextoDaMensagem, diaCuiaba, embalar, nomesDoItem, noticiaIncoerente, normalizarUrlFonte, normalizarSiglas, perguntaDeContingencia, polirTextoEditorial, prepararTituloFonte, RadarVazioError, semArtigoVeiculo, semFraseBase, violacoesDoDia, violacoesMaster } from './radar_format.ts'
 import { ausenciaGenerica, lintRadarPartes, RadarLintError, resumoCopiaTitulo, textoPlanoDeHtml, violacoesAnalise, violacoesResumo } from './radar_lint.ts'
 import { jsonCanonico, validateRadarPayload, type RadarLigacao, type RadarPayload } from './radar_payload.ts'
 import { payloadMinimo } from './radar_payload_test.ts'
@@ -925,4 +925,68 @@ Deno.test('v5.3: redir.folha vira só a URL final da Folha', () => {
     const saida = normalizarUrlFonte(entrada)
     if (saida !== esperado) throw new Error(`${entrada} -> ${saida}`)
   }
+})
+
+/** Guloso de antes: enche cada parte até TETO_UNIDADE e deixa a sobra na última. */
+function embalarGuloso(unidades: string[]): string[] {
+  const ORCAMENTO = 3900
+  const TETO = 3860
+  const sep = '\n\n'
+  const pack = (teto: number) => {
+    const bins: string[] = []
+    let cur = ''
+    for (const u of unidades) {
+      const prox = cur ? `${cur}${sep}${u}` : u
+      if (cur && prox.length > teto) {
+        bins.push(cur)
+        cur = u
+      } else cur = prox
+    }
+    if (cur) bins.push(cur)
+    return bins
+  }
+  const uma = pack(ORCAMENTO)
+  if (uma.length <= 1) return uma
+  const multi = pack(TETO)
+  const n = multi.length
+  return multi.map((b, i) => `<i>Radar · parte ${i + 1}/${n}</i>\n${b}`)
+}
+
+function corposDasPartes(partes: string[]): string[] {
+  const blocos: string[] = []
+  for (const parte of partes) {
+    const corpo = parte.startsWith('<i>Radar · parte ') ? parte.slice(parte.indexOf('\n') + 1) : parte
+    blocos.push(...corpo.split('\n\n'))
+  }
+  return blocos
+}
+
+Deno.test('embalar equilibra 4 partes sem passar do teto nem mudar a ordem', () => {
+  const TETO = 3860
+  const unidades = [
+    'a'.repeat(1800),
+    'b'.repeat(1800),
+    'c'.repeat(1800),
+    'd'.repeat(1800),
+    'e'.repeat(1800),
+    'f'.repeat(1800),
+    'g'.repeat(400),
+  ]
+  const guloso = embalarGuloso(unidades)
+  const partes = embalar(unidades)
+  equal(partes.length, guloso.length)
+  equal(partes.length, 4)
+  const menor = (lista: string[]) => Math.min(...lista.map((p) => p.length))
+  assert(menor(partes) >= menor(guloso) + 1000, `${menor(partes)} vs ${menor(guloso)}`)
+  for (const parte of partes) {
+    assert(parte.length <= TETO, String(parte.length))
+    assert(parte.startsWith('<i>Radar · parte '))
+  }
+  equal(corposDasPartes(partes), unidades)
+  equal(corposDasPartes(guloso), unidades)
+})
+
+Deno.test('embalar deixa mensagem de uma parte sem cabeçalho de split', () => {
+  equal(embalar(['unico']), ['unico'])
+  equal(embalar(['aa', 'bb']), ['aa\n\nbb'])
 })
