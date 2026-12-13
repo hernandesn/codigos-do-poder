@@ -1678,7 +1678,60 @@ function montar(payload: RadarPayload, op: OpcoesCorte): {
   return { ok: unidades.every((u) => u.length <= TETO_UNIDADE), unidades, avisos, descartes, nomes, docs }
 }
 
-function embalar(unidades: string[]): string[] {
+function prefixoParte(indice: number, n: number): string {
+  return `<i>Radar · parte ${indice + 1}/${n}</i>\n`
+}
+
+/**
+ * O guloso já dá o mínimo de partes e, com teto menor, repete o mesmo corte.
+ * Aqui o corte muda: n faixas contíguas, cada uma ≤ TETO_UNIDADE já com o
+ * cabeçalho, maximizando a menor — para a última não ficar minúscula.
+ */
+function equilibrar(unidades: string[], n: number): string[] | null {
+  const total = unidades.length
+  if (n < 2 || total < n) return null
+  const soma = new Array<number>(total + 1).fill(0)
+  for (let i = 0; i < total; i++) soma[i + 1] = soma[i] + unidades[i].length
+  const sep = '\n\n'.length
+  const faixa = (ini: number, fim: number) => soma[fim] - soma[ini] + sep * (fim - ini - 1)
+  const tetoCorpo = (indice: number) => TETO_UNIDADE - prefixoParte(indice, n).length
+  const vazio = -1
+  const melhor: number[][] = Array.from({ length: n + 1 }, () => Array<number>(total + 1).fill(vazio))
+  const corte: number[][] = Array.from({ length: n + 1 }, () => Array<number>(total + 1).fill(-1))
+  melhor[0][0] = Number.POSITIVE_INFINITY
+  for (let k = 1; k <= n; k++) {
+    const teto = tetoCorpo(k - 1)
+    for (let fim = k; fim <= total; fim++) {
+      for (let ini = k - 1; ini < fim; ini++) {
+        const anterior = melhor[k - 1][ini]
+        if (anterior < 0) continue
+        const tamanho = faixa(ini, fim)
+        if (tamanho <= 0 || tamanho > teto) continue
+        const valor = Math.min(anterior, tamanho)
+        if (valor > melhor[k][fim]) {
+          melhor[k][fim] = valor
+          corte[k][fim] = ini
+        }
+      }
+    }
+  }
+  if (!(melhor[n][total] > 0)) return null
+  const limites = new Array<number>(n + 1)
+  limites[n] = total
+  let fim = total
+  for (let k = n; k >= 1; k--) {
+    const ini = corte[k][fim]
+    if (ini < 0 || ini >= fim) return null
+    limites[k - 1] = ini
+    fim = ini
+  }
+  if (limites[0] !== 0) return null
+  const partes: string[] = []
+  for (let k = 0; k < n; k++) partes.push(unidades.slice(limites[k], limites[k + 1]).join('\n\n'))
+  return partes
+}
+
+export function embalar(unidades: string[]): string[] {
   const sep = '\n\n'
   const pack = (teto: number) => {
     const bins: string[] = []
@@ -1696,9 +1749,14 @@ function embalar(unidades: string[]): string[] {
   }
   const uma = pack(ORCAMENTO)
   if (uma.length <= 1) return uma
-  const multi = pack(TETO_UNIDADE)
-  const n = multi.length
-  return multi.map((b, i) => `<i>Radar · parte ${i + 1}/${n}</i>\n${b}`)
+  const guloso = pack(TETO_UNIDADE)
+  const n = guloso.length
+  const comCabecalho = (bins: string[]) => bins.map((b, i) => `${prefixoParte(i, n)}${b}`)
+  const fino = equilibrar(unidades, n)
+  if (!fino) return comCabecalho(guloso)
+  const partes = comCabecalho(fino)
+  if (partes.some((p) => p.length > TETO_UNIDADE)) return comCabecalho(guloso)
+  return partes
 }
 
 function encolher(op: OpcoesCorte): OpcoesCorte | null {
