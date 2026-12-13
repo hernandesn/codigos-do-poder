@@ -550,6 +550,103 @@ class RedigirTest(unittest.TestCase):
         self.assertNotIn('informou:', json.dumps(saida, ensure_ascii=False))
         self.assertEqual(self.state.read_text(encoding='utf-8'), '2')
 
+    def _doc_com_dia(self):
+        n1 = item('n1')
+        n2 = item('n2')
+        n1['redacao'] = 'Texto antigo do item um [1].'
+        n1['_curto'] = True
+        n2['redacao'] = 'Texto antigo do item dois [1].'
+        n2['_curto'] = True
+        doc = doc_de(n1, n2)
+        doc['redacao_dia'] = {
+            'tese': 'A Folha registra a Entidade no período.',
+            'pergunta': 'Quanto a Folha já destinou à Entidade, e qual documento registra a destinação?',
+        }
+        return doc
+
+    def test_so_itens_preserva_dia_e_item_nao_pedido(self):
+        import io
+        from contextlib import redirect_stderr
+        doc = self._doc_com_dia()
+        dia = dict(doc['redacao_dia'])
+        buf = io.StringIO()
+        with redirect_stderr(buf):
+            saida = redigir(doc, so_itens={'n1'})
+        por_id = {it['id']: it for it in saida['itens']}
+        self.assertEqual(saida['redacao_dia']['tese'], dia['tese'])
+        self.assertEqual(saida['redacao_dia']['pergunta'], dia['pergunta'])
+        self.assertNotIn('dia mantido da entrada', buf.getvalue().splitlines())
+        flags = self.chamadas()
+        self.assertTrue(flags)
+        self.assertTrue(all(not c['dia'] for c in flags))
+        self.assertEqual(flags[0]['ids'], ['n1'])
+        self.assertIn('publicou', por_id['n1']['redacao'])
+        self.assertNotIn('_curto', por_id['n1'])
+        self.assertEqual(por_id['n2']['redacao'], 'Texto antigo do item dois [1].')
+        self.assertIs(por_id['n2']['_curto'], True)
+
+    def test_so_itens_mantem_dia_da_entrada_sem_dia_novo(self):
+        import io
+        from contextlib import redirect_stderr
+        os.environ['RADAR_STUB_RUIM'] = 'n1'
+        doc = self._doc_com_dia()
+        doc['redacao_dia'] = {'tese': 'Nota solta.', 'pergunta': 'Sem fecho'}
+        buf = io.StringIO()
+        with redirect_stderr(buf):
+            saida = redigir(doc, so_itens={'n1'})
+        por_id = {it['id']: it for it in saida['itens']}
+        self.assertEqual(saida['redacao_dia'], {'tese': 'Nota solta.', 'pergunta': 'Sem fecho'})
+        self.assertEqual(buf.getvalue().splitlines().count('dia mantido da entrada'), 1)
+        self.assertTrue(all(not c['dia'] for c in self.chamadas()))
+        self.assertNotIn('redacao', por_id['n1'])
+        self.assertEqual(por_id['n2']['redacao'], 'Texto antigo do item dois [1].')
+        self.assertIs(por_id['n2']['_curto'], True)
+
+    def test_so_itens_descarta_dia_da_entrada_com_forma_invalida(self):
+        import io
+        from contextlib import redirect_stderr
+        os.environ['RADAR_STUB_RUIM'] = 'n1'
+        doc = self._doc_com_dia()
+        doc['redacao_dia'] = {'tese': 'x' * 401, 'pergunta': 'Sem fecho'}
+        buf = io.StringIO()
+        with redirect_stderr(buf):
+            saida = redigir(doc, so_itens={'n1'})
+        self.assertNotIn('redacao_dia', saida)
+        self.assertNotIn('dia mantido da entrada', buf.getvalue().splitlines())
+
+    def test_rodada_completa_regenera_dia_e_remove_redacao(self):
+        import io
+        from contextlib import redirect_stderr
+        os.environ['RADAR_STUB_RUIM'] = 'n2'
+        doc = self._doc_com_dia()
+        tese = doc['redacao_dia']['tese']
+        buf = io.StringIO()
+        with redirect_stderr(buf):
+            saida = redigir(doc)
+        por_id = {it['id']: it for it in saida['itens']}
+        self.assertNotEqual(saida['redacao_dia']['tese'], tese)
+        self.assertTrue(saida['redacao_dia']['pergunta'].endswith('?'))
+        self.assertTrue(any(c['dia'] for c in self.chamadas()))
+        self.assertNotIn('dia mantido da entrada', buf.getvalue().splitlines())
+        self.assertIn('redacao', por_id['n1'])
+        self.assertNotIn('_curto', por_id['n1'])
+        self.assertNotIn('redacao', por_id['n2'])
+
+    def test_so_dia_regenera_e_nao_mantem_dia_da_entrada(self):
+        import io
+        from contextlib import redirect_stderr
+        doc = self._doc_com_dia()
+        tese = doc['redacao_dia']['tese']
+        buf = io.StringIO()
+        with redirect_stderr(buf):
+            saida = redigir(doc, so_dia=True)
+        por_id = {it['id']: it for it in saida['itens']}
+        self.assertNotEqual(saida['redacao_dia']['tese'], tese)
+        self.assertEqual([c['dia'] for c in self.chamadas()], [True])
+        self.assertNotIn('dia mantido da entrada', buf.getvalue().splitlines())
+        self.assertEqual(por_id['n2']['redacao'], 'Texto antigo do item dois [1].')
+        self.assertNotIn('_curto', por_id['n2'])
+
 
 # Textos reais copiados de in/redigido-1209-n-itens.json.
 # O lint TS aprova; o validador Python antigo descartava estes quatro.
