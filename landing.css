@@ -125,14 +125,12 @@ h2{margin:0 0 14px;font-weight:600;font-size:42px;line-height:1.1}
 .pl-grade{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;margin-top:26px;text-align:left;align-items:stretch}
 .pl{display:flex;flex-direction:column;padding:24px;background:var(--surface-2);border:1px solid var(--line);border-radius:6px}
 .pl h3{margin:0 0 6px;font-size:26px;font-weight:600}
-.pl-preco{margin:0;color:var(--ink-2);font-size:18px}
-.pl-preco b{font-size:42px;color:var(--ink);font-weight:600}
 .pl-nota{margin:2px 0 14px;color:var(--ink-3);font-size:15px}
 .pl ul{margin:0 0 20px;padding:0 0 0 18px;color:var(--ink-2);font-size:16px;flex:1}
 .pl li{margin-bottom:4px}
 .pl-destaque{background:linear-gradient(180deg,#5a0606,var(--blood) 30%,#4a0505);border-color:var(--blood-thread);box-shadow:0 0 0 1px #000,0 24px 50px #000000b3;transform:translateY(-10px)}
-.pl-destaque h3,.pl-destaque .pl-preco b{color:var(--on-blood)}
-.pl-destaque .pl-preco,.pl-destaque .pl-nota,.pl-destaque ul{color:#f2e7d2d9}
+.pl-destaque h3{color:var(--on-blood)}
+.pl-destaque .pl-nota,.pl-destaque ul{color:#f2e7d2d9}
 .pl-selo{align-self:flex-start;margin:0 0 10px;padding:3px 10px;border:1px solid var(--on-blood);border-radius:999px;color:var(--on-blood);font-family:var(--font-mono);font-size:12px;letter-spacing:1px;text-transform:uppercase}
 .pl-rodape{margin:22px 0 0;color:var(--ink-3);font-size:15px}
 
