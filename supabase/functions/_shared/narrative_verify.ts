@@ -1,7 +1,11 @@
 // Verificador por elo. Roda sobre o texto e o contexto efetivamente enviado.
 // Frase declarativa com sujeito nomeado e verbo é fato: precisa de elo ou fonte.
-// Erro: fato sem âncora, âncora fora do contexto, crime como fato sem documento que o sustente.
-// Aviso: hipótese sem rótulo, rótulo sem âncora, âncora que não sustenta.
+// Erro: fato sem âncora, âncora fora do contexto, crime como fato sem documento que o sustente,
+// anúncio dito como posse, Fazenda dita como Economia, encontro de terceiro dito como
+// reunião exclusiva ou jantar de Esteves. Essas três não reprovam HIPÓTESE:, atribuição
+// («segundo ...») nem negação («não foi ...»).
+// Aviso: hipótese sem rótulo, rótulo sem âncora, e o resto da âncora que não sustenta
+// (histórico como atual, indireta como controle, fundo como direto, período, direção).
 // Hipótese dita como certeza no fechamento é erro.
 // Tom acusatório ancorado não é motivo de reprovação. Código solto (B3, G20, PL 2720) não é âncora.
 
@@ -295,6 +299,13 @@ export function juntarFrasesAprovadas(texto: string, erros: readonly { frase: st
 const MARCA_SUAVE = /\b(muito provavel|suspeito que|a suspeita|como interpretacao)\b/
 const CERTEZA = /\b(decide quem manda|vai expulsar|queda e iminente|o sistema vai|a briga real|quem ganha forca|quem ganha o comando)\b/
 
+// Estas três tiram a frase do roteiro. As outras falhas de suporte continuam aviso.
+const SUPORTE_QUE_BLOQUEIA = new Set([
+  'anunciado_como_posse',
+  'pasta_incompativel',
+  'autoria_encontro_nao_sustentada',
+])
+
 function extrairBrutos(frase: string, idsEloOuFonte: ReadonlySet<string>): string[] {
   const achados: string[] = []
   const vistos = new Set<string>()
@@ -521,10 +532,17 @@ export function verificarNarrativa(entrada: EntradaVerificacao): ResultadoVerifi
     if (ancorasDeFato.length) {
       const falha = suporte(frase, rels, nomes)
       if (falha) {
-        severidade = pior(severidade, 'aviso')
-        motivos.push(falha)
+        // Rótulo, atribuição («segundo a Folha») e negação («não foi reunião exclusiva») não reprovam.
+        const isentaBloqueio = rotulo || imprensa || atribuida || /\bnao\b/.test(fold(frase))
+        if (SUPORTE_QUE_BLOQUEIA.has(falha) && !isentaBloqueio) {
+          severidade = 'erro'
+          motivos.push(falha)
+        } else if (!SUPORTE_QUE_BLOQUEIA.has(falha)) {
+          severidade = pior(severidade, 'aviso')
+          motivos.push(falha)
+        }
       }
-    } else if (/\b(reuniao exclusiva|organizou o jantar|ministro da economia|tomou posse)\b/.test(fold(frase)) && tipo === 'fato') {
+    } else if (/\b(reuniao exclusiva|organizou o jantar|ministro da economia|tomou posse)\b/.test(fold(frase)) && tipo === 'fato' && !rotulo && !imprensa && !atribuida && !/\bnao\b/.test(fold(frase))) {
       severidade = 'erro'
       if (!motivos.includes('fato_sem_ancora')) motivos.push('fato_sem_ancora')
     }
