@@ -39,9 +39,18 @@ function validateGoldenAgainstBase() {
     'soros-terras.txt',
     'soros-terras-PLANO_DE_EDICAO.md',
   ]
-  for (const doc of requiredDocs) {
-    assert.equal(existsSync(join(__dirname, 'golden/transcricoes', doc)), true, `Arquivo de referência ausente: ${doc}`)
+  // Transcrições e planos de edição são PRIVADOS e nunca entram no repositório público.
+  // Lidos de NARRATIVA_GOLDEN_PRIVADO (padrão: pasta privada no box); sem a pasta, o teste segue só com o
+  // golden_v1.json (resumo estruturado, sem texto literal das transcrições) e avisa SKIP.
+  const privadoDir = process.env.NARRATIVA_GOLDEN_PRIVADO || '/workspace/codigos-do-poder/aion-narrativa-20261214/golden-privado'
+  if (existsSync(privadoDir)) {
+    for (const doc of requiredDocs) {
+      assert.equal(existsSync(join(privadoDir, doc)), true, `Arquivo de referência privado ausente: ${doc}`)
+    }
+  } else {
+    console.log('SKIP referências privadas (NARRATIVA_GOLDEN_PRIVADO ausente); validação segue com golden_v1.json')
   }
+  assert.equal(existsSync(join(__dirname, 'golden/transcricoes')), false, 'transcrições não podem ficar dentro do repositório')
 
   assert.equal(rubrica.versao, 'rubrica-1.0')
   const somaPesos = rubrica.criterios.reduce((acc, c) => acc + Number(c.peso), 0)
