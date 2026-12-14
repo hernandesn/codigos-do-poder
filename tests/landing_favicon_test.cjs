@@ -36,13 +36,12 @@ test('landing na raiz sem style ou script inline e com rotas reais', () => {
   const css = read('landing.css');
   assert.deepEqual(html.match(/<script\b[^>]*>[\s\S]*?<\/script>/gi), [
     '<script src="/inicio/redirecionar-app.js"></script>',
-    '<script src="/cobranca.js" defer></script>',
   ]);
   assert.equal(/<style\b/i.test(html), false);
   assert.equal(/\sstyle\s*=/i.test(html), false);
   assert.equal(/\son[a-z]+\s*=/i.test(html), false);
   assert.equal(/<form\b/i.test(html), false);
-  assert.equal(/https?:\/\//i.test(html), false);
+  assert.deepEqual(html.match(/https?:\/\/[^"'\s<]*/gi), ['https://hernandesnogueira.com.br/']);
   assert.match(html, /script-src 'self'/);
   assert.doesNotMatch(html, /unsafe-inline|unsafe-eval/);
   assert.match(html, /property="og:image" content="\/img\/mapa-brasil-desk\.png"/);
@@ -53,11 +52,10 @@ test('landing na raiz sem style ou script inline e com rotas reais', () => {
   assert.match(html, /href="#planos"/);
   assert.match(html, /<a class="marca" href="\/">/);
   assert.match(html, />Entrar</);
-  assert.match(html, />Explorar o mural por 7 dias grátis</);
-  assert.match(html, />Começar 7 dias grátis no Básico</);
-  assert.match(html, />Começar 7 dias grátis no Plus</);
-  assert.match(html, />Cadastre-se · 7 dias grátis</);
-  assert.match(html, /\[placeholder:/);
+  assert.match(html, />Abrir o mural</);
+  assert.match(html, />Explorar o mural, aberto e sem conta</);
+  assert.match(html, />Fazer a minha pergunta · conta grátis</);
+  assert.match(html, />Criar conta grátis</);
   for (const font of ['eb-garamond-400.woff2', 'eb-garamond-400i.woff2', 'eb-garamond-600.woff2', 'courier-prime-400.woff2']) {
     assert.match(css, new RegExp(`url\\("fonts/${font}"\\)`));
     assert.ok(fs.statSync(path.join(root, 'fonts', font)).size > 0, font);
@@ -69,9 +67,8 @@ test('landing na raiz sem style ou script inline e com rotas reais', () => {
   assert.equal(fs.existsSync(path.join(root, 'inicio/img')), false);
 });
 
-test('planos só Básico e Plus, cobrança no 8º dia e cobranca.js externo', () => {
+test('planos pagos em preparação, conta grátis e sem cobranca.js', () => {
   const html = read('index.html');
-  const js = read('cobranca.js');
   assert.equal(html.includes('799'), false);
   assert.equal(/\bPro\b/.test(html), false);
   assert.match(html, /preço visível e plano âncora destacado \(Plus\); anual fora por decisão do Hernandes em 17\/11/);
@@ -81,30 +78,34 @@ test('planos só Básico e Plus, cobrança no 8º dia e cobranca.js externo', ()
   assert.equal(html.includes('79,90'), false);
   assert.doesNotMatch(html, /regra do teste de 7 dias|fluxo de cancelamento|\[regra a confirmar\]|\[checkout na semana 2\]/);
 
-  const hero = '7 dias grátis. Pedimos o cartão no cadastro; a primeira cobrança (R$&nbsp;9,90 no Básico ou R$&nbsp;29,90 no Plus) acontece <span class="data-cobranca">no 8º dia</span>, se você não cancelar. Cancele quando quiser, em [caminho do cancelamento].';
-  const basico = 'Grátis por 7 dias · depois R$&nbsp;9,90/mês · primeira cobrança <span class="data-cobranca">no 8º dia</span> · cancele antes e não paga nada';
-  const plus = 'Grátis por 7 dias · depois R$&nbsp;29,90/mês · primeira cobrança <span class="data-cobranca">no 8º dia</span> · cancele antes e não paga nada';
-  const cadastro = 'Primeiro, e-mail e senha. Na etapa seguinte pedimos o cartão: os 7 primeiros dias são grátis e a primeira cobrança acontece <span class="data-cobranca">no 8º dia</span>, se você não cancelar antes.';
-  const faqCartao = 'Sim. O cartão é pedido no cadastro, depois do e-mail e da senha. Os 7 primeiros dias são grátis; a primeira cobrança (R$&nbsp;9,90 no Básico ou R$&nbsp;29,90 no Plus) acontece <span class="data-cobranca">no 8º dia</span>, se você não cancelar. Para não pagar nada, cancele antes, em [caminho do cancelamento].';
-  const faqCancela = 'Em [caminho do cancelamento], quando quiser. Se cancelar durante os 7 dias grátis, não há cobrança.';
-  assert.equal(html.includes(hero), true);
-  assert.equal(html.includes(basico), true);
-  assert.equal(html.includes(plus), true);
-  assert.equal(html.includes(cadastro), true);
-  assert.match(html, /<summary>Preciso de cartão para testar\?<\/summary><p>Sim\./);
-  assert.equal(html.includes(faqCartao), true);
-  assert.match(html, /<summary>Como cancelo\?<\/summary>/);
-  assert.equal(html.includes(faqCancela), true);
+  for (const proibido of ['[placeholder', '[a confirmar', '[quantidade', '[caminho', 'href="#"', '7 dias', '8º dia', 'cartão no cadastro', 'data-cobranca', 'cobranca.js']) {
+    assert.equal(html.includes(proibido), false, proibido);
+  }
+  assert.equal(fs.existsSync(path.join(root, 'cobranca.js')), false);
+  assert.equal(fs.existsSync(path.join(root, 'inicio/cobranca.js')), false);
+
+  const hero = html.slice(html.indexOf('class="hero"'), html.indexOf('class="prova"'));
+  const faq = html.slice(html.indexOf('id="faq"'), html.indexOf('id="comecar"'));
+  const planos = html.slice(html.indexOf('id="planos"'), html.indexOf('id="faq"'));
+  assert.match(hero, /20 perguntas/);
+  assert.match(faq, /20 perguntas/);
+  assert.match(planos, /Ainda não à venda · valor previsto R\$&nbsp;9,90\/mês/);
+  assert.match(planos, /Ainda não à venda · valor previsto R\$&nbsp;29,90\/mês/);
+  assert.match(planos, /Grátis hoje: mural aberto, sem conta; com conta grátis, 20 perguntas por dia ao AION no modelo Básico\./);
+  assert.equal(/checkout|Checkout|>Assinar|Recomendado/.test(html), false);
+  assert.match(html, /Atlas documental de <a href="https:\/\/hernandesnogueira\.com\.br\/" rel="noreferrer">Hernandes Nogueira<\/a>/);
+  assert.match(html, /<a class="btn btn-sangue btn-pq" href="\/mapa\/">Abrir o mural<\/a>/);
+  assert.match(html, /<a class="btn btn-sangue btn-gr" href="\/mapa\/">Explorar o mural, aberto e sem conta<\/a>/);
+  assert.match(html, /<a class="btn btn-sangue btn-gr" href="\/mapa\/">Fazer a minha pergunta · conta grátis<\/a>/);
+  assert.match(html, /<a class="btn btn-osso btn-gr" href="\/mapa\/">Criar conta grátis<\/a>/);
+  assert.match(html, /<summary>Preciso de cartão\?<\/summary><p>Não\./);
+  assert.match(html, /<summary>Como cancelo\?<\/summary><p>Não há assinatura para cancelar\./);
+  assert.match(html, /<summary>Posso pagar com Pix\?<\/summary><p>Ainda não há pagamento no site\./);
 
   assert.deepEqual(html.match(/<script\b[^>]*>[\s\S]*?<\/script>/gi), [
     '<script src="/inicio/redirecionar-app.js"></script>',
-    '<script src="/cobranca.js" defer></script>',
   ]);
   assert.equal(/<form\b/i.test(html), false);
-  assert.match(js, /querySelectorAll\('\.data-cobranca'\)/);
-  assert.match(js, /no 8º dia/);
-  assert.equal(fs.existsSync(path.join(root, 'cobranca.js')), true);
-  assert.equal(fs.existsSync(path.join(root, 'inicio/cobranca.js')), false);
 });
 
 test('favicon linkado nas páginas HTML, arquivos existem e o manifest é válido', () => {
