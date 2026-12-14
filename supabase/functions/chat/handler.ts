@@ -149,6 +149,8 @@ export async function handleChatRequest(req: Request): Promise<Response> {
     return sse([{ event: 'error', data: { code: 'rede', message: 'Serviço indisponível.' } }], 502, headers)
   }
 
+  // /roteiro não é rota nova nem SKU. A flag CHAT_ROTEIRO_HABILITADO (padrão desligada)
+  // é lida em validateChatBody. Sem ela, modelo roteiro continua pedido inválido.
   let prepared: Awaited<ReturnType<typeof prepareChat>>
   try {
     prepared = await prepareChat({
