@@ -194,7 +194,7 @@ body.mapa-mundi-aberto #map-mode-count { display: none; }
   font-size: 13px;
   line-height: 1.35;
   color: var(--ink-2);
-  width: 220px;
+  width: 268px;
   max-width: calc(100% - 88px);
   box-sizing: border-box;
   box-shadow: 0 3px 12px rgba(10, 7, 6, .28);
@@ -218,7 +218,9 @@ body.mapa-mundi-aberto #map-mode-count { display: none; }
 .legenda .esct { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 3px; font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; text-align: center; }
 .legenda ul { list-style: none; margin: 10px 0 0; padding: 8px 0 0; border-top: 1px solid #49392b; }
 .legenda li { display: flex; align-items: baseline; gap: 8px; padding: 3px 0; }
+.legenda li span { flex: 1; min-width: 0; }
 .legenda svg { flex: none; align-self: flex-start; margin-top: 5px; }
+.legenda-nota { margin: 8px 0 0; font-size: 12px; line-height: 1.35; color: var(--ink-3); }
 .legenda line { stroke-width: 1.5px; stroke-linecap: round; }
 .legenda li:nth-child(1) line, .legenda li:nth-child(2) line { stroke: var(--blood-text); }
 .legenda li:nth-child(3) line { stroke: var(--ink-3); }
@@ -317,9 +319,10 @@ ul.paises, ul.ligados, ul.fichas, ul.casos, ul.ligadas { list-style: none; margi
   text-align: left;
 }
 .linha b { color: var(--blood-text); font-weight: 600; font-variant-numeric: tabular-nums; }
-.ligados li { margin-bottom: 8px; }
-.tipos { margin: 2px 0 0; display: flex; flex-wrap: wrap; gap: 6px 10px; }
-.tag { font-size: 13.5px; color: var(--ink-2); display: inline-flex; align-items: center; gap: 5px; min-height: 22px; }
+.ligados li { margin-bottom: 8px; min-width: 0; }
+.tipos { margin: 2px 0 0; display: flex; flex-wrap: wrap; gap: 6px 10px; width: 100%; min-width: 0; }
+.tag { font-size: 13.5px; color: var(--ink-2); display: inline-flex; align-items: baseline; gap: 5px; min-height: 22px; max-width: 100%; min-width: 0; line-height: 1.35; }
+.tag > span { min-width: 0; }
 .tag i { display: inline-block; width: 22px; border-top: 1.5px solid var(--blood-text); }
 .tag.t i { border-top-style: dashed; }
 .tag.p i { border-top: 1.5px dotted var(--ink-3); }
