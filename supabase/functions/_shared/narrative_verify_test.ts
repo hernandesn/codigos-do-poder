@@ -1,0 +1,391 @@
+import { dividirAfirmacoes, verificarNarrativa } from './narrative_verify.ts'
+import type { ContextoNarrativo } from './narrative_types.ts'
+
+function assert(cond: unknown, message: string): asserts cond {
+  if (!cond) throw new Error(message)
+}
+
+const contexto: ContextoNarrativo = {
+  raizes: [
+    { id: 'andre_esteves', nome: 'André Esteves' },
+    { id: 'btg_pactual', nome: 'BTG Pactual' },
+  ],
+  entidades: [],
+  relacoes: [{
+    id: 'BR26_B01',
+    origem: 'andre_esteves',
+    destino: 'btg_pactual',
+    tipo: 'controle_e_cargo_declarado',
+    afirmacao: 'O perfil institucional identifica André Esteves como chairman e acionista controlador.',
+    periodo: 'retrato institucional consultado em 2026',
+    estado: 'retrato_documental',
+    fontes: ['BP10'],
+  }, {
+    id: 'RL11',
+    origem: 'luiz_carlos_trabuco_cappi',
+    destino: 'fazenda_br',
+    tipo: 'cargo_ministerial',
+    afirmacao: 'Convite aceito para comandar o Ministério da Fazenda a partir de 2027.',
+    periodo: 'Anunciado em 26/11/2026, para comandar a pasta a partir de 2027',
+    estado: 'anunciado',
+    fontes: ['RLBR-F03'],
+  }],
+  fontes: [
+    { id: 'BP10', titulo: 'Perfil institucional' },
+    { id: 'RLBR-F03', titulo: 'Nota da Presidência' },
+  ],
+}
+
+const apelidos = { '1': 'BR26_B01', '2': 'RL11' }
+
+Deno.test('divide frases', () => {
+  const frases = dividirAfirmacoes('Uma. Duas! Três?')
+  assert(frases.length === 3, String(frases.length))
+})
+
+Deno.test('fato sem âncora é erro', () => {
+  const relatorio = verificarNarrativa({
+    texto: 'André Esteves é acionista controlador do BTG em 2026.',
+    contexto,
+    apelidos,
+  })
+  assert(relatorio.aprovado === false, 'reprova')
+  assert(relatorio.erros.some((frase) => frase.motivos.includes('fato_sem_ancora')), 'sem âncora')
+})
+
+Deno.test('âncora fora do contexto é erro', () => {
+  const relatorio = verificarNarrativa({
+    texto: 'André Esteves é acionista controlador do BTG em 2026 [99].',
+    contexto,
+    apelidos,
+  })
+  assert(relatorio.aprovado === false, 'reprova')
+  assert(relatorio.erros.some((frase) => frase.motivos.includes('ancora_inexistente')), 'inexistente')
+})
+
+Deno.test('hipótese sem rótulo é aviso e não reprova', () => {
+  const relatorio = verificarNarrativa({
+    texto: 'A cúpula quer o alvo fora. É muito provável que o conselho empurre a cadeira.',
+    contexto,
+    apelidos,
+  })
+  assert(relatorio.aprovado === true, 'aviso não reprova')
+  assert(relatorio.avisos.some((frase) => frase.motivos.includes('hipotese_sem_rotulo')), 'sem rótulo')
+})
+
+Deno.test('hipótese dita como fato no fechamento é erro', () => {
+  const relatorio = verificarNarrativa({
+    texto: 'A cúpula quer o alvo fora. Quem ganha o comando decide a Corte.',
+    contexto,
+    apelidos,
+  })
+  assert(relatorio.aprovado === false, 'reprova o fechamento')
+  assert(relatorio.erros.some((frase) => frase.motivos.includes('hipotese_como_fato')), 'como fato')
+})
+
+Deno.test('linguagem acusatória ancorada passa', () => {
+  const relatorio = verificarNarrativa({
+    texto: [
+      'A cúpula quer tirar Alexandre de Moraes do caminho.',
+      'André Esteves é acionista controlador do BTG em 2026 [1].',
+      'HIPÓTESE: esse assento empurra a disputa pelo comando da Corte [1].',
+      'Você vê o tabuleiro?',
+      'Curta, siga e encaminhe.',
+    ].join(' '),
+    contexto,
+    apelidos,
+  })
+  assert(relatorio.aprovado === true, JSON.stringify(relatorio.erros))
+  assert(relatorio.erros.length === 0, 'sem erro')
+})
+
+Deno.test('anunciado não sustenta posse e isso é aviso', () => {
+  const relatorio = verificarNarrativa({
+    texto: 'O convidado tomou posse no Ministério da Fazenda em 2026 [2].',
+    contexto,
+    apelidos,
+  })
+  assert(relatorio.aprovado === true, 'aviso não reprova')
+  assert(relatorio.avisos.some((frase) => frase.motivos.includes('anunciado_como_posse')), 'posse')
+})
+
+Deno.test('Fazenda não vira Economia', () => {
+  const relatorio = verificarNarrativa({
+    texto: 'O convite é para o Ministério da Economia em 2026 [2].',
+    contexto,
+    apelidos,
+  })
+  assert(relatorio.avisos.some((frase) => frase.motivos.includes('pasta_incompativel')), 'pasta')
+})
+
+Deno.test('jantar de terceiro não vira reunião exclusiva', () => {
+  const relatorio = verificarNarrativa({
+    texto: 'André Esteves organizou o jantar exclusivo em 2026 [1].',
+    contexto,
+    apelidos,
+  })
+  assert(relatorio.avisos.some((frase) => frase.motivos.includes('autoria_encontro_nao_sustentada')), 'autoria')
+})
+
+Deno.test('sujeito nomeado e verbo sem âncora é fato', () => {
+  const relatorio = verificarNarrativa({
+    texto: 'Esteves sentou no conselho do BTG e articulou a sucessão.',
+    contexto,
+    apelidos,
+  })
+  assert(relatorio.aprovado === false, 'reprova')
+  assert(relatorio.erros.some((frase) => frase.motivos.includes('fato_sem_ancora')), 'sem âncora')
+  assert(relatorio.erros.every((frase) => !frase.motivos.includes('ancora_inexistente')), 'não é âncora inventada')
+})
+
+Deno.test('âncora que só resolve para pessoa não sustenta fato', () => {
+  const relatorio = verificarNarrativa({
+    texto: 'Esteves sentou no conselho do BTG e articulou a sucessão [3].',
+    contexto,
+    apelidos: { ...apelidos, '3': 'andre_esteves' },
+  })
+  assert(relatorio.aprovado === false, 'reprova')
+  const erro = relatorio.erros.find((frase) => frase.frase.includes('sentou'))
+  assert(erro, 'achou a frase')
+  assert(erro.motivos.includes('fato_sem_ancora'), JSON.stringify(erro.motivos))
+  assert(!erro.motivos.includes('ancora_inexistente'), 'o nó existe')
+})
+
+Deno.test('âncora de elo ou de fonte sustenta o fato', () => {
+  const porElo = verificarNarrativa({
+    texto: 'Esteves sentou no conselho do BTG e articulou a sucessão [1].',
+    contexto,
+    apelidos,
+  })
+  assert(porElo.aprovado === true, JSON.stringify(porElo.erros))
+  const porFonte = verificarNarrativa({
+    texto: 'Esteves sentou no conselho do BTG e articulou a sucessão [BP10].',
+    contexto,
+    apelidos,
+  })
+  assert(porFonte.aprovado === true, JSON.stringify(porFonte.erros))
+  assert(porFonte.frases.some((frase) => frase.ancoras.includes('BP10')), 'fonte conta')
+})
+
+Deno.test('código solto não é âncora inexistente', () => {
+  const relatorio = verificarNarrativa({
+    texto: 'Esteves sentou no conselho do BTG e articulou a sucessão no bloco B3, no G20 e no PL 2720/2023 [1].',
+    contexto,
+    apelidos,
+  })
+  assert(relatorio.aprovado === true, JSON.stringify(relatorio.erros))
+  assert(relatorio.erros.every((frase) => !frase.motivos.includes('ancora_inexistente')), 'B3 G20 PL não são âncora')
+  const desconhecida = verificarNarrativa({
+    texto: 'Esteves sentou no conselho do BTG e articulou a sucessão [99].',
+    contexto,
+    apelidos,
+  })
+  assert(desconhecida.erros.some((frase) => frase.motivos.includes('ancora_inexistente')), '[99] continua inexistente')
+})
+
+Deno.test('crime como fato exige documento que sustente a palavra', () => {
+  const esquema = verificarNarrativa({
+    texto: 'Esteves montou o esquema no conselho do BTG [1].',
+    contexto,
+    apelidos,
+  })
+  assert(esquema.aprovado === true, JSON.stringify(esquema.erros))
+
+  const corrupcao = verificarNarrativa({
+    texto: 'Esteves cometeu corrupção no conselho do BTG [1].',
+    contexto,
+    apelidos,
+  })
+  assert(corrupcao.aprovado === false, 'corrupção sem a palavra no elo')
+  assert(corrupcao.erros.some((frase) => frase.motivos.includes('crime_sem_ancora')), JSON.stringify(corrupcao.erros))
+
+  const hipotese = verificarNarrativa({
+    texto: 'HIPÓTESE: Esteves cometeu corrupção no conselho do BTG [1].',
+    contexto,
+    apelidos,
+  })
+  assert(hipotese.aprovado === true, JSON.stringify(hipotese.erros))
+
+  const atribuida = verificarNarrativa({
+    texto: 'A PF diz ver indícios de lavagem no conselho do BTG [1].',
+    contexto,
+    apelidos,
+  })
+  assert(atribuida.aprovado === true, JSON.stringify(atribuida.erros))
+
+  const segundo = verificarNarrativa({
+    texto: 'Segundo André Esteves, houve lavagem no conselho do BTG [BP10].',
+    contexto,
+    apelidos,
+  })
+  assert(segundo.aprovado === true, JSON.stringify(segundo.erros))
+})
+
+Deno.test('quando e no comando não escondem o verbo', () => {
+  const quando = verificarNarrativa({
+    texto: 'Quando Esteves sentou no conselho do BTG e articulou a sucessão.',
+    contexto,
+    apelidos,
+  })
+  assert(quando.aprovado === false, JSON.stringify(quando))
+  assert(quando.erros.some((frase) => frase.motivos.includes('fato_sem_ancora')), JSON.stringify(quando.erros))
+  assert(quando.erros.every((frase) => !frase.motivos.includes('ancora_inexistente')), 'não inventa âncora')
+
+  const comando = verificarNarrativa({
+    texto: 'No comando Esteves articulou a sucessão.',
+    contexto,
+    apelidos,
+  })
+  assert(comando.aprovado === false, JSON.stringify(comando.erros))
+  assert(comando.erros.some((frase) => frase.motivos.includes('fato_sem_ancora')), JSON.stringify(comando.erros))
+
+  const depois = verificarNarrativa({
+    texto: 'Depois que Esteves sentou no conselho do BTG e articulou a sucessão.',
+    contexto,
+    apelidos,
+  })
+  assert(depois.aprovado === false, JSON.stringify(depois.erros))
+  assert(depois.erros.some((frase) => frase.motivos.includes('fato_sem_ancora')), 'depois que')
+
+  const enquanto = verificarNarrativa({
+    texto: 'Enquanto Esteves articulou a sucessão no conselho do BTG.',
+    contexto,
+    apelidos,
+  })
+  assert(enquanto.erros.some((frase) => frase.motivos.includes('fato_sem_ancora')), 'enquanto')
+
+  const fernando = verificarNarrativa({
+    texto: 'Fernando articulou a sucessão no conselho do BTG.',
+    contexto,
+    apelidos,
+  })
+  assert(fernando.aprovado === false, 'Fernando não é verbo')
+  assert(fernando.erros.some((frase) => frase.motivos.includes('fato_sem_ancora')), JSON.stringify(fernando.erros))
+
+  const ancorado = verificarNarrativa({
+    texto: 'Quando Esteves sentou no conselho do BTG e articulou a sucessão [1].',
+    contexto,
+    apelidos,
+  })
+  assert(ancorado.aprovado === true, JSON.stringify(ancorado.erros))
+
+  const comandoAncorado = verificarNarrativa({
+    texto: 'No comando de Esteves, o conselho articulou a sucessão [1].',
+    contexto,
+    apelidos,
+  })
+  assert(comandoAncorado.aprovado === true, JSON.stringify(comandoAncorado.erros))
+
+  const pergunta = verificarNarrativa({
+    texto: 'Quando Esteves sentou no conselho do BTG e articulou a sucessão?',
+    contexto,
+    apelidos,
+  })
+  assert(pergunta.aprovado === true, JSON.stringify(pergunta.erros))
+})
+
+Deno.test('crime conjugado exige que a âncora sustente o tema', () => {
+  const lavou = verificarNarrativa({
+    texto: 'Esteves lavou o dinheiro do banco [1].',
+    contexto,
+    apelidos,
+  })
+  assert(lavou.aprovado === false, 'lavou sem tema no elo')
+  assert(lavou.erros.some((frase) => frase.motivos.includes('crime_sem_ancora')), JSON.stringify(lavou.erros))
+
+  const fraudou = verificarNarrativa({
+    texto: 'Esteves fraudou o balanço [1].',
+    contexto,
+    apelidos,
+  })
+  assert(fraudou.aprovado === false, 'fraudou sem tema no elo')
+  assert(fraudou.erros.some((frase) => frase.motivos.includes('crime_sem_ancora')), JSON.stringify(fraudou.erros))
+
+  const contextoCrime = {
+    ...contexto,
+    relacoes: [{
+      ...contexto.relacoes[0],
+      afirmacao: 'O relatório descreve lavagem de dinheiro e fraude no balanço.',
+      limite: 'A peça cita propina, peculato, suborno, corrupção, desvio, sonegação, extorsão, obstrução e caixa dois.',
+    }],
+    fontes: [{ id: 'BP10', titulo: 'Relatório de lavagem e fraude' }],
+  }
+  const lavouOk = verificarNarrativa({
+    texto: 'Esteves lavou o dinheiro do banco [1].',
+    contexto: contextoCrime,
+    apelidos,
+  })
+  assert(lavouOk.aprovado === true, JSON.stringify(lavouOk.erros))
+
+  const fraudouOk = verificarNarrativa({
+    texto: 'Esteves fraudou o balanço [1].',
+    contexto: contextoCrime,
+    apelidos,
+  })
+  assert(fraudouOk.aprovado === true, JSON.stringify(fraudouOk.erros))
+
+  const porFonte = verificarNarrativa({
+    texto: 'Esteves lavou o dinheiro do banco [BP10].',
+    contexto: contextoCrime,
+    apelidos,
+  })
+  assert(porFonte.aprovado === true, JSON.stringify(porFonte.erros))
+
+  const soLimite = verificarNarrativa({
+    texto: 'Esteves lavou o dinheiro do banco [1].',
+    contexto: {
+      ...contexto,
+      relacoes: [{
+        ...contexto.relacoes[0],
+        afirmacao: 'O perfil institucional identifica André Esteves como chairman.',
+        limite: 'O limite do elo registra lavagem de dinheiro.',
+      }],
+    },
+    apelidos,
+  })
+  assert(soLimite.aprovado === true, JSON.stringify(soLimite.erros))
+
+  for (const frase of [
+    'Esteves lavava o dinheiro do banco [1].',
+    'Esteves lavam o dinheiro do banco [1].',
+    'Esteves quis lavar dinheiro do banco [1].',
+    'Esteves fraudaram o balanço [1].',
+    'Esteves tentou fraudar o balanço [1].',
+    'Esteves subornou o conselho do banco [1].',
+    'Esteves corrompeu o conselho do banco [1].',
+    'Esteves desviou o dinheiro do banco [1].',
+    'Esteves desvia o dinheiro do banco [1].',
+    'Esteves sonegou o imposto do banco [1].',
+    'Esteves pagou propina no conselho do banco [1].',
+    'Esteves praticou peculato no conselho do banco [1].',
+    'Esteves extorquiu o conselho do banco [1].',
+    'Esteves operou caixa dois no banco [1].',
+    'Esteves obstruiu a apuração no banco [1].',
+  ]) {
+    const cru = verificarNarrativa({ texto: frase, contexto, apelidos })
+    assert(cru.erros.some((item) => item.motivos.includes('crime_sem_ancora')), frase)
+    const cheio = verificarNarrativa({ texto: frase, contexto: contextoCrime, apelidos })
+    assert(cheio.aprovado === true, `${frase} ${JSON.stringify(cheio.erros)}`)
+  }
+
+  const hipotese = verificarNarrativa({
+    texto: 'HIPÓTESE: Esteves lavou o dinheiro do banco [1].',
+    contexto,
+    apelidos,
+  })
+  assert(hipotese.aprovado === true, JSON.stringify(hipotese.erros))
+
+  const pf = verificarNarrativa({
+    texto: 'A PF diz que Esteves lavou o dinheiro do banco [1].',
+    contexto,
+    apelidos,
+  })
+  assert(pf.aprovado === true, JSON.stringify(pf.erros))
+
+  const segundoLavou = verificarNarrativa({
+    texto: 'Segundo André Esteves, o banco lavou o dinheiro [1].',
+    contexto,
+    apelidos,
+  })
+  assert(segundoLavou.aprovado === true, JSON.stringify(segundoLavou.erros))
+})
