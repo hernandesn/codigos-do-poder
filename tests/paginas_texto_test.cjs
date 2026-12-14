@@ -285,7 +285,11 @@ test('/privacidade/ só afirma o que o código publica', () => {
   assert.deepEqual([...priv.matchAll(/\b\d+\s*(?:dia|dias|mês|meses|ano|anos)\b/gi)].map(m => m[0]), ['90 dias']);
   assert.doesNotMatch(priv, /reten[cç][aã]o de \d+/i);
   assert.match(priv, /Não há coluna para o texto da pergunta/);
-  assert.match(priv, /A função do chat recebe a mensagem atual e não recebe o texto das perguntas anteriores\. No mesmo pedido seguem o modo escolhido, até 3 ids de ficha, a vista e, se já houver, o id da conversa\./);
+  assert.doesNotMatch(priv, /modo escolhido/i);
+  assert.doesNotMatch(priv, /\bsaldo\b/i);
+  assert.match(priv, /o nível de resposta \(hoje sempre o Básico\)/);
+  assert.match(priv, /os registros de crédito da conta e o livro dos seus movimentos/);
+  assert.match(priv, /A função do chat recebe a mensagem atual e não recebe o texto das perguntas anteriores\. No mesmo pedido seguem o nível de resposta \(hoje sempre o Básico\), até 3 ids de ficha, a vista e, se já houver, o id da conversa\./);
   assert.match(priv, /20 perguntas/);
   assert.match(priv, /10 no minuto/);
   assert.match(priv, /200 no dia/);
