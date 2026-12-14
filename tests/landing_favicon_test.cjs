@@ -92,6 +92,9 @@ test('planos pagos em preparação, conta grátis e sem cobranca.js', () => {
   assert.equal((planos.match(/Ainda não à venda · o valor será publicado aqui antes de qualquer cobrança/g) || []).length, 2);
   assert.equal(/R\$|9,90|29,90|pl-preco/.test(html), false, 'preços fora da capa até os pagamentos abrirem');
   assert.match(planos, /Grátis hoje: mural aberto, sem conta; com conta grátis, 20 perguntas por dia ao AION no modelo Básico\./);
+  assert.match(planos, /<li>Modelo Avançado de respostas, previsto quando os pagamentos abrirem<\/li>/);
+  assert.equal(html.includes('8 créditos'), false);
+  assert.equal(html.includes('Avançado ·'), false);
   assert.equal(/checkout|Checkout|>Assinar|Recomendado/.test(html), false);
   assert.match(html, /Atlas documental de <a href="https:\/\/hernandesnogueira\.com\.br\/" rel="noreferrer">Hernandes Nogueira<\/a>/);
   assert.match(html, /<a class="btn btn-sangue btn-pq" href="\/mapa\/">Abrir o mural<\/a>/);
