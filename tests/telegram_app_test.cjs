@@ -133,8 +133,8 @@ test('Telegram: vínculo, conversa, erros, login e CSP em 1440×900 e 390×844',
         releaseChat(); await page.getByText('Resposta concluída.').waitFor();
         await page.locator('#pending').waitFor({ state: 'hidden' });
         assert.match(await page.locator('#history').textContent(), /<script> não é executado/);
-        await page.getByText('Cota grátis restante: 19. Saldo pago: 0.').waitFor(); await capture('resposta');
-        for (const [message, text, state] of [['Fora da base', 'Não encontrei isso na base do atlas.', 'fora-da-base'], ['Cota encerrada', 'Seus créditos acabaram.', 'cota'], ['Falha simulada', 'Serviço indisponível. Tente novamente.', 'erro']]) {
+        await page.getByText('Cota grátis restante: 19.').waitFor(); await capture('resposta');
+        for (const [message, text, state] of [['Fora da base', 'Não encontrei isso na base do atlas.', 'fora-da-base'], ['Cota encerrada', 'As 20 perguntas grátis de hoje acabaram. Volte amanhã.', 'cota'], ['Falha simulada', 'Serviço indisponível. Tente novamente.', 'erro']]) {
           await page.locator('#question').fill(message); await page.locator('#send').click(); await page.locator('#status').getByText(text, { exact: true }).waitFor(); await capture(state);
         }
         await page.goto(origin + '/vincular.html'); await page.locator('#login-form').waitFor(); await capture('login');
