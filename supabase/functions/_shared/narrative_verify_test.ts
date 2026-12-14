@@ -99,14 +99,15 @@ Deno.test('linguagem acusatória ancorada passa', () => {
   assert(relatorio.erros.length === 0, 'sem erro')
 })
 
-Deno.test('anunciado não sustenta posse e isso é aviso', () => {
+Deno.test('anunciado não sustenta posse e isso bloqueia', () => {
   const relatorio = verificarNarrativa({
     texto: 'O convidado tomou posse no Ministério da Fazenda em 2026 [2].',
     contexto,
     apelidos,
   })
-  assert(relatorio.aprovado === true, 'aviso não reprova')
-  assert(relatorio.avisos.some((frase) => frase.motivos.includes('anunciado_como_posse')), 'posse')
+  assert(relatorio.aprovado === false, 'reprova')
+  assert(relatorio.erros.some((frase) => frase.motivos.includes('anunciado_como_posse')), 'posse')
+  assert(relatorio.avisos.every((frase) => !frase.motivos.includes('anunciado_como_posse')), 'não fica em aviso')
 })
 
 Deno.test('Fazenda não vira Economia', () => {
@@ -115,7 +116,8 @@ Deno.test('Fazenda não vira Economia', () => {
     contexto,
     apelidos,
   })
-  assert(relatorio.avisos.some((frase) => frase.motivos.includes('pasta_incompativel')), 'pasta')
+  assert(relatorio.aprovado === false, 'reprova')
+  assert(relatorio.erros.some((frase) => frase.motivos.includes('pasta_incompativel')), 'pasta')
 })
 
 Deno.test('jantar de terceiro não vira reunião exclusiva', () => {
@@ -124,7 +126,58 @@ Deno.test('jantar de terceiro não vira reunião exclusiva', () => {
     contexto,
     apelidos,
   })
-  assert(relatorio.avisos.some((frase) => frase.motivos.includes('autoria_encontro_nao_sustentada')), 'autoria')
+  assert(relatorio.aprovado === false, 'reprova')
+  assert(relatorio.erros.some((frase) => frase.motivos.includes('autoria_encontro_nao_sustentada')), 'autoria')
+})
+
+Deno.test('posse, pasta e autoria ancoradas são erro; hipótese, segundo e negação não', () => {
+  const frases = [
+    { texto: 'O convidado tomou posse no Ministério da Fazenda em 2026 [2].', motivo: 'anunciado_como_posse' },
+    { texto: 'O convite é para o Ministério da Economia em 2026 [2].', motivo: 'pasta_incompativel' },
+    { texto: 'André Esteves organizou o jantar exclusivo em 2026 [1].', motivo: 'autoria_encontro_nao_sustentada' },
+  ]
+  for (const item of frases) {
+    const cru = verificarNarrativa({ texto: item.texto, contexto, apelidos })
+    assert(cru.aprovado === false, item.motivo)
+    assert(cru.erros.some((frase) => frase.motivos.includes(item.motivo)), JSON.stringify(cru.erros))
+    const hipotese = verificarNarrativa({ texto: `HIPÓTESE: ${item.texto}`, contexto, apelidos })
+    assert(hipotese.aprovado === true, `HIPÓTESE ${item.motivo} ${JSON.stringify(hipotese.erros)}`)
+    assert(hipotese.erros.every((frase) => !frase.motivos.includes(item.motivo)), 'rótulo sem erro')
+    const segundo = verificarNarrativa({ texto: `Segundo a Folha, ${item.texto}`, contexto, apelidos })
+    assert(segundo.aprovado === true, `segundo ${item.motivo} ${JSON.stringify(segundo.erros)}`)
+    assert(segundo.erros.every((frase) => !frase.motivos.includes(item.motivo)), 'atribuição sem erro')
+  }
+  const negada = verificarNarrativa({
+    texto: 'Não foi reunião exclusiva de André Esteves em 2026 [1].',
+    contexto,
+    apelidos,
+  })
+  assert(negada.aprovado === true, JSON.stringify(negada.erros))
+  assert(negada.erros.every((frase) => !frase.motivos.includes('autoria_encontro_nao_sustentada')), 'negação')
+  const semPosse = verificarNarrativa({
+    texto: 'O convidado não tomou posse no Ministério da Fazenda em 2026 [2].',
+    contexto,
+    apelidos,
+  })
+  assert(semPosse.aprovado === true, JSON.stringify(semPosse.erros))
+})
+
+Deno.test('histórico dito como atual continua aviso', () => {
+  const relatorio = verificarNarrativa({
+    texto: 'André Esteves ainda é acionista do BTG hoje [1].',
+    contexto: {
+      ...contexto,
+      relacoes: [{
+        ...contexto.relacoes[0],
+        estado: 'historico',
+        afirmacao: 'Posição histórica de acionista.',
+      }],
+    },
+    apelidos,
+  })
+  assert(relatorio.aprovado === true, JSON.stringify(relatorio.erros))
+  assert(relatorio.avisos.some((frase) => frase.motivos.includes('historico_como_atual')), 'aviso')
+  assert(relatorio.erros.every((frase) => !frase.motivos.includes('historico_como_atual')), 'não bloqueia')
 })
 
 Deno.test('sujeito nomeado e verbo sem âncora é fato', () => {
