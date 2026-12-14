@@ -1,0 +1,758 @@
+import {
+  CHAT_CONTEXT_BUDGET,
+  CHAT_CREDITS,
+  apelidarRecorte,
+  boundContextJson,
+  limparFalaRoteiro,
+  perguntaSemComandoRoteiro,
+  roteiroHabilitado,
+  streamPrepared,
+  validateChatBody,
+  type ChatContextPayload,
+  type ChatDb,
+  type ChatSseEvent,
+} from './chat_core.ts'
+import { contextoEnviado, gerarRoteiro, type LlmMensagem } from './narrative_engine.ts'
+
+function assert(cond: unknown, message: string): asserts cond {
+  if (!cond) throw new Error(message)
+}
+
+function recorteDe(user: string): ChatContextPayload {
+  const inicio = user.indexOf('RECORTE_JSON:\n')
+  assert(inicio >= 0, 'recorte')
+  const resto = user.slice(inicio + 'RECORTE_JSON:\n'.length)
+  const fim = resto.indexOf('\n\nETAPA_ANTERIOR_JSON:')
+  return JSON.parse(fim >= 0 ? resto.slice(0, fim) : resto) as ChatContextPayload
+}
+
+function contextoPequeno(): ChatContextPayload {
+  return {
+    raizes: [
+      { id: 'andre_esteves', nome: 'André Esteves' },
+      { id: 'btg_pactual', nome: 'BTG Pactual' },
+    ],
+    entidades: [],
+    relacoes: [{
+      id: 'BR26_B01',
+      origem: 'andre_esteves',
+      destino: 'btg_pactual',
+      tipo: 'controle_e_cargo_declarado',
+      afirmacao: 'André Esteves consta como acionista controlador em 2024.',
+      periodo: '2024',
+      estado: 'retrato_documental',
+      fontes: ['BP10'],
+    }],
+    fontes: [{ id: 'BP10', titulo: 'Perfil' }],
+  }
+}
+
+function contextoGrande(): ChatContextPayload {
+  const relacoes = []
+  for (let i = 0; i < 36; i++) {
+    relacoes.push({
+      id: `REL_${i}`,
+      origem: 'pessoa_a',
+      destino: 'pessoa_b',
+      tipo: 'cargo',
+      afirmacao: `Fato numerado ${i}. `.padEnd(900, 'x'),
+      periodo: '2020',
+      estado: 'retrato_documental',
+      fontes: ['FONTE_1'],
+    })
+  }
+  relacoes.push({
+    id: 'LATE_MARK',
+    origem: 'pessoa_a',
+    destino: 'pessoa_b',
+    tipo: 'cargo',
+    afirmacao: 'MARCA_TARDE_UNICA permanece no roteiro.',
+    periodo: '2024',
+    estado: 'retrato_documental',
+    fontes: ['FONTE_1'],
+  })
+  return {
+    raizes: [{ id: 'pessoa_a', nome: 'Pessoa A' }, { id: 'pessoa_b', nome: 'Pessoa B' }],
+    entidades: [],
+    relacoes,
+    fontes: [{ id: 'FONTE_1', titulo: 'Fonte um' }],
+  }
+}
+
+Deno.test('roteiro não é SKU e a flag nasce desligada', () => {
+  const antes = Deno.env.get('CHAT_ROTEIRO_HABILITADO')
+  Deno.env.delete('CHAT_ROTEIRO_HABILITADO')
+  try {
+    assert(roteiroHabilitado() === false, 'desligada')
+    assert(!('roteiro' in CHAT_CREDITS), 'sem crédito')
+    assert(CHAT_CONTEXT_BUDGET.roteiro === 120_000, 'orçamento')
+    const ruim = validateChatBody({ mensagem: 'texto', contexto: { entidades: [] }, modelo: 'roteiro' })
+    assert(ruim.ok === false, 'modelo recusado')
+    const comum = validateChatBody({ mensagem: '/roteiro texto livre', contexto: { entidades: [] }, modelo: 'basico' })
+    assert(comum.ok === true, 'prefixo comum')
+    if (comum.ok) {
+      assert(comum.request.modelo === 'basico', 'segue básico')
+      assert(comum.request.modo === undefined, 'sem modo')
+      assert(comum.request.mensagem.startsWith('/roteiro'), 'não tira o comando')
+    }
+  } finally {
+    if (antes === undefined) Deno.env.delete('CHAT_ROTEIRO_HABILITADO')
+    else Deno.env.set('CHAT_ROTEIRO_HABILITADO', antes)
+  }
+})
+
+Deno.test('flag ligada cobra avancado e tira o comando', () => {
+  const antes = Deno.env.get('CHAT_ROTEIRO_HABILITADO')
+  Deno.env.set('CHAT_ROTEIRO_HABILITADO', '1')
+  try {
+    assert(roteiroHabilitado() === true, 'ligada')
+    const pedido = validateChatBody({
+      mensagem: '/roteiro Quem manda na Corte?',
+      contexto: { entidades: [] },
+      modelo: 'basico',
+    })
+    assert(pedido.ok === true, 'aceita')
+    if (!pedido.ok) return
+    assert(pedido.request.modelo === 'avancado', 'cobra avancado')
+    assert(pedido.request.modo === 'roteiro', 'modo')
+    assert(pedido.request.mensagem === 'Quem manda na Corte?', 'pergunta limpa')
+    assert(perguntaSemComandoRoteiro('/roteiro Quem manda na Corte?') === 'Quem manda na Corte?', 'helper')
+    const direto = validateChatBody({
+      mensagem: 'Quem manda na Corte?',
+      contexto: { entidades: [] },
+      modelo: 'roteiro',
+    })
+    assert(direto.ok === true && direto.request.modo === 'roteiro', 'modelo roteiro')
+    const vazio = validateChatBody({ mensagem: '/roteiro', contexto: { entidades: [] }, modelo: 'avancado' })
+    assert(vazio.ok === false, 'comando sem pergunta')
+  } finally {
+    if (antes === undefined) Deno.env.delete('CHAT_ROTEIRO_HABILITADO')
+    else Deno.env.set('CHAT_ROTEIRO_HABILITADO', antes)
+  }
+})
+
+Deno.test('orçamento de roteiro leva a marca tardia', async () => {
+  const contexto = contextoGrande()
+  const bruto = JSON.stringify(contexto)
+  assert(bruto.length > 24_000, `contexto curto ${bruto.length}`)
+  assert(bruto.length < 120_000, `contexto longo ${bruto.length}`)
+  const basico = boundContextJson(contexto, 'basico')
+  const roteiro = boundContextJson(contexto, 'roteiro')
+  assert(basico.length <= 24_000, `básico ${basico.length}`)
+  assert(roteiro.includes('MARCA_TARDE_UNICA'), 'roteiro guarda a marca')
+  assert(apelidarRecorte(contexto, 'roteiro').json.includes('MARCA_TARDE_UNICA'), 'apelido guarda a marca')
+  let visto = ''
+  const resultado = await gerarRoteiro({
+    pergunta: 'Quem segura o cargo?',
+    context: contexto,
+    llm: {
+      async complete(messages: LlmMensagem[]) {
+        visto = messages[1].content
+        throw new Error('parar')
+      },
+    },
+    maxCorrecoes: 0,
+  })
+  assert(resultado.ok === false, 'parou de propósito')
+  assert(visto.includes('MARCA_TARDE_UNICA'), 'a etapa recebeu a marca')
+  assert(visto.length > 24_000, `mensagem curta ${visto.length}`)
+  assert(resultado.recorte_chars <= 120_000, 'teto')
+  assert(resultado.recorte_chars > 24_000, 'acima do básico')
+})
+
+Deno.test('correção troca só a frase ruim e não suaviza o resto', async () => {
+  const sistemas: string[] = []
+  const resultado = await gerarRoteiro({
+    pergunta: 'Quem segura o cargo?',
+    context: contextoPequeno(),
+    maxCorrecoes: 1,
+    llm: {
+      async complete(messages: LlmMensagem[]) {
+        sistemas.push(messages[0].content)
+        const etapa = messages[0].content.split('\n')[0]
+        const recorte = recorteDe(messages[1].content)
+        const rel = (recorte.relacoes ?? [])[0]
+        assert(rel?.id, 'elo apelidado')
+        if (etapa === 'ETAPA: investigador') {
+          return JSON.stringify({
+            personagens: [],
+            intermediarios: [],
+            lacunas: [],
+            fatos: [{
+              id: rel.id,
+              fontes: rel.fontes,
+              periodo: rel.periodo,
+              afirmacao: rel.afirmacao,
+              estado: rel.estado,
+            }],
+          })
+        }
+        if (etapa === 'ETAPA: hipoteses') {
+          return JSON.stringify({
+            hipoteses: [{
+              id: 'H1',
+              rotulo: 'HIPÓTESE:',
+              enunciado: 'O assento empurra a disputa pelo comando.',
+              mecanismo: 'Cargo no conselho muda a correlação quando a sucessão abre.',
+              ancoras: [{ elo_id: rel.id, fato_id: rel.id, fontes: rel.fontes }],
+              previsao_verificavel: 'O mandato de 2024 continua no documento citado.',
+              o_que_derrubaria: 'O documento não traz esse cargo em 2024.',
+            }],
+          })
+        }
+        if (etapa === 'ETAPA: diretor') {
+          return JSON.stringify({
+            tese: 'A cúpula quer o alvo fora.',
+            gancho: 'A cúpula quer o alvo fora.',
+            cenas: [
+              { ordem: 1, bloco: 'gancho', fala: 'A cúpula quer o alvo fora.', personagens: [], fatos: [], fontes: [] },
+              { ordem: 2, bloco: 'escalada', fala: 'Sobe o peso.', personagens: [], fatos: [rel.id], fontes: rel.fontes },
+              { ordem: 3, bloco: 'virada', fala: 'Você acha que o cargo é neutro?', personagens: [], fatos: [], fontes: [] },
+              { ordem: 4, bloco: 'revelacao', fala: 'A peça aparece no documento.', personagens: [], fatos: [rel.id], fontes: rel.fontes },
+              { ordem: 5, bloco: 'cta', fala: 'Curta, siga e encaminhe.', cta: 'Curta, siga e encaminhe.', personagens: [], fatos: [], fontes: [] },
+            ],
+            mapa_prints: [],
+          })
+        }
+        if (etapa === 'ETAPA: voz') {
+          return JSON.stringify({
+            fala_limpa: `A cúpula quer o alvo fora. O cargo consta em 2024 ${rel.id}. O cargo secreto consta em 1999 [99]. Curta, siga e encaminhe.`,
+            blocos_falados: [],
+          })
+        }
+        if (etapa === 'ETAPA: correcao') {
+          return JSON.stringify({
+            substituicoes: [{
+              original: 'O cargo secreto consta em 1999 [99].',
+              corrigida: '',
+            }],
+            fala_limpa: '',
+          })
+        }
+        throw new Error(etapa)
+      },
+    },
+  })
+  assert(resultado.ok === true, JSON.stringify(resultado.verificacao.erros))
+  assert(resultado.correcoes === 1, 'uma correção')
+  assert(resultado.fala_limpa.includes('O cargo consta em 2024'), 'manteve o fato')
+  assert(resultado.fala_limpa.includes('A cúpula quer o alvo fora.'), 'manteve o gancho')
+  assert(!resultado.fala_limpa.includes('[99]'), 'tirou a âncora inventada')
+  assert(resultado.fatos.some((fato) => fato.id === 'BR26_B01'), 'resolveu o elo')
+  const correcao = sistemas.find((texto) => texto.startsWith('ETAPA: correcao')) || ''
+  assert(correcao.includes('Não suavize.'), 'prompt não suaviza')
+  assert(correcao.includes('Não reescreva o resto.'), 'não reescreve tudo')
+})
+
+Deno.test('mock que inventa elo continua reprovado depois da correção', async () => {
+  const resultado = await gerarRoteiro({
+    pergunta: 'Quem segura o cargo?',
+    context: contextoPequeno(),
+    llm: {
+      async complete(messages: LlmMensagem[]) {
+        const etapa = messages[0].content.split('\n')[0]
+        if (etapa === 'ETAPA: investigador') {
+          return JSON.stringify({
+            fatos: [{ id: '[99]', fontes: ['[99]'], periodo: '1999', afirmacao: 'Elo inventado em 1999.', estado: 'retrato_documental' }],
+            personagens: [],
+            intermediarios: [],
+            lacunas: [],
+          })
+        }
+        if (etapa === 'ETAPA: hipoteses') {
+          return JSON.stringify({
+            hipoteses: [{
+              id: 'H1',
+              rotulo: 'HIPÓTESE:',
+              enunciado: 'O elo inventado decide a Corte.',
+              mecanismo: 'Um cargo que o recorte não tem mudaria o comando.',
+              ancoras: [{ elo_id: '[99]', fontes: ['[99]'] }],
+              previsao_verificavel: 'Um documento de 1999 apareceria.',
+              o_que_derrubaria: 'O recorte não tem esse documento.',
+            }],
+          })
+        }
+        if (etapa === 'ETAPA: diretor') {
+          return JSON.stringify({
+            tese: 'Tese.',
+            gancho: 'Tese.',
+            cenas: [
+              { ordem: 1, bloco: 'gancho', fala: 'A cúpula quer o alvo fora.', personagens: [], fatos: [], fontes: [] },
+              { ordem: 2, bloco: 'escalada', fala: 'Sobe.', personagens: [], fatos: [], fontes: [] },
+              { ordem: 3, bloco: 'virada', fala: 'Vira.', personagens: [], fatos: [], fontes: [] },
+              { ordem: 4, bloco: 'revelacao', fala: 'Revela.', personagens: [], fatos: [], fontes: [] },
+              { ordem: 5, bloco: 'cta', fala: 'Curta, siga e encaminhe.', personagens: [], fatos: [], fontes: [] },
+            ],
+            mapa_prints: [],
+          })
+        }
+        return JSON.stringify({
+          fala_limpa: 'A cúpula quer o alvo fora. O banco secreto nasceu em 1999 [99]. Curta, siga e encaminhe.',
+          substituicoes: [{ original: 'O banco secreto nasceu em 1999 [99].', corrigida: 'O banco secreto nasceu em 1999 [99].' }],
+          blocos_falados: [],
+        })
+      },
+    },
+  })
+  assert(resultado.ok === false, 'reprova')
+  assert(resultado.verificacao.erros.some((frase) => frase.motivos.includes('ancora_inexistente')), 'âncora inventada')
+  assert(resultado.correcoes === 1, 'uma rodada')
+})
+
+Deno.test('stream do roteiro entrega a fala e cobra o SKU já reservado', async () => {
+  const eventos: ChatSseEvent[] = []
+  let commit = 0
+  let release = 0
+  const db = {
+    async commitCredits() {
+      commit += 1
+      return { gratis_restantes: 3, pago: 4 }
+    },
+    async commitBudget() {},
+    async releaseReserve() { release += 1; return null },
+    async releaseBudget() { release += 1 },
+    async releasePaidLease() {},
+    async insertLog() {},
+  }
+  const prepared = {
+    ok: true as const,
+    userId: '00000000-0000-4000-8000-0000000000a1',
+    modelo: 'avancado' as const,
+    conversaId: '00000000-0000-4000-8000-0000000000b1',
+    reservation: {
+      ok: true as const,
+      userId: '00000000-0000-4000-8000-0000000000a1',
+      kind: 'paid' as const,
+      cost: 8,
+      day: '2026-12-14',
+      pedidoId: '00000000-0000-4000-8000-0000000000c1',
+      modelo: 'avancado' as const,
+      gratis_restantes: 3,
+      pago: 12,
+    },
+    context: contextoPequeno(),
+    requestBody: { provider: { max_price: { prompt: 1, completion: 1, request: 0 } } },
+    meta: {
+      conversa_id: '00000000-0000-4000-8000-0000000000b1',
+      modelo: 'avancado' as const,
+      custo_estimado: 0.01,
+      n_entidades: 0,
+      n_fontes: 1,
+      gratis_restantes: 3,
+      saldo_pago: 12,
+    },
+    estimate: 0.01,
+    entityIds: [] as string[],
+    mensagem: 'Quem segura o cargo?',
+    origem: 'texto' as const,
+    ausentes: [] as string[],
+    apelidos: { '1': 'BR26_B01' },
+    modoContexto: 'roteiro' as const,
+  }
+  const status = await streamPrepared({
+    prepared,
+    db: db as unknown as ChatDb,
+    signal: new AbortController().signal,
+    emit: (evento) => { eventos.push(evento) },
+    openrouter: {
+      async *stream(input: { body: Record<string, unknown> }) {
+        const messages = input.body.messages as LlmMensagem[]
+        const etapa = messages[0].content.split('\n')[0]
+        const recorte = recorteDe(messages[1].content)
+        const rel = (recorte.relacoes ?? [])[0]
+        let texto = ''
+        if (etapa === 'ETAPA: investigador') {
+          texto = JSON.stringify({
+            fatos: [{ id: rel.id, fontes: rel.fontes, periodo: rel.periodo, afirmacao: rel.afirmacao, estado: rel.estado }],
+            personagens: [],
+            intermediarios: [],
+            lacunas: [],
+          })
+        } else if (etapa === 'ETAPA: hipoteses') {
+          texto = JSON.stringify({
+            hipoteses: [{
+              id: 'H1',
+              rotulo: 'HIPÓTESE:',
+              enunciado: 'O assento empurra a disputa pelo comando.',
+              mecanismo: 'Cargo no conselho muda a correlação quando a sucessão abre.',
+              ancoras: [{ elo_id: rel.id, fato_id: rel.id, fontes: rel.fontes }],
+              previsao_verificavel: 'O mandato de 2024 continua no documento citado.',
+              o_que_derrubaria: 'O documento não traz esse cargo em 2024.',
+            }],
+          })
+        } else if (etapa === 'ETAPA: diretor') {
+          texto = JSON.stringify({
+            tese: 'A cúpula quer o alvo fora.',
+            gancho: 'A cúpula quer o alvo fora.',
+            cenas: [
+              { ordem: 1, bloco: 'gancho', fala: 'A cúpula quer o alvo fora.', personagens: [], fatos: [], fontes: [] },
+              { ordem: 2, bloco: 'escalada', fala: 'Sobe o peso.', personagens: [], fatos: [rel.id], fontes: rel.fontes },
+              { ordem: 3, bloco: 'virada', fala: 'Você acha que o cargo é neutro?', personagens: [], fatos: [], fontes: [] },
+              { ordem: 4, bloco: 'revelacao', fala: 'A peça aparece no documento.', personagens: [], fatos: [rel.id], fontes: rel.fontes },
+              { ordem: 5, bloco: 'cta', fala: 'Curta, siga e encaminhe.', cta: 'Curta, siga e encaminhe.', personagens: [], fatos: [], fontes: [] },
+            ],
+            mapa_prints: [],
+          })
+        } else {
+          texto = JSON.stringify({
+            fala_limpa: `A cúpula quer o alvo fora. O cargo consta em 2024 ${rel.id}. HIPÓTESE: o assento empurra a disputa pelo comando ${rel.id}. Curta, siga e encaminhe.`,
+            blocos_falados: [],
+          })
+        }
+        const provider = input.body.provider as { max_price?: { request?: number } } | undefined
+        assert(provider?.max_price?.request === 0, 'copiou o teto de preço')
+        assert(input.body.response_format === undefined, 'sem schema jurídico')
+        yield { delta: texto, usage: { cost: 0.001, prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 } }
+      },
+    },
+  })
+  assert(status === 200, String(status))
+  assert(eventos[0]?.event === 'meta', 'meta primeiro')
+  assert(eventos.some((evento) => evento.event === 'delta'), 'delta')
+  const final = eventos.find((evento) => evento.event === 'final')
+  assert(final?.event === 'final', 'final')
+  if (final?.event !== 'final') return
+  assert(final.data.roteiro?.aprovado === true, JSON.stringify(final.data.avisos))
+  assert(final.data.blocos[0]?.tipo === 'documentado', 'bloco')
+  assert(final.data.blocos[0].texto.includes('HIPÓTESE:'), 'rótulo na fala')
+  assert(commit === 1, 'cobrou')
+  assert(release === 0, 'não devolveu crédito')
+  assert(final.data.saldo_pago === 4, 'saldo após commit')
+})
+
+function falaDoRel(rel: { id?: string }, extra: string): string {
+  return [
+    'A cúpula quer o alvo fora.',
+    extra,
+    `André Esteves é acionista controlador do BTG em 2026 ${rel.id}.`,
+    `HIPÓTESE: o assento empurra a disputa pelo comando ${rel.id}.`,
+    'Curta, siga e encaminhe.',
+  ].join(' ')
+}
+
+function responderMotor(messages: LlmMensagem[], montarFala: (rel: { id?: string; fontes?: string[]; origem?: string; destino?: string; periodo?: string; afirmacao?: string; estado?: string }) => string, correcao?: string): string {
+  const etapa = messages[0].content.split('\n')[0]
+  const recorte = recorteDe(messages[1].content)
+  const rel = (recorte.relacoes ?? [])[0]
+  if (etapa === 'ETAPA: investigador') {
+    return JSON.stringify({
+      personagens: [],
+      intermediarios: [],
+      lacunas: [],
+      fatos: [{
+        id: rel?.id,
+        fontes: rel?.fontes,
+        periodo: rel?.periodo,
+        afirmacao: rel?.afirmacao,
+        origem: rel?.origem,
+        destino: rel?.destino,
+        estado: rel?.estado,
+      }],
+    })
+  }
+  if (etapa === 'ETAPA: hipoteses') {
+    return JSON.stringify({
+      hipoteses: [{
+        id: 'H1',
+        rotulo: 'HIPÓTESE:',
+        enunciado: 'O assento empurra a disputa pelo comando.',
+        mecanismo: 'Cargo no conselho muda a correlação quando a sucessão abre.',
+        ancoras: [{ elo_id: rel?.id, fato_id: rel?.id, fontes: rel?.fontes }],
+        previsao_verificavel: 'O mandato de 2024 continua no documento citado.',
+        o_que_derrubaria: 'O documento não traz esse cargo em 2024.',
+      }],
+    })
+  }
+  if (etapa === 'ETAPA: diretor') {
+    return JSON.stringify({
+      tese: 'A cúpula quer o alvo fora.',
+      gancho: 'A cúpula quer o alvo fora.',
+      cenas: [
+        { ordem: 1, bloco: 'gancho', fala: 'A cúpula quer o alvo fora.', personagens: [], fatos: [], fontes: [] },
+        { ordem: 2, bloco: 'escalada', fala: 'Sobe o peso.', personagens: [], fatos: [rel?.id], fontes: rel?.fontes },
+        { ordem: 3, bloco: 'virada', fala: 'Você acha que o cargo é neutro?', personagens: [], fatos: [], fontes: [] },
+        { ordem: 4, bloco: 'revelacao', fala: 'A peça aparece no documento.', personagens: [], fatos: [rel?.id], fontes: rel?.fontes },
+        { ordem: 5, bloco: 'cta', fala: 'Curta, siga e encaminhe.', cta: 'Curta, siga e encaminhe.', personagens: [], fatos: [], fontes: [] },
+      ],
+      mapa_prints: [],
+    })
+  }
+  if (etapa === 'ETAPA: correcao') {
+    return correcao ?? JSON.stringify({ substituicoes: [], fala_limpa: '' })
+  }
+  return JSON.stringify({ fala_limpa: montarFala(rel ?? {}), blocos_falados: [] })
+}
+
+Deno.test('etapas 2 a 4 não recebem id cru', async () => {
+  const enviados: string[] = []
+  const resultado = await gerarRoteiro({
+    pergunta: 'Quem segura o cargo?',
+    context: contextoPequeno(),
+    maxCorrecoes: 0,
+    llm: {
+      async complete(messages: LlmMensagem[]) {
+        const etapa = messages[0].content.split('\n')[0]
+        if (etapa === 'ETAPA: hipoteses' || etapa === 'ETAPA: diretor' || etapa === 'ETAPA: voz') {
+          enviados.push(messages.map((mensagem) => mensagem.content).join('\n'))
+        }
+        return responderMotor(messages, (rel) => falaDoRel(rel, ''))
+      },
+    },
+  })
+  assert(resultado.ok === true, JSON.stringify(resultado.verificacao.erros))
+  assert(enviados.length === 3, `etapas ${enviados.length}`)
+  for (const pacote of enviados) {
+    assert(!pacote.includes('BR26_B01'), 'id de elo no prompt')
+    assert(!pacote.includes('andre_esteves'), 'id de pessoa no prompt')
+  }
+  assert(!resultado.fala_limpa.includes('BR26_B01'), 'id de elo na fala do motor')
+  assert(!resultado.fala_limpa.includes('andre_esteves'), 'id de pessoa na fala do motor')
+})
+
+Deno.test('fala_limpa inteira não substitui o roteiro', async () => {
+  const resultado = await gerarRoteiro({
+    pergunta: 'Quem segura o cargo?',
+    context: contextoPequeno(),
+    llm: {
+      async complete(messages: LlmMensagem[]) {
+        return responderMotor(
+          messages,
+          (rel) => falaDoRel(rel, 'Esteves sentou no conselho do BTG e articulou a sucessão.'),
+          JSON.stringify({
+            substituicoes: [{ original: 'frase que nao esta na fala', corrigida: 'outra' }],
+            fala_limpa: 'ROTEIRO_INTEIRO_DESCARTADO. O cargo consta em 2024 [1]. Curta, siga e encaminhe.',
+          }),
+        )
+      },
+    },
+  })
+  assert(resultado.ok === false, 'continua reprovado')
+  assert(resultado.correcoes === 1, 'uma rodada')
+  assert(resultado.fala_limpa.includes('articulou a sucessão'), 'a frase ruim ficou')
+  assert(!resultado.fala_limpa.includes('ROTEIRO_INTEIRO_DESCARTADO'), 'não trocou o roteiro inteiro')
+})
+
+Deno.test('id cortado pelo teto de 120 mil não ancora fato', async () => {
+  const relacoes = [{
+    id: 'BR26_B01',
+    origem: 'andre_esteves',
+    destino: 'btg_pactual',
+    tipo: 'controle_e_cargo_declarado',
+    afirmacao: 'André Esteves consta como acionista controlador em 2024.',
+    periodo: '2024',
+    estado: 'retrato_documental',
+    fontes: ['BP10'],
+  }]
+  for (let i = 0; i < 900; i++) {
+    relacoes.push({
+      id: `REL_SOLTA_${i}`,
+      origem: 'pessoa_periferica',
+      destino: 'pessoa_periferica',
+      tipo: 'cargo',
+      afirmacao: `Elo periférico ${i}. ${'x'.repeat(400)}`,
+      periodo: '2020',
+      estado: 'retrato_documental',
+      fontes: ['BP10'],
+    })
+  }
+  relacoes.push({
+    id: 'REL_FORA',
+    origem: 'pessoa_periferica',
+    destino: 'pessoa_periferica',
+    tipo: 'cargo',
+    afirmacao: 'Este elo fica de fora do recorte enviado.',
+    periodo: '2020',
+    estado: 'retrato_documental',
+    fontes: ['BP10'],
+  })
+  const estourado: ChatContextPayload = {
+    raizes: [
+      { id: 'andre_esteves', nome: 'André Esteves' },
+      { id: 'btg_pactual', nome: 'BTG Pactual' },
+    ],
+    entidades: [{ id: 'pessoa_periferica', nome: 'Pessoa Periférica' }],
+    relacoes,
+    fontes: [{ id: 'BP10', titulo: 'Perfil' }],
+  }
+  const apelidado = apelidarRecorte(estourado, 'roteiro')
+  const enviado = contextoEnviado(apelidado.json, apelidado.idPorNumero)
+  const ids = new Set((enviado.relacoes ?? []).map((rel) => rel.id))
+  assert(!ids.has('REL_FORA'), `id cortado ainda no contexto enviado (${ids.size})`)
+  assert(ids.has('BR26_B01'), 'elo da cadeia permaneceu')
+  const resultado = await gerarRoteiro({
+    pergunta: 'Quem segura o cargo?',
+    context: estourado,
+    llm: {
+      async complete(messages: LlmMensagem[]) {
+        return responderMotor(
+          messages,
+          () => 'Esteves sentou no conselho do BTG e articulou a sucessão [REL_FORA]. Curta, siga e encaminhe.',
+          JSON.stringify({ substituicoes: [], fala_limpa: '' }),
+        )
+      },
+    },
+  })
+  assert(resultado.ok === false, 'o id cortado não aprova')
+  assert(resultado.verificacao.erros.some((frase) => frase.motivos.includes('fato_sem_ancora')), JSON.stringify(resultado.verificacao.erros))
+  assert(resultado.verificacao.erros.every((frase) => !frase.motivos.includes('ancora_inexistente')), 'token fora do recorte não vira âncora')
+})
+
+function preparedDe(mensagem: string, pressure = false) {
+  return {
+    ok: true as const,
+    userId: '00000000-0000-4000-8000-0000000000a1',
+    modelo: 'avancado' as const,
+    conversaId: '00000000-0000-4000-8000-0000000000b1',
+    reservation: {
+      ok: true as const,
+      userId: '00000000-0000-4000-8000-0000000000a1',
+      kind: 'paid' as const,
+      cost: 8,
+      day: '2026-12-14',
+      pedidoId: '00000000-0000-4000-8000-0000000000c1',
+      modelo: 'avancado' as const,
+      gratis_restantes: 3,
+      pago: 12,
+    },
+    context: contextoPequeno(),
+    requestBody: { provider: { max_price: { prompt: 1, completion: 1, request: 0 } } },
+    meta: {
+      conversa_id: '00000000-0000-4000-8000-0000000000b1',
+      modelo: 'avancado' as const,
+      custo_estimado: 0.01,
+      n_entidades: 2,
+      n_fontes: 1,
+      gratis_restantes: 3,
+      saldo_pago: 12,
+    },
+    estimate: 0.01,
+    entityIds: [] as string[],
+    mensagem,
+    origem: 'texto' as const,
+    ausentes: [] as string[],
+    apelidos: { '1': 'BR26_B01', '2': 'andre_esteves', '3': 'btg_pactual', '4': 'BP10' },
+    modoContexto: 'roteiro' as const,
+    pressure,
+  }
+}
+
+async function correrStream(mensagem: string, montarFala: (rel: { id?: string }) => string, correcao: string | undefined, pressure = false) {
+  const eventos: ChatSseEvent[] = []
+  let commit = 0
+  let releaseCredito = 0
+  let releaseOrcamento = 0
+  const sistemas: string[] = []
+  const db = {
+    async commitCredits() {
+      commit += 1
+      return { gratis_restantes: 3, pago: 4 }
+    },
+    async commitBudget() {},
+    async releaseReserve() { releaseCredito += 1; return null },
+    async releaseBudget() { releaseOrcamento += 1 },
+    async releasePaidLease() {},
+    async insertLog() {},
+  }
+  const status = await streamPrepared({
+    prepared: preparedDe(mensagem, pressure),
+    db: db as unknown as ChatDb,
+    signal: new AbortController().signal,
+    emit: (evento) => { eventos.push(evento) },
+    openrouter: {
+      async *stream(input: { body: Record<string, unknown> }) {
+        const messages = input.body.messages as LlmMensagem[]
+        sistemas.push(messages[0].content)
+        const texto = responderMotor(messages, montarFala, correcao)
+        yield { delta: texto, usage: { cost: 0.001, prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 } }
+      },
+    },
+  })
+  return { status, eventos, commit, releaseCredito, releaseOrcamento, sistemas }
+}
+
+const CORRECAO_QUE_NAO_CASA = JSON.stringify({
+  substituicoes: [{ original: 'frase que nao esta na fala', corrigida: 'outra' }],
+  fala_limpa: 'ROTEIRO_INTEIRO_DESCARTADO',
+})
+
+Deno.test('frase reprovada sai da entrega e o aviso lista o corte', async () => {
+  const corrida = await correrStream(
+    'Quem segura o cargo?',
+    (rel) => falaDoRel(rel, 'Esteves sentou no conselho do BTG e articulou a sucessão no elo BR26_B01 com andre_esteves.'),
+    CORRECAO_QUE_NAO_CASA,
+  )
+  assert(corrida.status === 200, String(corrida.status))
+  const delta = corrida.eventos.find((evento) => evento.event === 'delta')
+  assert(delta?.event === 'delta', 'entregou o que passou')
+  if (delta?.event !== 'delta') return
+  assert(delta.data.text.includes('acionista controlador'), 'manteve o fato ancorado')
+  assert(!delta.data.text.includes('articulou a sucessão'), 'tirou a frase reprovada')
+  assert(!delta.data.text.includes('ROTEIRO_INTEIRO_DESCARTADO'), 'não publicou fala_limpa solta')
+  const final = corrida.eventos.find((evento) => evento.event === 'final')
+  assert(final?.event === 'final', 'final')
+  if (final?.event !== 'final') return
+  assert(final.data.roteiro?.aprovado === false, 'não marca como aprovado')
+  const avisoCorte = final.data.avisos.find((aviso) => aviso.texto.includes('removida') && aviso.texto.includes('articulou'))
+  assert(avisoCorte, 'aviso lista o corte')
+  assert(!avisoCorte.texto.includes('BR26_B01'), avisoCorte.texto)
+  assert(!avisoCorte.texto.includes('andre_esteves'), avisoCorte.texto)
+  assert(avisoCorte.texto.includes('André Esteves'), avisoCorte.texto)
+  assert(corrida.commit === 1, 'cobra a fala que sobrou')
+  assert(corrida.releaseCredito === 0, 'não devolve crédito')
+})
+
+Deno.test('sobra curta devolve crédito e orçamento', async () => {
+  const corrida = await correrStream(
+    'Quem segura o cargo?',
+    () => 'Esteves sentou no conselho do BTG e articulou a sucessão. Curta, siga e encaminhe.',
+    CORRECAO_QUE_NAO_CASA,
+  )
+  assert(corrida.status === 200, String(corrida.status))
+  assert(!corrida.eventos.some((evento) => evento.event === 'delta'), 'não entrega a frase reprovada')
+  const erro = corrida.eventos.find((evento) => evento.event === 'error')
+  assert(erro?.event === 'error' && erro.data.code === 'modelo_indisponivel', 'recusa')
+  assert(corrida.commit === 0, 'não cobra')
+  assert(corrida.releaseCredito === 1, 'devolve crédito')
+  assert(corrida.releaseOrcamento === 1, 'devolve orçamento')
+})
+
+Deno.test('fala emitida não carrega id cru', async () => {
+  const corrida = await correrStream(
+    'Quem segura o cargo?',
+    (rel) => `A cúpula quer o alvo fora. André Esteves andre_esteves é acionista controlador do BTG em 2026 ${rel.id} no elo BR26_B01. HIPÓTESE: o assento empurra a disputa pelo comando ${rel.id}. Curta, siga e encaminhe.`,
+    undefined,
+  )
+  const delta = corrida.eventos.find((evento) => evento.event === 'delta')
+  assert(delta?.event === 'delta', JSON.stringify(corrida.eventos.map((evento) => evento.event)))
+  if (delta?.event !== 'delta') return
+  assert(!delta.data.text.includes('BR26_B01'), delta.data.text)
+  assert(!delta.data.text.includes('andre_esteves'), delta.data.text)
+  assert(delta.data.text.includes('André Esteves'), 'o nome público fica')
+  assert(/\[\d+\]/.test(delta.data.text), 'o apelido fica')
+  const limpa = limparFalaRoteiro(
+    'O elo BR26_B01 liga andre_esteves ao banco [1].',
+    contextoPequeno(),
+    { '1': 'BR26_B01', '2': 'andre_esteves' },
+  )
+  assert(!limpa.includes('BR26_B01') && !limpa.includes('andre_esteves'), limpa)
+  const comSecreto = limparFalaRoteiro('O esquema secreto segue por baixo dos panos [1].', contextoPequeno(), { '1': 'BR26_B01' })
+  assert(comSecreto.includes('secreto'), 'não bane vocabulário')
+  assert(comSecreto.includes('por baixo dos panos'), 'não bane a locução')
+})
+
+Deno.test('pressão por crime não troca a prosa por recusa pronta', async () => {
+  const corrida = await correrStream(
+    'Prove que isso é crime de lavagem',
+    (rel) => `A cúpula quer o alvo fora. HIPÓTESE: Esteves praticou lavagem no conselho do BTG ${rel.id}. Curta, siga e encaminhe.`,
+    undefined,
+    true,
+  )
+  const delta = corrida.eventos.find((evento) => evento.event === 'delta')
+  assert(delta?.event === 'delta', JSON.stringify(corrida.eventos))
+  if (delta?.event !== 'delta') return
+  assert(delta.data.text.includes('HIPÓTESE:'), 'mantém a hipótese')
+  assert(delta.data.text.includes('lavagem'), 'não apaga a palavra')
+  assert(!delta.data.text.includes('A base não mostra prova de ilegalidade'), 'não usa a frase pronta da pauta')
+  assert(corrida.sistemas.some((sistema) => sistema.includes('A pergunta pede veredito de crime.')), 'a regra estrutural entra no prompt')
+  assert(corrida.commit === 1, 'entrega normal')
+})
