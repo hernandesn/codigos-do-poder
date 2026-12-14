@@ -244,7 +244,7 @@ test('percurso do Brasil e a seção #base usam os totais publicados', () => {
   const eua = br.ligacoes.US;
   const total = eua.s + eua.t + eua.p;
   assert.match(passos[1], new RegExp('(^|[^0-9])' + re(
-    total + ' ligações, ' + eua.s + ' documentadas, ' + eua.t + ' inferências, ' + eua.p + ' hipótese'
+    total + ' ligações, ' + eua.s + ' de confiança alta, ' + eua.t + ' de média, ' + eua.p + ' de baixa, anunciada ou rascunho'
   ).source));
 
   const legendas = [...percurso[0].matchAll(/<figcaption>([\s\S]*?)<\/figcaption>/g)].map(m => m[1]);
