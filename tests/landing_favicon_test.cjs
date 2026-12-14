@@ -71,7 +71,7 @@ test('planos pagos em preparação, conta grátis e sem cobranca.js', () => {
   const html = read('index.html');
   assert.equal(html.includes('799'), false);
   assert.equal(/\bPro\b/.test(html), false);
-  assert.match(html, /preço visível e plano âncora destacado \(Plus\); anual fora por decisão do Hernandes em 17\/11/);
+  assert.match(html, /anual fora por decisão do Hernandes em 17\/11/);
   const semPremissa = html.replace(/anual fora por decisão do Hernandes em 17\/11/g, '');
   assert.equal(/anual/i.test(semPremissa), false);
   assert.equal(html.includes('66,58'), false);
@@ -89,8 +89,8 @@ test('planos pagos em preparação, conta grátis e sem cobranca.js', () => {
   const planos = html.slice(html.indexOf('id="planos"'), html.indexOf('id="faq"'));
   assert.match(hero, /20 perguntas/);
   assert.match(faq, /20 perguntas/);
-  assert.match(planos, /Ainda não à venda · valor previsto R\$&nbsp;9,90\/mês/);
-  assert.match(planos, /Ainda não à venda · valor previsto R\$&nbsp;29,90\/mês/);
+  assert.equal((planos.match(/Ainda não à venda · o valor será publicado aqui antes de qualquer cobrança/g) || []).length, 2);
+  assert.equal(/R\$|9,90|29,90|pl-preco/.test(html), false, 'preços fora da capa até os pagamentos abrirem');
   assert.match(planos, /Grátis hoje: mural aberto, sem conta; com conta grátis, 20 perguntas por dia ao AION no modelo Básico\./);
   assert.equal(/checkout|Checkout|>Assinar|Recomendado/.test(html), false);
   assert.match(html, /Atlas documental de <a href="https:\/\/hernandesnogueira\.com\.br\/" rel="noreferrer">Hernandes Nogueira<\/a>/);
