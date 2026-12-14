@@ -29,7 +29,7 @@ const MAX_INDEX_BYTES = 400_000;
 const MAX_INDEX_GZIP_BYTES = 120_000;
 // Meta de folga para novos pacotes. O teto duro continua MAX_INDEX_BYTES.
 const META_INDEX_BYTES = 360_000;
-// mapa.css é o antigo <style> (77.538 bytes). gzip -9: 17.510 (gzip) e 17.599 (zlib do Node, o que este teste mede).
+// mapa.css é o antigo <style> (76.817 bytes). gzip -9: 17.370 (gzip) e 17.461 (zlib do Node, o que este teste mede).
 // 100_000 deixa ~29% no bruto; 25_000 deixa ~42% no gzip.
 const MAX_CSS_BYTES = 100_000;
 const MAX_CSS_GZIP_BYTES = 25_000;
