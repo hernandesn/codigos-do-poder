@@ -1,4 +1,5 @@
 import {
+  CHAT_CONTEXT_BUDGET,
   CHAT_COST_ESTIMATE_USD,
   chatSpendCeilingUsd,
   CHAT_LEASE_HOLD_MS,
@@ -731,12 +732,16 @@ Deno.test('validação e parser', async () => {
   })
   eq((long.events[0].data as { code: string }).code, 'pedido_invalido', 'mensagem longa')
   eq(store.snapshot(USER, CLOCK()).reserveCalls, 0, 'nem mede taxa')
+  const six = validateChatBody(request({ contexto: { entidades: ['maua', 'a', 'b', 'c', 'd', 'e'] } }))
+  assert(six.ok, '6 ids aceitos')
   const many = await chat({
     database: store,
     openrouter: model.client,
-    body: request({ contexto: { entidades: ['maua', 'a', 'b', 'c'] } }),
+    body: request({ contexto: { entidades: ['maua', 'a', 'b', 'c', 'd', 'e', 'f'] } }),
   })
-  eq((many.events[0].data as { code: string }).code, 'pedido_invalido', '4 ids')
+  eq((many.events[0].data as { code: string }).code, 'pedido_invalido', '7 ids')
+  const manyCheck = validateChatBody(request({ contexto: { entidades: ['maua', 'a', 'b', 'c', 'd', 'e', 'f'] } }))
+  assert(!manyCheck.ok && manyCheck.message === 'no máximo 6 entidades.', 'mensagem de 6 entidades')
   eq(model.calls.length, 0, 'sem modelo')
   const anon = await chat({ database: store, openrouter: model.client, userId: null })
   eq((anon.events[0].data as { code: string }).code, 'sem_login', 'sem sub')
@@ -1041,10 +1046,10 @@ Deno.test('recorte grande é reduzido antes do envio', () => {
     raizes: [],
     entidades: [],
     relacoes: [],
-    fontes: [{ id: 's', titulo: '你'.repeat(20000) }],
+    fontes: [{ id: 's', titulo: '你'.repeat(30000) }],
   }
   const bound = boundContextJson(context)
-  assert(bound.length <= 16000, 'não manda o texto inteiro')
+  assert(bound.length <= CHAT_CONTEXT_BUDGET.basico, 'não manda o texto inteiro')
   assert(!bound.includes('你你你'), 'o miolo não segue')
 })
 
@@ -1060,7 +1065,7 @@ Deno.test('recorte grande mantém raízes ao encolher listas', () => {
     })),
   }
   const bound = boundContextJson(context)
-  assert(bound.length <= 16000, 'cabe no teto')
+  assert(bound.length <= CHAT_CONTEXT_BUDGET.basico, 'cabe no teto')
   assert(bound.includes('walther_ms'), 'mantém a raiz')
   assert(!bound.includes('excerpt_text'), 'remove evidências pesadas')
   const parsed = JSON.parse(bound)
@@ -1083,7 +1088,7 @@ Deno.test('SPEC3 recorte real Rockefeller cabe sem stub e mantém raízes', asyn
   const original = JSON.stringify(context)
   const bound = boundContextJson(context)
   const parsed = JSON.parse(bound)
-  assert(bound.length <= 16000, `recorte real: ${bound.length} caracteres`)
+  assert(bound.length <= CHAT_CONTEXT_BUDGET.basico, `recorte real: ${bound.length} caracteres`)
   console.log(`SPEC3 fixture Rockefeller: ${original.length} -> ${bound.length} chars`)
   assert(!parsed.truncado, 'não cai no stub')
   eq(JSON.stringify(parsed.raizes), JSON.stringify(context.raizes), 'mantém raízes completas')
@@ -1138,9 +1143,9 @@ Deno.test('SPEC3 casos e notas muito longos ainda preservam recorte com raízes'
   }
   const bound = boundContextJson(context)
   const parsed = JSON.parse(bound)
-  assert(bound.length <= 16000 && !parsed.truncado, 'cabe sem stub')
+  assert(bound.length <= CHAT_CONTEXT_BUDGET.basico && !parsed.truncado, 'cabe sem stub')
   eq(parsed.raizes[0].id, 'rockefeller', 'mantém raiz')
-  eq(parsed.casos.length, 0, 'pode remover todos os casos')
+  assert(parsed.casos.length < context.casos!.length, 'reduz ou remove casos muito longos')
 })
 
 Deno.test('SPEC3 prompt distingue temas documentados, ausência de ligação e caminho indireto', () => {
