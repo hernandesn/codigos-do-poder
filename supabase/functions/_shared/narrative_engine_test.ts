@@ -430,7 +430,7 @@ function falaDoRel(rel: { id?: string }, extra: string): string {
   ].join(' ')
 }
 
-function responderMotor(messages: LlmMensagem[], montarFala: (rel: { id?: string; fontes?: string[]; origem?: string; destino?: string; periodo?: string; afirmacao?: string; estado?: string }) => string, correcao?: string): string {
+function responderMotor(messages: LlmMensagem[], montarFala: (rel: { id?: string; fontes?: string[]; origem?: string; destino?: string; periodo?: string; afirmacao?: string; estado?: string }, recorte?: ChatContextPayload) => string, correcao?: string): string {
   const etapa = messages[0].content.split('\n')[0]
   const recorte = recorteDe(messages[1].content)
   const rel = (recorte.relacoes ?? [])[0]
@@ -480,7 +480,7 @@ function responderMotor(messages: LlmMensagem[], montarFala: (rel: { id?: string
   if (etapa === 'ETAPA: correcao') {
     return correcao ?? JSON.stringify({ substituicoes: [], fala_limpa: '' })
   }
-  return JSON.stringify({ fala_limpa: montarFala(rel ?? {}), blocos_falados: [] })
+  return JSON.stringify({ fala_limpa: montarFala(rel ?? {}, recorte), blocos_falados: [] })
 }
 
 Deno.test('etapas 2 a 4 não recebem id cru', async () => {
@@ -597,7 +597,7 @@ Deno.test('id cortado pelo teto de 120 mil não ancora fato', async () => {
   assert(resultado.verificacao.erros.every((frase) => !frase.motivos.includes('ancora_inexistente')), 'token fora do recorte não vira âncora')
 })
 
-function preparedDe(mensagem: string, pressure = false) {
+function preparedDe(mensagem: string, pressure = false, context?: ChatContextPayload) {
   return {
     ok: true as const,
     userId: '00000000-0000-4000-8000-0000000000a1',
@@ -614,7 +614,7 @@ function preparedDe(mensagem: string, pressure = false) {
       gratis_restantes: 3,
       pago: 12,
     },
-    context: contextoPequeno(),
+    context: context ?? contextoPequeno(),
     requestBody: { provider: { max_price: { prompt: 1, completion: 1, request: 0 } } },
     meta: {
       conversa_id: '00000000-0000-4000-8000-0000000000b1',
@@ -636,38 +636,72 @@ function preparedDe(mensagem: string, pressure = false) {
   }
 }
 
-async function correrStream(mensagem: string, montarFala: (rel: { id?: string }) => string, correcao: string | undefined, pressure = false) {
+type UsoChamada = { cost?: number; prompt_tokens?: number; completion_tokens?: number; total_tokens?: number }
+
+type OpcoesCorrida = {
+  context?: ChatContextPayload
+  usage?: UsoChamada | ((chamada: number) => UsoChamada)
+  quebrar?: boolean
+  falharCredito?: boolean
+}
+
+const USO_COM_CUSTO: UsoChamada = { cost: 0.001, prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 }
+
+function usoDaChamada(opcoes: OpcoesCorrida | undefined, chamada: number): UsoChamada {
+  if (!opcoes || opcoes.usage === undefined) return USO_COM_CUSTO
+  return typeof opcoes.usage === 'function' ? opcoes.usage(chamada) : opcoes.usage
+}
+
+async function correrStream(
+  mensagem: string,
+  montarFala: (rel: { id?: string; afirmacao?: string; periodo?: string; destino?: string }, recorte?: ChatContextPayload) => string,
+  correcao: string | undefined,
+  pressure = false,
+  opcoes?: OpcoesCorrida,
+) {
   const eventos: ChatSseEvent[] = []
   let commit = 0
   let releaseCredito = 0
   let releaseOrcamento = 0
+  let chamadas = 0
+  const orcamentos: number[] = []
+  const logs: Array<{ custo_usd: number | null; status: string }> = []
   const sistemas: string[] = []
   const db = {
     async commitCredits() {
+      if (opcoes?.falharCredito) throw new Error('credito')
       commit += 1
       return { gratis_restantes: 3, pago: 4 }
     },
-    async commitBudget() {},
+    async commitBudget(_pedidoId: string, actual: number) { orcamentos.push(actual) },
     async releaseReserve() { releaseCredito += 1; return null },
     async releaseBudget() { releaseOrcamento += 1 },
     async releasePaidLease() {},
-    async insertLog() {},
+    async insertLog(row: { custo_usd?: number | null; status?: string }) {
+      logs.push({ custo_usd: row.custo_usd ?? null, status: row.status ?? '' })
+    },
   }
   const status = await streamPrepared({
-    prepared: preparedDe(mensagem, pressure),
+    prepared: preparedDe(mensagem, pressure, opcoes?.context),
     db: db as unknown as ChatDb,
     signal: new AbortController().signal,
     emit: (evento) => { eventos.push(evento) },
     openrouter: {
       async *stream(input: { body: Record<string, unknown> }) {
+        chamadas += 1
+        const usage = usoDaChamada(opcoes, chamadas)
+        if (opcoes?.quebrar) {
+          yield { delta: 'sem-json', usage }
+          return
+        }
         const messages = input.body.messages as LlmMensagem[]
         sistemas.push(messages[0].content)
         const texto = responderMotor(messages, montarFala, correcao)
-        yield { delta: texto, usage: { cost: 0.001, prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 } }
+        yield { delta: texto, usage }
       },
     },
   })
-  return { status, eventos, commit, releaseCredito, releaseOrcamento, sistemas }
+  return { status, eventos, commit, releaseCredito, releaseOrcamento, sistemas, orcamentos, logs, chamadas }
 }
 
 const CORRECAO_QUE_NAO_CASA = JSON.stringify({
@@ -755,4 +789,192 @@ Deno.test('pressão por crime não troca a prosa por recusa pronta', async () =>
   assert(!delta.data.text.includes('A base não mostra prova de ilegalidade'), 'não usa a frase pronta da pauta')
   assert(corrida.sistemas.some((sistema) => sistema.includes('A pergunta pede veredito de crime.')), 'a regra estrutural entra no prompt')
   assert(corrida.commit === 1, 'entrega normal')
+})
+
+function contextoBloqueio(): ChatContextPayload {
+  return {
+    raizes: [
+      { id: 'andre_esteves', nome: 'André Esteves' },
+      { id: 'btg_pactual', nome: 'BTG Pactual' },
+      { id: 'luiz_carlos_trabuco_cappi', nome: 'Luiz Carlos Trabuco Cappi' },
+    ],
+    entidades: [],
+    relacoes: [{
+      id: 'BR26_B01',
+      origem: 'andre_esteves',
+      destino: 'btg_pactual',
+      tipo: 'controle_e_cargo_declarado',
+      afirmacao: 'André Esteves consta como acionista controlador em 2024.',
+      periodo: '2024',
+      estado: 'retrato_documental',
+      fontes: ['BP10'],
+    }, {
+      id: 'RL11',
+      origem: 'luiz_carlos_trabuco_cappi',
+      destino: 'fazenda_br',
+      tipo: 'cargo_ministerial',
+      afirmacao: 'Convite aceito para comandar o Ministério da Fazenda a partir de 2027.',
+      periodo: 'Anunciado em 26/11/2026, para comandar a pasta a partir de 2027',
+      estado: 'anunciado',
+      fontes: ['RLBR-F03'],
+    }],
+    fontes: [
+      { id: 'BP10', titulo: 'Perfil' },
+      { id: 'RLBR-F03', titulo: 'Nota da Presidência' },
+    ],
+  }
+}
+
+function falaComBloqueio(_rel: { id?: string }, recorte?: ChatContextPayload): string {
+  const rels = recorte?.relacoes ?? []
+  const btg = rels.find((rel) => /controlador/.test(rel.afirmacao || '')) ?? rels[0]
+  const faz = rels.find((rel) => /fazenda/i.test(`${rel.afirmacao || ''} ${rel.periodo || ''}`)) ?? rels[0]
+  return [
+    'A cúpula quer o alvo fora.',
+    `André Esteves é acionista controlador do BTG em 2026 ${btg?.id}.`,
+    `O convidado tomou posse no Ministério da Fazenda em 2026 ${faz?.id}.`,
+    `O convite é para o Ministério da Economia em 2026 ${faz?.id}.`,
+    `André Esteves organizou o jantar exclusivo em 2026 ${btg?.id}.`,
+    `HIPÓTESE: o assento empurra a disputa pelo comando ${btg?.id}.`,
+    'Curta, siga e encaminhe.',
+  ].join(' ')
+}
+
+const USO_SEM_CUSTO: UsoChamada = { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 }
+
+async function comInfo<T>(rodar: () => Promise<T>): Promise<{ valor: T; info: string[] }> {
+  const info: string[] = []
+  const original = console.info
+  console.info = (...args: unknown[]) => {
+    info.push(args.map((item) => String(item)).join(' '))
+    original.apply(console, args)
+  }
+  try {
+    return { valor: await rodar(), info }
+  } finally {
+    console.info = original
+  }
+}
+
+Deno.test('roteiro não entrega posse, pasta nem autoria ancoradas', async () => {
+  const corrida = await correrStream(
+    'Quem segura o cargo?',
+    falaComBloqueio,
+    CORRECAO_QUE_NAO_CASA,
+    false,
+    { context: contextoBloqueio() },
+  )
+  assert(corrida.status === 200, String(corrida.status))
+  const delta = corrida.eventos.find((evento) => evento.event === 'delta')
+  assert(delta?.event === 'delta', JSON.stringify(corrida.eventos.map((evento) => evento.event)))
+  if (delta?.event !== 'delta') return
+  assert(delta.data.text.includes('acionista controlador'), 'mantém o fato ancorado')
+  assert(delta.data.text.includes('HIPÓTESE:'), 'mantém a hipótese')
+  assert(!delta.data.text.includes('tomou posse'), delta.data.text)
+  assert(!/minist[eé]rio da economia/i.test(delta.data.text), delta.data.text)
+  assert(!/jantar exclusivo/i.test(delta.data.text), delta.data.text)
+  assert(!/reuni[aã]o exclusiva/i.test(delta.data.text), delta.data.text)
+  const final = corrida.eventos.find((evento) => evento.event === 'final')
+  assert(final?.event === 'final', 'final')
+  if (final?.event !== 'final') return
+  assert(final.data.roteiro?.aprovado === false, 'reprovado')
+  const aviso = final.data.avisos.map((item) => item.texto).join('\n')
+  assert(aviso.includes('anunciado_como_posse'), aviso)
+  assert(aviso.includes('pasta_incompativel'), aviso)
+  assert(aviso.includes('autoria_encontro_nao_sustentada'), aviso)
+})
+
+Deno.test('roteiro com usage.cost grava o custo real', async () => {
+  const { valor, info } = await comInfo(() => correrStream(
+    'Quem segura o cargo?',
+    (rel) => falaDoRel(rel, ''),
+    undefined,
+  ))
+  assert(valor.commit === 1, 'entregou')
+  assert(valor.chamadas >= 4, String(valor.chamadas))
+  assert(valor.orcamentos.length === 1, JSON.stringify(valor.orcamentos))
+  assert(valor.orcamentos[0] === valor.chamadas * 0.001, JSON.stringify(valor.orcamentos))
+  assert(valor.releaseOrcamento === 0, 'não solta a reserva')
+  const final = valor.eventos.find((evento) => evento.event === 'final')
+  assert(final?.event === 'final', 'final')
+  if (final?.event !== 'final') return
+  assert(final.data.custo_real === valor.orcamentos[0], String(final.data.custo_real))
+  assert(valor.logs[0]?.status === 'ok', valor.logs[0]?.status ?? '')
+  assert(valor.logs[0]?.custo_usd === valor.orcamentos[0], String(valor.logs[0]?.custo_usd))
+  assert(!info.some((linha) => linha.includes('roteiro_custo_desconhecido')), info.join('\n'))
+})
+
+Deno.test('roteiro sem usage.cost cobra a reserva e nunca zero', async () => {
+  const { valor, info } = await comInfo(() => correrStream(
+    'Quem segura o cargo?',
+    (rel) => falaDoRel(rel, ''),
+    undefined,
+    false,
+    { usage: USO_SEM_CUSTO },
+  ))
+  assert(valor.commit === 1, 'entregou')
+  assert(valor.orcamentos.length === 1, JSON.stringify(valor.orcamentos))
+  assert(valor.orcamentos[0] === 0.01, JSON.stringify(valor.orcamentos))
+  assert(valor.orcamentos.every((item) => item !== 0), 'nunca zero')
+  assert(valor.releaseOrcamento === 0, 'não solta')
+  const final = valor.eventos.find((evento) => evento.event === 'final')
+  assert(final?.event === 'final', 'final')
+  if (final?.event !== 'final') return
+  assert(final.data.custo_real === 0.01, String(final.data.custo_real))
+  assert(valor.logs[0]?.custo_usd === 0.01, String(valor.logs[0]?.custo_usd))
+  assert(valor.logs[0]?.status === 'ok_custo_desconhecido', valor.logs[0]?.status ?? '')
+  assert(info.some((linha) => linha.includes('roteiro_custo_desconhecido')), info.join('\n'))
+})
+
+Deno.test('roteiro com uma chamada sem custo cobra a reserva inteira', async () => {
+  const { valor } = await comInfo(() => correrStream(
+    'Quem segura o cargo?',
+    (rel) => falaDoRel(rel, ''),
+    undefined,
+    false,
+    {
+      usage: (chamada) => chamada >= 4
+        ? USO_SEM_CUSTO
+        : { cost: 0.002, prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 },
+    },
+  ))
+  assert(valor.chamadas >= 4, String(valor.chamadas))
+  assert(valor.orcamentos.length === 1, JSON.stringify(valor.orcamentos))
+  assert(valor.orcamentos[0] === 0.01, JSON.stringify(valor.orcamentos))
+  assert(valor.orcamentos.every((item) => item !== 0 && item !== 0.006), JSON.stringify(valor.orcamentos))
+  assert(valor.releaseOrcamento === 0, 'não solta')
+})
+
+Deno.test('erro depois de chamada sem custo mantém a reserva', async () => {
+  const { valor, info } = await comInfo(() => correrStream(
+    'Quem segura o cargo?',
+    (rel) => falaDoRel(rel, ''),
+    undefined,
+    false,
+    { usage: USO_SEM_CUSTO, quebrar: true },
+  ))
+  assert(valor.commit === 0, 'não cobra crédito')
+  assert(valor.releaseCredito === 1, 'devolve crédito')
+  assert(valor.releaseOrcamento === 0, 'não solta o orçamento')
+  assert(valor.orcamentos.length === 1, JSON.stringify(valor.orcamentos))
+  assert(valor.orcamentos[0] === 0.01, JSON.stringify(valor.orcamentos))
+  assert(valor.orcamentos.every((item) => item !== 0), 'nunca zero')
+  assert(!valor.eventos.some((evento) => evento.event === 'delta'), 'não entrega')
+  assert(valor.logs[0]?.custo_usd === 0.01, String(valor.logs[0]?.custo_usd))
+  assert(info.some((linha) => linha.includes('roteiro_custo_desconhecido')), info.join('\n'))
+
+  const credito = await comInfo(() => correrStream(
+    'Quem segura o cargo?',
+    (rel) => falaDoRel(rel, ''),
+    undefined,
+    false,
+    { usage: USO_SEM_CUSTO, falharCredito: true },
+  ))
+  assert(credito.valor.commit === 0, 'commit de crédito falhou')
+  assert(credito.valor.releaseCredito === 1, 'devolve crédito')
+  assert(credito.valor.releaseOrcamento === 0, 'mantém a reserva')
+  assert(credito.valor.orcamentos.length === 1, JSON.stringify(credito.valor.orcamentos))
+  assert(credito.valor.orcamentos[0] === 0.01, JSON.stringify(credito.valor.orcamentos))
+  assert(credito.valor.orcamentos.every((item) => item !== 0), 'nunca zero')
+  assert(credito.info.some((linha) => linha.includes('roteiro_custo_desconhecido')), credito.info.join('\n'))
 })
