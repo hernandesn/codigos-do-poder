@@ -2,6 +2,8 @@
 // a Edge Function (UX3c) e o Telegram (UX5) injetam db, modelo e relógio.
 
 import { isPautaRequest, isIllegalPressure, pautaSearchQuery, expandPautaContext, buildPautaAnswer, publicChatText, publicLocator, publicAccessNote, safePublicClaim, sanitizePublicContext, sanitizePublicFonte, isInternalSource, isInternalText, namesCitingFonte, type PautaPlan } from './pauta.ts'
+import { ETAPAS_LLM, ROTEIRO_MAX_TOKENS, systemDaEtapa, textoMensagemEtapa } from './narrative_prompts.ts'
+import { dividirAfirmacoes, falaCurtaDemais, juntarFrasesAprovadas } from './narrative_verify.ts'
 export { isPautaRequest, isIllegalPressure, pautaSearchQuery } from './pauta.ts'
 
 import type {
@@ -30,7 +32,7 @@ export const CHAT_MODEL_TIMEOUT_MS = 60_000
 export const CHAT_RETRY_DEADLINE_MS = 25_000
 /** Segura a única chamada paga além do aborto de 60s. Um prazo menor liberaria outra chamada com a primeira ainda no provedor. */
 export const CHAT_LEASE_HOLD_MS = CHAT_MODEL_TIMEOUT_MS + 120_000
-/** Modos suportados pelo orçamento de contexto (`roteiro` ainda não exposto ao usuário). */
+/** Modos de orçamento. `roteiro` só entra no pedido com CHAT_ROTEIRO_HABILITADO (padrão desligado) e não é SKU de crédito. */
 export type ChatContextMode = keyof typeof CHAT_CREDITS | 'roteiro'
 
 /**
@@ -112,6 +114,29 @@ export function chatSpendCeilingUsd(modelo: Modelo, body: Record<string, unknown
   const inputTokens = new TextEncoder().encode(JSON.stringify(body)).byteLength + CHAT_TEMPLATE_TOKEN_ALLOWANCE
   const perAttempt = (2 * inputTokens + CHAT_MAX_TOKENS[modelo]) * CHAT_OUTPUT_USD_PER_TOKEN[modelo]
   return Math.ceil(CHAT_MAX_ATTEMPTS * perAttempt * 1_000_000) / 1_000_000
+}
+
+/**
+ * Reserva das 4 etapas mais a correção, com o recorte já limitado (até 120 mil)
+ * e o max_tokens real de cada chamada. A tarifa é o mesmo max_price do avançado.
+ * Soma os bytes das mensagens (1 token por byte) e o teto de saída, uma vez por
+ * chamada. Não dobra por cache, não multiplica por CHAT_MAX_ATTEMPTS e não usa
+ * o stub ROTEIRO_INTERNO: o dobro estouraria o teto diário de US$ 3 num recorte cheio.
+ */
+export function estimarOrcamentoRoteiro(pergunta: string, recorteJson: string, pressaoCrime = false): number {
+  const preco = CHAT_OUTPUT_USD_PER_TOKEN.avancado
+  const maxTokens = ROTEIRO_MAX_TOKENS
+  let anterior = ''
+  let soma = 0
+  for (const etapa of ETAPAS_LLM) {
+    const system = systemDaEtapa(etapa, pressaoCrime)
+    let user = textoMensagemEtapa(pergunta, recorteJson, anterior || undefined)
+    if (etapa === 'correcao') user += `\n\nPASSAGENS:\n[]\n\nFALA_ATUAL:\n${'x'.repeat(maxTokens)}`
+    const mensagens = new TextEncoder().encode(system).byteLength + new TextEncoder().encode(user).byteLength
+    soma += (mensagens + maxTokens) * preco
+    anterior = 'x'.repeat(maxTokens)
+  }
+  return Math.ceil(soma * 1_000_000) / 1_000_000
 }
 
 /**
@@ -372,6 +397,8 @@ export type ChatRequest = {
   mensagem: string
   contexto: { entidades: string[]; view?: string }
   modelo: Modelo
+  /** Presente só com CHAT_ROTEIRO_HABILITADO. A cobrança continua no SKU avancado. */
+  modo?: 'roteiro'
 }
 
 export interface ChatMeta {
@@ -443,6 +470,13 @@ export interface ChatFinal {
    * No sem_ligacao, saldo retornado pela liberação; sem saldo retornado, o pós-reserva.
    */
   saldo_pago: number
+  /**
+   * Só no caminho /roteiro. Ausente em basico, avancado e Radar.
+   * Com a flag ligada, o Telegram herda o modo porque usa runChat.
+   * Se o verificador reprovar, as frases reprovadas saem da fala e entram em avisos.
+   * aprovado fica false. Fala curta demais devolve crédito e orçamento.
+   */
+  roteiro?: { tese: string; aprovado: boolean; correcoes: number }
 }
 
 /** Corpo saneado. `sem_base` não vai no evento `final`. */
@@ -5025,6 +5059,44 @@ function semCodigosDeFichaSemCitacoes(t: string, ctx?: ChatContextPayload): stri
   return limparBuracos(partes.join('')).replace(/\u0002(\d+)\u0002/g, (_m, i: string) => mascaras[Number(i)] ?? '')
 }
 
+/**
+ * Tira id cru da fala do roteiro e o código de ficha.
+ * Mantém o apelido [n]. Não aplica o filtro de vocabulário do chat:
+ * esquema, corrupção, secreto e «por baixo dos panos» continuam na prosa.
+ */
+export function limparFalaRoteiro(texto: string, ctx: ChatContextPayload, apelidos: Record<string, string>): string {
+  const nomes = new Map<string, string>()
+  for (const item of [...(ctx.raizes ?? []), ...(ctx.entidades ?? [])]) {
+    if (!item?.id) continue
+    const curto = (item.nome || '').replace(/<[^>]*>/g, '').split('·')[0].trim()
+    if (curto) nomes.set(item.id, curto)
+  }
+  const pares: Array<{ id: string; troca: string }> = []
+  const vistos = new Set<string>()
+  const porComprimento: Array<{ id: string; troca: string }> = []
+  const guardar = (id: string | undefined, troca: string) => {
+    if (!id || vistos.has(id)) return
+    vistos.add(id)
+    porComprimento.push({ id, troca })
+  }
+  for (const [numero, id] of Object.entries(apelidos)) {
+    const nome = nomes.get(id)
+    guardar(id, nome || (numero ? `[${numero}]` : ''))
+  }
+  for (const [id, nome] of nomes) guardar(id, nome)
+  for (const rel of ctx.relacoes ?? []) guardar(rel?.id, '')
+  for (const fonte of ctx.fontes ?? []) guardar(fonte?.id, '')
+  pares.push(...porComprimento.sort((a, b) => b.id.length - a.id.length))
+  let saida = texto
+  for (const { id, troca } of pares) {
+    if (!saida.includes(id)) continue
+    saida = saida.split(`[${id}]`).join(troca)
+    saida = saida.replace(new RegExp(`(?<![A-Za-z0-9_])${escapeReg(id)}(?![A-Za-z0-9_])`, 'g'), troca)
+  }
+  saida = semCodigosDeFicha(saida, ctx)
+  return saida.replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+([,.;:!?])/g, '$1').trim()
+}
+
 const ANAFORA_SEM_ANTECEDENTE = /^(?:essas duas institui[cç][oõ]es|esse banco|essa estrutura|os dois)\b/i
 
 /** Se a frase anterior caiu, a anáfora sem antecedente cai junto. Com menos de 2 frases, cai o bloco.
@@ -6602,6 +6674,34 @@ export function chatErrorMessage(code: ChatErrorCode, retryAfterS?: number): str
   return ERROR_MESSAGE[code]
 }
 
+function lerEnv(nome: string): string {
+  try {
+    const deno = (globalThis as { Deno?: { env?: { get?: (key: string) => string | undefined } } }).Deno
+    const peloDeno = deno?.env?.get?.(nome)
+    if (typeof peloDeno === 'string' && peloDeno !== '') return peloDeno
+  } catch {
+    // Sem permissão de env: segue no process, se existir.
+  }
+  try {
+    const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process
+    const peloNode = proc?.env?.[nome]
+    if (typeof peloNode === 'string') return peloNode
+  } catch {
+    // Ambiente sem process.
+  }
+  return ''
+}
+
+/** Padrão desligado. Valores ligados: 1, true, on, sim, yes, ligado. */
+export function roteiroHabilitado(): boolean {
+  const valor = lerEnv('CHAT_ROTEIRO_HABILITADO').trim().toLowerCase()
+  return valor === '1' || valor === 'true' || valor === 'on' || valor === 'sim' || valor === 'yes' || valor === 'ligado'
+}
+
+export function perguntaSemComandoRoteiro(mensagem: string): string {
+  return mensagem.replace(/^\/roteiro\b\s*/i, '').trim()
+}
+
 export function validateChatBody(body: unknown): { ok: true; request: ChatRequest } | { ok: false; message: string } {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     return { ok: false, message: 'JSON inválido.' }
@@ -6611,7 +6711,21 @@ export function validateChatBody(body: unknown): { ok: true; request: ChatReques
   const mensagem = row.mensagem.trim()
   if (!mensagem) return { ok: false, message: 'mensagem vazia.' }
   if (mensagem.length > CHAT_MESSAGE_MAX) return { ok: false, message: 'mensagem acima de 2000 caracteres.' }
-  if (row.modelo !== 'basico' && row.modelo !== 'avancado') return { ok: false, message: 'modelo inválido.' }
+  const modeloBruto = typeof row.modelo === 'string' ? row.modelo : ''
+  const querRoteiro = roteiroHabilitado() && (modeloBruto === 'roteiro' || /^\/roteiro\b/i.test(mensagem))
+  let mensagemEfetiva = mensagem
+  let modelo: Modelo
+  let modo: 'roteiro' | undefined
+  if (querRoteiro) {
+    mensagemEfetiva = perguntaSemComandoRoteiro(mensagem)
+    if (!mensagemEfetiva) return { ok: false, message: 'mensagem vazia.' }
+    modelo = 'avancado'
+    modo = 'roteiro'
+  } else if (modeloBruto === 'basico' || modeloBruto === 'avancado') {
+    modelo = modeloBruto
+  } else {
+    return { ok: false, message: 'modelo inválido.' }
+  }
   const contexto = row.contexto
   if (!contexto || typeof contexto !== 'object' || Array.isArray(contexto)) {
     return { ok: false, message: 'contexto ausente.' }
@@ -6640,9 +6754,10 @@ export function validateChatBody(body: unknown): { ok: true; request: ChatReques
     ok: true,
     request: {
       conversa_id,
-      mensagem,
+      mensagem: mensagemEfetiva,
       contexto: { entidades, view },
-      modelo: row.modelo,
+      modelo,
+      ...(modo ? { modo } : {}),
     },
   }
 }
@@ -6816,6 +6931,8 @@ export interface PreparedReady {
   ausentes: string[]
   /** Número do apelido → id real. Não vai ao cliente nem ao log. */
   apelidos: Record<string, string>
+  /** Só quando o pedido entrou no motor narrativo. Ausente nos demais modos. */
+  modoContexto?: 'roteiro'
 }
 
 export interface PreparedError {
@@ -6902,7 +7019,7 @@ export async function prepareChat(input: {
   const conversaId = request.conversa_id ?? crypto.randomUUID()
   const pedidoId = crypto.randomUUID()
   const entityIds = request.contexto.entidades.slice(0, CHAT_ENTITY_MAX)
-  const pauta = isPautaRequest(request.mensagem)
+  const pauta = request.modo === 'roteiro' ? false : isPautaRequest(request.mensagem)
   let pautaPlan: PautaPlan | undefined
   let context: ChatContextPayload
   let recovered: ContextoRecuperado
@@ -6984,10 +7101,19 @@ export async function prepareChat(input: {
       context = sanitizePublicContext(await pontePrototipo(input.db, context, MAX_CHAMADAS_CONTEXTO - recovered.chamadas))
     }
     const contextoPrompt = pautaPlan ? context : withSemLacunas(context)
-    const apelidos = apelidarRecorte(contextoPrompt, request.modelo).idPorNumero
-    const system = buildSystemPrompt(request.modelo, context, !!pautaPlan, recovered.ausentes)
+    const modoContexto = request.modo === 'roteiro' ? 'roteiro' : request.modelo
+    const apelidado = apelidarRecorte(contextoPrompt, modoContexto)
+    const apelidos = apelidado.idPorNumero
+    const pressao = isIllegalPressure(request.mensagem)
+    // Roteiro não usa o prompt jurídico do chat: o motor carrega o recorte de 120k.
+    // A reserva soma as 5 chamadas reais (recorte limitado + max_tokens), não este stub.
+    const system = request.modo === 'roteiro'
+      ? 'ROTEIRO_INTERNO'
+      : buildSystemPrompt(request.modelo, context, !!pautaPlan, recovered.ausentes)
     const requestBody = modelRequestBody(request.modelo, system, request.mensagem)
-    const estimate = chatSpendCeilingUsd(request.modelo, requestBody)
+    const estimate = request.modo === 'roteiro'
+      ? estimarOrcamentoRoteiro(request.mensagem, apelidado.json, pressao)
+      : chatSpendCeilingUsd(request.modelo, requestBody)
     if (key.remainingUsd < estimate) {
       await releasePair(input.db, reserved, pedidoId)
       return fail('limite_chave', KEY_EXHAUSTED_MESSAGE)
@@ -7019,10 +7145,11 @@ export async function prepareChat(input: {
       requestBody,
       mensagem: request.mensagem,
       ...(pautaPlan ? { pauta: pautaPlan } : {}),
-      pressure: isIllegalPressure(request.mensagem),
+      pressure: pressao,
       origem: recovered.origem,
       ausentes: recovered.ausentes,
       apelidos,
+      ...(request.modo === 'roteiro' ? { modoContexto: 'roteiro' as const } : {}),
       estimate,
       entityIds,
       meta: metaBeforeDebit(conversaId, request.modelo, estimate, context, reserved),
@@ -7059,6 +7186,177 @@ function waitForRetry(ms: number, signal: AbortSignal): Promise<void> {
   })
 }
 
+type EntradaStream = {
+  prepared: PreparedReady
+  db: ChatDb
+  openrouter: OpenRouterClient
+  signal: AbortSignal
+  isUserAbort?: () => boolean
+  emit: (event: ChatSseEvent) => void
+  startedAt?: number
+}
+
+/**
+ * Motor narrativo. Import dinâmico para não criar ciclo com narrative_engine.
+ * Não passa pela trava jurídica do chat: a salvaguarda é o verificador por elo.
+ * Fala vazia, ou o que sobra curto demais depois de tirar frase reprovada, devolve crédito e orçamento.
+ * Sem erro, a fala sai inteira. Com erro, só o que passou, e o aviso lista o que saiu.
+ */
+async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
+  const { prepared, db, emit } = input
+  const started = input.startedAt ?? Date.now()
+  let fechado = false
+  let usage: OpenRouterUsage | undefined
+  const liberar = async () => {
+    if (fechado) return
+    fechado = true
+    await releasePair(db, prepared.reservation, prepared.reservation.pedidoId)
+  }
+  const custoDe = () => {
+    const bruto = typeof usage?.cost === 'number' && Number.isFinite(usage.cost) && usage.cost >= 0 ? usage.cost : 0
+    return bruto > prepared.estimate ? prepared.estimate : bruto
+  }
+  emit({ event: 'meta', data: prepared.meta })
+  try {
+    input.signal.throwIfAborted()
+    const { gerarRoteiro } = await import('./narrative_engine.ts')
+    const provider = prepared.requestBody.provider
+    const provedor = provider && typeof provider === 'object' && !Array.isArray(provider)
+      ? provider as Record<string, unknown>
+      : undefined
+    let custoSoma = 0
+    const llm = {
+      async complete(messages: Array<{ role: 'system' | 'user'; content: string }>, opts?: { maxTokens?: number; temperature?: number }) {
+        input.signal.throwIfAborted()
+        const body: Record<string, unknown> = {
+          model: MODEL_SLUGS.avancado,
+          messages,
+          temperature: opts?.temperature ?? CHAT_TEMPERATURE,
+          max_tokens: opts?.maxTokens ?? 4000,
+          stream: true,
+          stream_options: { include_usage: true },
+          reasoning: CHAT_REASONING.avancado,
+        }
+        if (provedor) body.provider = provedor
+        let texto = ''
+        let local: OpenRouterUsage | undefined
+        for await (const chunk of input.openrouter.stream({ body, signal: input.signal })) {
+          if (chunk.usage) local = { ...local, ...chunk.usage }
+          if (chunk.delta) texto += chunk.delta
+        }
+        const parte = typeof local?.cost === 'number' && Number.isFinite(local.cost) && local.cost >= 0 ? local.cost : 0
+        custoSoma += parte
+        usage = {
+          prompt_tokens: (usage?.prompt_tokens ?? 0) + (local?.prompt_tokens ?? 0),
+          completion_tokens: (usage?.completion_tokens ?? 0) + (local?.completion_tokens ?? 0),
+          total_tokens: (usage?.total_tokens ?? 0) + (local?.total_tokens ?? 0),
+          cost: custoSoma,
+        }
+        return texto
+      },
+    }
+    const resultado = await gerarRoteiro({
+      pergunta: prepared.mensagem,
+      context: prepared.context,
+      llm,
+      pressaoCrime: !!prepared.pressure,
+    })
+    const reprovadas = resultado.verificacao.aprovado ? [] : resultado.verificacao.erros
+    let fala = reprovadas.length
+      ? juntarFrasesAprovadas(resultado.fala_limpa, reprovadas)
+      : resultado.fala_limpa.trim()
+    fala = limparFalaRoteiro(fala, prepared.context, prepared.apelidos)
+    if (!fala || (reprovadas.length > 0 && falaCurtaDemais(fala))) {
+      await liberar()
+      emit({ event: 'error', data: { code: 'modelo_indisponivel', message: chatErrorMessage('modelo_indisponivel') } })
+      await safeLog(db, logRow(prepared, { cost: 0 }, 'modelo_indisponivel', started))
+      return 200
+    }
+    const relConhecidos = new Set((prepared.context.relacoes ?? []).map((rel) => rel.id).filter(Boolean))
+    const fonteConhecidos = new Set((prepared.context.fontes ?? []).map((fonte) => fonte.id).filter(Boolean))
+    const relIds = resultado.fatos.map((fato) => fato.id).filter((id) => relConhecidos.has(id))
+    const fonteIds = resultado.fatos.flatMap((fato) => fato.fontes).filter((id) => fonteConhecidos.has(id))
+    const fontesUnicas = [...new Set(fonteIds)]
+    const fontesDetalhe: Record<string, FonteDetalhe> = {}
+    for (const id of fontesUnicas) {
+      const fonte = prepared.context.fontes?.find((item) => item.id === id)
+      if (fonte) fontesDetalhe[id] = fonteDetalhe(fonte)
+    }
+    const entidades: EntidadeChat[] = []
+    const vistos = new Set<string>()
+    for (const item of [...(prepared.context.raizes ?? []), ...(prepared.context.entidades ?? [])]) {
+      if (!item?.id || vistos.has(item.id)) continue
+      vistos.add(item.id)
+      entidades.push({ id: item.id, nome: (item.nome || item.id).trim() })
+    }
+    const avisos: ChatAviso[] = []
+    const mantidas = new Set(dividirAfirmacoes(reprovadas.length ? juntarFrasesAprovadas(resultado.fala_limpa, reprovadas) : resultado.fala_limpa))
+    for (const frase of resultado.verificacao.avisos) {
+      if (reprovadas.length && !mantidas.has(frase.frase)) continue
+      avisos.push({
+        tipo: 'outro',
+        texto: `${frase.motivos.join(', ')}: ${frase.frase.slice(0, 160)}`,
+      })
+    }
+    for (const frase of reprovadas) {
+      const limpa = limparFalaRoteiro(frase.frase, prepared.context, prepared.apelidos)
+      avisos.push({
+        tipo: 'outro',
+        texto: `removida (${frase.motivos.join(', ')}): ${limpa.slice(0, 160)}`,
+      })
+    }
+    let balances: CreditBalances
+    try {
+      balances = await db.commitCredits(prepared.reservation)
+      fechado = true
+    } catch {
+      await liberar()
+      emit({ event: 'error', data: { code: 'modelo_indisponivel', message: chatErrorMessage('modelo_indisponivel') } })
+      return 200
+    }
+    const custo = custoDe()
+    try {
+      await db.commitBudget(prepared.reservation.pedidoId, custo)
+    } catch {
+      console.error(JSON.stringify({ evento: 'chat_budget_commit_failed' }))
+    }
+    emit({ event: 'delta', data: { text: fala } })
+    const final: ChatFinal = {
+      conversa_id: prepared.conversaId,
+      blocos: [{
+        tipo: 'documentado',
+        texto: fala,
+        entidades: entidades.map((item) => item.id).slice(0, MAX_IDS_BLOCO),
+        relacoes: [...new Set(relIds)].slice(0, MAX_IDS_BLOCO),
+        fontes: fontesUnicas.slice(0, MAX_IDS_BLOCO),
+      }],
+      entidades: entidades.slice(0, 12),
+      fontes: fontesUnicas,
+      fontes_detalhe: fontesDetalhe,
+      avisos,
+      usage,
+      custo_real: custo,
+      gratis_restantes: balances.gratis_restantes,
+      saldo_pago: balances.pago,
+      roteiro: {
+        tese: resultado.roteiro.tese,
+        aprovado: resultado.verificacao.aprovado,
+        correcoes: resultado.correcoes,
+      },
+    }
+    emit({ event: 'final', data: final })
+    await safeLog(db, logRow(prepared, { ...usage, cost: custo }, 'ok', started))
+    return 200
+  } catch (err) {
+    if (!fechado) await liberar()
+    const userAbort = isAbortError(err, input.signal) && (input.isUserAbort ? input.isUserAbort() : true)
+    const code: ChatErrorCode = userAbort ? 'abortado' : 'rede'
+    emit({ event: 'error', data: { code, message: chatErrorMessage(code) } })
+    await safeLog(db, logRow(prepared, { ...usage, cost: 0 }, code, started))
+    return 200
+  }
+}
+
 export async function streamPrepared(input: {
   prepared: PreparedReady
   db: ChatDb
@@ -7076,6 +7374,7 @@ export async function streamPrepared(input: {
   webSearch?: WebSearchClient
 }): Promise<number> {
   try {
+    if (input.prepared.modoContexto === 'roteiro') return await streamRoteiroPrepared(input)
     return await streamPreparedInner(input)
   } finally {
     try {
