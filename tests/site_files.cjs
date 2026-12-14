@@ -5,6 +5,8 @@ function caminhoPublico(pathname) {
   let p = pathname || '/';
   if (p === '/') return '/index.html';
   if (p === '/mapa' || p === '/mapa/') return '/mapa/index.html';
+  if (p === '/metodo' || p === '/metodo/') return '/metodo/index.html';
+  if (p === '/privacidade' || p === '/privacidade/') return '/privacidade/index.html';
   if (p.endsWith('/')) return p + 'index.html';
   return p;
 }
