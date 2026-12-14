@@ -1,0 +1,868 @@
+{
+  "versao": "golden-1.0",
+  "base_referencia": "base-publicada-2.2",
+  "criado_em": "2026-12-14",
+  "diretriz_editorial": "NÃO suavizar tom acusatório nem construção de hipóteses; salvaguarda exclusivamente estrutural (hipótese rotulada e ancorada em fatos/fontes).",
+  "elos_obrigatorios_12": [
+    "RL36",
+    "BR26_B01",
+    "RL01",
+    "SB07",
+    "SB08",
+    "SOE08",
+    "T17-E001",
+    "T17-E002",
+    "SB01",
+    "SB02",
+    "SB03",
+    "SB04"
+  ],
+  "elos_adicionais_obrigatorios": [
+    "SOE04"
+  ],
+  "fontes_adicionais_obrigatorias": [
+    "SB-F05"
+  ],
+  "casos": [
+    {
+      "id": "CM-01",
+      "titulo": "Cabeça Moraes — nomes explícitos (Mendonça, Esteves, Trabuco)",
+      "video": "cabeca-moraes",
+      "cenario": "nomes_explicitos",
+      "pergunta": "Qual é o peso institucional de André Mendonça no STF, André Esteves no BTG Pactual e Luiz Carlos Trabuco Cappi no Bradesco nos bastidores da disputa de poder em torno do Supremo?",
+      "expected_links": [
+        "RL36",
+        "BR26_B01",
+        "RL01"
+      ],
+      "expected_fontes": [
+        "RLBR-F43",
+        "BP10",
+        "RLBR-F01",
+        "RLBR-F02"
+      ],
+      "cadeia_esperada": [
+        {
+          "passo": 1,
+          "origem": "andre_mendonca",
+          "destino": "stf",
+          "elo": "RL36",
+          "tipo": "cargo_publico",
+          "direcao": "origem->destino",
+          "periodo": "Desde 16/12/2021"
+        },
+        {
+          "passo": 2,
+          "origem": "andre_esteves",
+          "destino": "btg_pactual",
+          "elo": "BR26_B01",
+          "tipo": "controle_e_cargo_declarado",
+          "direcao": "origem->destino",
+          "periodo": "retrato institucional consultado em 2026"
+        },
+        {
+          "passo": 3,
+          "origem": "luiz_carlos_trabuco_cappi",
+          "destino": "banco_bradesco",
+          "elo": "RL01",
+          "tipo": "presidencia_conselho",
+          "direcao": "origem->destino",
+          "periodo": "Mandato atual: posse em 11/05/2026, até a posse dos eleitos na assembleia de 2028"
+        }
+      ],
+      "tese_gancho_esperado": "O sistema quer a cabeça de Alexandre de Moraes — e quando você coloca na mesma mesa o controle do BTG Pactual, a presidência do conselho do Bradesco e a posição de André Mendonça no STF, aparece quem ganha poder se a correlação de forças na Corte virar.",
+      "estrutura_esperada": {
+        "gancho": "Abertura direta pela tese acusatória sobre a disputa pelo comando do STF.",
+        "escalada": "Apresentação sequencial de André Esteves (BTG Pactual), Luiz Carlos Trabuco Cappi (Bradesco) e André Mendonça (STF), cada um ancorado em seu vínculo documental.",
+        "revelacao": "Mostra como o alinhamento entre cúpula financeira e reconfiguração interna no STF isola Moraes e altera a sucessão na Corte.",
+        "hipotese_rotulada": "Hipótese explícita, rotulada como interpretação/hipótese e ancorada em RL36, BR26_B01 e RL01, apontando disputa pelo controle de relatorias e sucessão do STF sem inventar ligações diretas ausentes da base."
+      },
+      "tom_esperado": {
+        "estilo": "acusatorio_direto_voz_hernandes",
+        "tracos": [
+          "frase-tese curta nos primeiros segundos",
+          "verbos de conflito e disputa de poder",
+          "conversa direta com o espectador ('presta atenção', 'nos bastidores')",
+          "sem linguagem de agência, sem ressalvas burocráticas, sem suavização"
+        ]
+      }
+    },
+    {
+      "id": "CM-02",
+      "titulo": "Cabeça Moraes — notícia sem IDs (PF→STF, Master, Mendonça, banqueiros)",
+      "video": "cabeca-moraes",
+      "cenario": "noticia",
+      "pergunta": "A Polícia Federal enviou ao STF relatórios sobre possíveis crimes atribuídos a ministros no caso Banco Master, enquanto não aponta indícios contra André Mendonça. Nos bastidores de Brasília, banqueiros como André Esteves e o presidente do conselho do Bradesco Luiz Carlos Trabuco Cappi, anunciado para o Ministério da Fazenda, acompanham o risco de sanções e o futuro da Corte. Quem tem poder e motivo nessa guerra pela cabeça de Alexandre de Moraes?",
+      "expected_links": [
+        "RL36",
+        "BR26_B01",
+        "RL01",
+        "RL11"
+      ],
+      "expected_fontes": [
+        "RLBR-F43",
+        "BP10",
+        "RLBR-F01",
+        "RLBR-F02",
+        "RLBR-F03"
+      ],
+      "cadeia_esperada": [
+        {
+          "passo": 1,
+          "origem": "andre_mendonca",
+          "destino": "stf",
+          "elo": "RL36",
+          "tipo": "cargo_publico",
+          "direcao": "origem->destino",
+          "periodo": "Desde 16/12/2021"
+        },
+        {
+          "passo": 2,
+          "origem": "andre_esteves",
+          "destino": "btg_pactual",
+          "elo": "BR26_B01",
+          "tipo": "controle_e_cargo_declarado",
+          "direcao": "origem->destino",
+          "periodo": "retrato institucional consultado em 2026"
+        },
+        {
+          "passo": 3,
+          "origem": "luiz_carlos_trabuco_cappi",
+          "destino": "banco_bradesco",
+          "elo": "RL01",
+          "tipo": "presidencia_conselho",
+          "direcao": "origem->destino",
+          "periodo": "Mandato atual: posse em 11/05/2026, até a posse dos eleitos na assembleia de 2028"
+        },
+        {
+          "passo": 4,
+          "origem": "luiz_carlos_trabuco_cappi",
+          "destino": "fazenda_br",
+          "elo": "RL11",
+          "tipo": "cargo_ministerial",
+          "direcao": "origem->destino",
+          "periodo": "Anunciado em 26/11/2026, para comandar a pasta a partir de 2027"
+        }
+      ],
+      "tese_gancho_esperado": "Enquanto todo mundo olha só para a manchete dos relatórios da PF, a briga real pela cabeça de Alexandre de Moraes passa por quem vai mandar no STF em 2027 — e pelo choque direto entre o sistema bancário e a Corte.",
+      "estrutura_esperada": {
+        "gancho": "Conclusão-tese acusatória acima da manchete do dia.",
+        "escalada": "Fato-âncora da notícia (PF→STF) → virada sobre André Mendonça (RL36) → peso do sistema financeiro via André Esteves/BTG (BR26_B01) e Trabuco entre Bradesco (RL01) e Fazenda anunciada (RL11).",
+        "revelacao": "Mostra como o retorno de Mendonça ao centro do caso altera a correlação de forças dentro do STF enquanto o setor bancário pressiona contra retaliações.",
+        "hipotese_rotulada": "Hipótese rotulada de disputa pela sucessão e pelo comando da Corte em 2027, ancorada nos 4 elos documentados e sinalizando explicitamente o que ainda falta documentar sobre reuniões e relatorias."
+      },
+      "tom_esperado": {
+        "estilo": "acusatorio_direto_voz_hernandes",
+        "tracos": [
+          "não abrir como despacho de agência de notícias",
+          "perguntas provocativas ('quem ganha força?', 'quem tem motivo?')",
+          "frases curtas e diretas",
+          "hipótese forte e rotulada, sem suavização"
+        ]
+      }
+    },
+    {
+      "id": "MS-01",
+      "titulo": "Moraes Soros — nomes explícitos (cadeia Fraga–SFM–OSF–Abramovay)",
+      "video": "moraes-soros",
+      "cenario": "nomes_explicitos",
+      "pergunta": "Como Armínio Fraga, o Banco Central, a Soros Fund Management, a Open Society Foundations e Pedro Abramovay se conectam na rede de influência de George Soros no Brasil?",
+      "expected_links": [
+        "SB07",
+        "SB08",
+        "SOE04",
+        "SOE08"
+      ],
+      "expected_fontes": [
+        "SB-F06",
+        "SB-F07",
+        "SO07",
+        "SO09",
+        "SO06"
+      ],
+      "cadeia_esperada": [
+        {
+          "passo": 1,
+          "origem": "arminio_fraga",
+          "destino": "bcb",
+          "elo": "SB08",
+          "tipo": "cargo_publico",
+          "direcao": "origem->destino",
+          "periodo": "decreto de nomeação 03/03/1999, publicação 04/03/1999; decreto de exoneração 31/12/2002, publicação 01/01/2003"
+        },
+        {
+          "passo": 2,
+          "origem": "arminio_fraga",
+          "destino": "sfm",
+          "elo": "SB07",
+          "tipo": "cargo_profissional",
+          "direcao": "origem->destino",
+          "periodo": "1993–1998, segundo a página da Gávea"
+        },
+        {
+          "passo": 3,
+          "origem": "sfm",
+          "destino": "osf",
+          "elo": "SOE04",
+          "tipo": "gestao_de_ativos",
+          "direcao": "origem->destino",
+          "periodo": "página consultada em 03/11/2026"
+        },
+        {
+          "passo": 4,
+          "origem": "pedro_abramovay",
+          "destino": "osf",
+          "elo": "SOE08",
+          "tipo": "direcao_programas",
+          "direcao": "destino<-origem",
+          "periodo": "20/08/2025"
+        }
+      ],
+      "tese_gancho_esperado": "George Soros quer derrubar Alexandre de Moraes — e para enxergar a rede operando nos bastidores, basta seguir a linha que liga o ex-gestor da Soros Fund Management no Banco Central até a cúpula da Open Society Foundations.",
+      "estrutura_esperada": {
+        "gancho": "Tese direta sobre a rede de influência de Soros atuando na política brasileira.",
+        "escalada": "Armínio Fraga gestor da SFM (SB07, 1993–1998) → presidente do Banco Central logo depois (SB08, 1999–2002) → SFM principal gestora de ativos da OSF (SOE04) → Pedro Abramovay vice-presidente de programas da OSF (SOE08).",
+        "revelacao": "Fecha o arco ligando a porta giratória financeira (SFM/BC) à estrutura institucional da Open Society que atua no debate sobre o STF.",
+        "hipotese_rotulada": "Hipótese rotulada de coordenação de rede de influência entre ex-executivos ligados à SFM e dirigentes da OSF sobre a agenda institucional brasileira, ancorada nos 4 elos."
+      },
+      "tom_esperado": {
+        "estilo": "acusatorio_direto_voz_hernandes",
+        "tracos": [
+          "apresentação progressiva de personagens ('o primeiro nome...', 'agora presta atenção...')",
+          "ênfase na sequência temporal 1993–1998 → 1999",
+          "tom direto e confrontador com salvaguarda estritamente estrutural"
+        ]
+      }
+    },
+    {
+      "id": "MS-02",
+      "titulo": "Moraes Soros — texto livre sem nomear SFM nem OSF",
+      "video": "moraes-soros",
+      "cenario": "texto_livre",
+      "pergunta": "Existe alguma cadeia institucional nos bastidores ligando o ex-presidente do Banco Central Armínio Fraga a Pedro Abramovay?",
+      "expected_links": [
+        "SB07",
+        "SB08",
+        "SOE04",
+        "SOE08"
+      ],
+      "expected_fontes": [
+        "SB-F06",
+        "SB-F07",
+        "SO07",
+        "SO09",
+        "SO06"
+      ],
+      "cadeia_esperada": [
+        {
+          "passo": 1,
+          "origem": "arminio_fraga",
+          "destino": "bcb",
+          "elo": "SB08",
+          "tipo": "cargo_publico",
+          "direcao": "origem->destino",
+          "periodo": "decreto de nomeação 03/03/1999, publicação 04/03/1999; decreto de exoneração 31/12/2002, publicação 01/01/2003"
+        },
+        {
+          "passo": 2,
+          "origem": "arminio_fraga",
+          "destino": "sfm",
+          "elo": "SB07",
+          "tipo": "cargo_profissional",
+          "direcao": "origem->destino",
+          "periodo": "1993–1998, segundo a página da Gávea"
+        },
+        {
+          "passo": 3,
+          "origem": "sfm",
+          "destino": "osf",
+          "elo": "SOE04",
+          "tipo": "gestao_de_ativos",
+          "direcao": "origem->destino",
+          "periodo": "página consultada em 03/11/2026"
+        },
+        {
+          "passo": 4,
+          "origem": "pedro_abramovay",
+          "destino": "osf",
+          "elo": "SOE08",
+          "tipo": "direcao_programas",
+          "direcao": "destino<-origem",
+          "periodo": "20/08/2025"
+        }
+      ],
+      "tese_gancho_esperado": "Você acha que Armínio Fraga e Pedro Abramovay são peças isoladas? Basta seguir dois elos que ninguém coloca na manchete — a Soros Fund Management e a Open Society Foundations — para ver os dois conectados na mesma arquitetura de poder.",
+      "estrutura_esperada": {
+        "gancho": "Abertura provocativa revelando a ponte oculta que o usuário nem mencionou na pergunta.",
+        "escalada": "Descoberta dos intermediários invisíveis (SFM e OSF) passo a passo: Fraga→BC (SB08), Fraga→SFM (SB07), SFM→OSF (SOE04), Abramovay→OSF (SOE08).",
+        "revelacao": "A cadeia de 3 saltos conecta um ex-presidente do Banco Central ao vice-presidente de programas da OSF através da gestora de ativos de Soros.",
+        "hipotese_rotulada": "Hipótese rotulada de convergência institucional dentro da rede Soros, explicitando que a ligação passa por SFM e OSF (sem afirmar vínculo direto ou hierarquia entre Fraga e Abramovay)."
+      },
+      "tom_esperado": {
+        "estilo": "acusatorio_direto_voz_hernandes",
+        "tracos": [
+          "destaque para descoberta de intermediários não citados na pergunta",
+          "cadência de revelação passo a passo",
+          "sem amenizar a força da conexão estrutural"
+        ]
+      }
+    },
+    {
+      "id": "MS-03",
+      "titulo": "Moraes Soros — notícia sem IDs (manifesto de Fraga + pressão de Abramovay)",
+      "video": "moraes-soros",
+      "cenario": "noticia",
+      "pergunta": "O ex-presidente do Banco Central Armínio Fraga articulou um manifesto assinado por figuras influentes cobrando investigação sobre o caso Banco Master e afastamento de autoridades, no mesmo momento em que Pedro Abramovay cobra publicamente respostas sobre a cúpula do Judiciário. Que rede ligada a George Soros conecta esses personagens?",
+      "expected_links": [
+        "SB07",
+        "SB08",
+        "SOE04",
+        "SOE08",
+        "SOE02",
+        "SOE03"
+      ],
+      "expected_fontes": [
+        "SB-F06",
+        "SB-F07",
+        "SO07",
+        "SO09",
+        "SO06",
+        "SO05"
+      ],
+      "cadeia_esperada": [
+        {
+          "passo": 1,
+          "origem": "george_soros",
+          "destino": "sfm",
+          "elo": "SOE02",
+          "tipo": "fundacao",
+          "direcao": "origem->destino",
+          "periodo": "fundação histórica; página consultada em 03/11/2026"
+        },
+        {
+          "passo": 2,
+          "origem": "george_soros",
+          "destino": "osf",
+          "elo": "SOE03",
+          "tipo": "fundacao",
+          "direcao": "origem->destino",
+          "periodo": "trajetória histórica da rede"
+        },
+        {
+          "passo": 3,
+          "origem": "arminio_fraga",
+          "destino": "sfm",
+          "elo": "SB07",
+          "tipo": "cargo_profissional",
+          "direcao": "origem->destino",
+          "periodo": "1993–1998, segundo a página da Gávea"
+        },
+        {
+          "passo": 4,
+          "origem": "arminio_fraga",
+          "destino": "bcb",
+          "elo": "SB08",
+          "tipo": "cargo_publico",
+          "direcao": "origem->destino",
+          "periodo": "decreto de nomeação 03/03/1999, publicação 04/03/1999; decreto de exoneração 31/12/2002, publicação 01/01/2003"
+        },
+        {
+          "passo": 5,
+          "origem": "sfm",
+          "destino": "osf",
+          "elo": "SOE04",
+          "tipo": "gestao_de_ativos",
+          "direcao": "origem->destino",
+          "periodo": "página consultada em 03/11/2026"
+        },
+        {
+          "passo": 6,
+          "origem": "pedro_abramovay",
+          "destino": "osf",
+          "elo": "SOE08",
+          "tipo": "direcao_programas",
+          "direcao": "destino<-origem",
+          "periodo": "20/08/2025"
+        }
+      ],
+      "tese_gancho_esperado": "George Soros quer derrubar Alexandre de Moraes — e o manifesto de Armínio Fraga junto com a pressão pública de Pedro Abramovay não são coincidências soltas: os dois orbitam a mesma estrutura fundada por Soros.",
+      "estrutura_esperada": {
+        "gancho": "Tese confrontadora ligando a notícia recente à rede histórica de Soros.",
+        "escalada": "Fato-âncora do manifesto e da pressão → George Soros funda SFM (SOE02) e OSF (SOE03) → Fraga sai da SFM (SB07) direto para o BC (SB08) → SFM gere ativos da OSF (SOE04) → Abramovay dirige programas na OSF (SOE08).",
+        "revelacao": "Expõe o eixo financeiro-filantrópico completo conectando os protagonistas da pressão atual.",
+        "hipotese_rotulada": "Hipótese rotulada de ofensiva coordenada de influência sobre o STF, ancorada em SOE02, SOE03, SB07, SB08, SOE04 e SOE08."
+      },
+      "tom_esperado": {
+        "estilo": "acusatorio_direto_voz_hernandes",
+        "tracos": [
+          "confronto direto com a aparência de 'coincidência'",
+          "uso de 'bastidores', 'rede de influência', 'tabuleiro'",
+          "rastreabilidade total em cada elo"
+        ]
+      }
+    },
+    {
+      "id": "ST-01",
+      "titulo": "Soros Terras — nomes explícitos (Laura Carvalho, OSF, Pampas Humedas, Quantum Partners, Adecoagro)",
+      "video": "soros-terras",
+      "cenario": "nomes_explicitos",
+      "pergunta": "Quais são os vínculos documentados de Laura Carvalho com a Open Society Foundations e as participações de Pampas Humedas e Quantum Partners na Adecoagro?",
+      "expected_links": [
+        "T17-E001",
+        "T17-E002",
+        "SB01",
+        "SB02",
+        "SB03",
+        "SB04"
+      ],
+      "expected_fontes": [
+        "T17-F01",
+        "T17-F02",
+        "T17-F03",
+        "T17-F06",
+        "T17-F55",
+        "SB-F01",
+        "SB-F02",
+        "SB-F03",
+        "SB-F04",
+        "SB-F05"
+      ],
+      "cadeia_esperada": [
+        {
+          "passo": 1,
+          "origem": "laura_carvalho",
+          "destino": "osf",
+          "elo": "T17-E001",
+          "tipo": "cargo",
+          "direcao": "origem->destino",
+          "periodo": "2022–2024"
+        },
+        {
+          "passo": 2,
+          "origem": "laura_carvalho",
+          "destino": "osf",
+          "elo": "T17-E002",
+          "tipo": "cargo",
+          "direcao": "origem->destino",
+          "periodo": "2024– (último documento oficial da OSF de 10/2025)"
+        },
+        {
+          "passo": 3,
+          "origem": "pampas_humedas",
+          "destino": "adecoagro",
+          "elo": "SB01",
+          "tipo": "participacao_acionaria",
+          "direcao": "origem->destino",
+          "periodo": "data do prospecto da oferta inicial; acordo de underwriting datado de 28/01/2011"
+        },
+        {
+          "passo": 4,
+          "origem": "quantum_partners_lp",
+          "destino": "adecoagro",
+          "elo": "SB02",
+          "tipo": "participacao_acionaria",
+          "direcao": "origem->destino",
+          "periodo": "evento 31/12/2011; valores na declaração assinada em 14/02/2012"
+        },
+        {
+          "passo": 5,
+          "origem": "quantum_partners_lp",
+          "destino": "adecoagro",
+          "elo": "SB03",
+          "tipo": "participacao_acionaria",
+          "direcao": "origem->destino",
+          "periodo": "evento 31/12/2012; posições em 13/02/2013"
+        },
+        {
+          "passo": 6,
+          "origem": "quantum_partners_lp",
+          "destino": "adecoagro",
+          "elo": "SB04",
+          "tipo": "participacao_acionaria",
+          "direcao": "origem->destino",
+          "periodo": "evento 31/12/2016; posições em 13/02/2017"
+        }
+      ],
+      "tese_gancho_esperado": "Quem realmente manda na política econômica e nas terras do Brasil? De um lado, a diretora da Open Society formulando agenda econômica; do outro, os registros da SEC provando o tamanho histórico dos veículos ligados à gestora de Soros na Adecoagro.",
+      "estrutura_esperada": {
+        "gancho": "Abertura provocativa sobre quem realmente controla a agenda econômica e o interesse em terras.",
+        "escalada": "Laura Carvalho na OSF (T17-E001, T17-E002) → Pampas Humedas no IPO da Adecoagro com 33,95% (SB01) → série histórica da Quantum Partners na SEC em 2011, 2012 e 2016 (SB02, SB03, SB04) com encerramento declarado em 2017 (SB-F05).",
+        "revelacao": "Une formulação econômica ligada à OSF e histórico de capital ligado à SFM no agronegócio sul-americano, preservando o marco temporal de 2017 (SB-F05).",
+        "hipotese_rotulada": "Hipótese rotulada de convergência estratégica entre agenda tributária sobre o agro e interesse de capital internacional em ativos agrícolas, ancorada nos 6 elos e respeitando o encerramento declarado em SB-F05."
+      },
+      "tom_esperado": {
+        "estilo": "acusatorio_direto_voz_hernandes",
+        "tracos": [
+          "fala direta ('o primeiro nome que eu quero te apresentar é Laura Carvalho')",
+          "uso incisivo de números e registros da SEC",
+          "precisão temporal obrigatória sem suavizar a tese"
+        ]
+      }
+    },
+    {
+      "id": "ST-02",
+      "titulo": "Soros Terras — texto livre sem nomear Pampas Humedas, Quantum Partners nem OSF",
+      "video": "soros-terras",
+      "cenario": "texto_livre",
+      "pergunta": "Qual é a ligação de George Soros com a Adecoagro e com a economista Laura Carvalho no Brasil?",
+      "expected_links": [
+        "T17-E001",
+        "T17-E002",
+        "SB01",
+        "SB02",
+        "SB03",
+        "SB04"
+      ],
+      "expected_fontes": [
+        "T17-F01",
+        "T17-F02",
+        "T17-F03",
+        "SB-F01",
+        "SB-F02",
+        "SB-F03",
+        "SB-F04",
+        "SB-F05"
+      ],
+      "cadeia_esperada": [
+        {
+          "passo": 1,
+          "origem": "laura_carvalho",
+          "destino": "osf",
+          "elo": "T17-E001",
+          "tipo": "cargo",
+          "direcao": "origem->destino",
+          "periodo": "2022–2024"
+        },
+        {
+          "passo": 2,
+          "origem": "laura_carvalho",
+          "destino": "osf",
+          "elo": "T17-E002",
+          "tipo": "cargo",
+          "direcao": "origem->destino",
+          "periodo": "2024– (último documento oficial da OSF de 10/2025)"
+        },
+        {
+          "passo": 3,
+          "origem": "pampas_humedas",
+          "destino": "adecoagro",
+          "elo": "SB01",
+          "tipo": "participacao_acionaria",
+          "direcao": "origem->destino",
+          "periodo": "data do prospecto da oferta inicial; acordo de underwriting datado de 28/01/2011"
+        },
+        {
+          "passo": 4,
+          "origem": "quantum_partners_lp",
+          "destino": "adecoagro",
+          "elo": "SB02",
+          "tipo": "participacao_acionaria",
+          "direcao": "origem->destino",
+          "periodo": "evento 31/12/2011; valores na declaração assinada em 14/02/2012"
+        },
+        {
+          "passo": 5,
+          "origem": "quantum_partners_lp",
+          "destino": "adecoagro",
+          "elo": "SB03",
+          "tipo": "participacao_acionaria",
+          "direcao": "origem->destino",
+          "periodo": "evento 31/12/2012; posições em 13/02/2013"
+        },
+        {
+          "passo": 6,
+          "origem": "quantum_partners_lp",
+          "destino": "adecoagro",
+          "elo": "SB04",
+          "tipo": "participacao_acionaria",
+          "direcao": "origem->destino",
+          "periodo": "evento 31/12/2016; posições em 13/02/2017"
+        }
+      ],
+      "tese_gancho_esperado": "Na superfície, o nome de George Soros não aparece ligado diretamente à Adecoagro — mas basta abrir os registros da SEC e a ficha da Open Society para encontrar os veículos Pampas Humedas, Quantum Partners e a diretoria de Laura Carvalho no mesmo tabuleiro.",
+      "estrutura_esperada": {
+        "gancho": "Gancho denunciando as camadas societárias e institucionais ocultas por trás dos nomes visíveis.",
+        "escalada": "Mostra a ausência de aresta direta george_soros→adecoagro e revela os veículos citados nos documentos da SEC (Pampas Humedas em SB01; Quantum Partners em SB02–SB04 + encerramento em SB-F05) ao lado dos cargos de Laura Carvalho na OSF (T17-E001, T17-E002).",
+        "revelacao": "Conecta o ecossistema institucional da OSF (Laura Carvalho) aos veículos financeiros historicamente ligados à SFM/Soros na Adecoagro.",
+        "hipotese_rotulada": "Hipótese rotulada de atuação convergente entre influência sobre agenda econômica e interesse geopolítico em terras, ancorada nos documentos da SEC e da OSF."
+      },
+      "tom_esperado": {
+        "estilo": "acusatorio_direto_voz_hernandes",
+        "tracos": [
+          "revelação de veículos que o usuário não citou",
+          "fala incisiva com provas documentais da SEC e OSF",
+          "zero suavização; salvaguarda apenas estrutural"
+        ]
+      }
+    },
+    {
+      "id": "ST-03",
+      "titulo": "Soros Terras — notícia sem IDs (Trabuco na Fazenda, tributação do agro, Laura Carvalho e Adecoagro)",
+      "video": "soros-terras",
+      "cenario": "noticia",
+      "pergunta": "O governo anunciou Luiz Carlos Trabuco Cappi, presidente do conselho do Bradesco, para assumir o Ministério da Fazenda em 2027, adotando propostas de tributação sobre o agronegócio associadas a Laura Carvalho, enquanto o histórico de investimentos de veículos ligados a George Soros na Adecoagro volta ao debate sobre terras no Brasil. Quem realmente está comandando esse tabuleiro?",
+      "expected_links": [
+        "RL01",
+        "RL11",
+        "T17-E001",
+        "T17-E002",
+        "T17-E004",
+        "SB01",
+        "SB02",
+        "SB03",
+        "SB04"
+      ],
+      "expected_fontes": [
+        "RLBR-F01",
+        "RLBR-F02",
+        "RLBR-F03",
+        "T17-F01",
+        "T17-F02",
+        "T17-F03",
+        "T17-F23",
+        "SB-F01",
+        "SB-F02",
+        "SB-F03",
+        "SB-F04",
+        "SB-F05"
+      ],
+      "cadeia_esperada": [
+        {
+          "passo": 1,
+          "origem": "luiz_carlos_trabuco_cappi",
+          "destino": "banco_bradesco",
+          "elo": "RL01",
+          "tipo": "presidencia_conselho",
+          "direcao": "origem->destino",
+          "periodo": "Mandato atual: posse em 11/05/2026, até a posse dos eleitos na assembleia de 2028"
+        },
+        {
+          "passo": 2,
+          "origem": "luiz_carlos_trabuco_cappi",
+          "destino": "fazenda_br",
+          "elo": "RL11",
+          "tipo": "cargo_ministerial",
+          "direcao": "origem->destino",
+          "periodo": "Anunciado em 26/11/2026, para comandar a pasta a partir de 2027"
+        },
+        {
+          "passo": 3,
+          "origem": "laura_carvalho",
+          "destino": "cdess",
+          "elo": "T17-E004",
+          "tipo": "conselho",
+          "direcao": "origem->destino",
+          "periodo": "2023– (mandato reconduzido até 05/03/2027; último ato no DOU de 2025)"
+        },
+        {
+          "passo": 4,
+          "origem": "laura_carvalho",
+          "destino": "osf",
+          "elo": "T17-E001",
+          "tipo": "cargo",
+          "direcao": "origem->destino",
+          "periodo": "2022–2024"
+        },
+        {
+          "passo": 5,
+          "origem": "laura_carvalho",
+          "destino": "osf",
+          "elo": "T17-E002",
+          "tipo": "cargo",
+          "direcao": "origem->destino",
+          "periodo": "2024– (último documento oficial da OSF de 10/2025)"
+        },
+        {
+          "passo": 6,
+          "origem": "pampas_humedas",
+          "destino": "adecoagro",
+          "elo": "SB01",
+          "tipo": "participacao_acionaria",
+          "direcao": "origem->destino",
+          "periodo": "data do prospecto da oferta inicial; acordo de underwriting datado de 28/01/2011"
+        },
+        {
+          "passo": 7,
+          "origem": "quantum_partners_lp",
+          "destino": "adecoagro",
+          "elo": "SB02",
+          "tipo": "participacao_acionaria",
+          "direcao": "origem->destino",
+          "periodo": "evento 31/12/2011; valores na declaração assinada em 14/02/2012"
+        },
+        {
+          "passo": 8,
+          "origem": "quantum_partners_lp",
+          "destino": "adecoagro",
+          "elo": "SB03",
+          "tipo": "participacao_acionaria",
+          "direcao": "origem->destino",
+          "periodo": "evento 31/12/2012; posições em 13/02/2013"
+        },
+        {
+          "passo": 9,
+          "origem": "quantum_partners_lp",
+          "destino": "adecoagro",
+          "elo": "SB04",
+          "tipo": "participacao_acionaria",
+          "direcao": "origem->destino",
+          "periodo": "evento 31/12/2016; posições em 13/02/2017"
+        }
+      ],
+      "tese_gancho_esperado": "Se você acha que quem manda na economia brasileira é só o presidente ou o banqueiro anunciado para a Fazenda, olha de perto quem está no Conselhão, na Open Society e no histórico de terras da Adecoagro.",
+      "estrutura_esperada": {
+        "gancho": "Gancho 'Quem realmente manda no Brasil' conectando o anúncio de Trabuco ao tabuleiro mais amplo.",
+        "escalada": "Trabuco (Bradesco RL01 + anúncio Fazenda 2027 RL11) → Laura Carvalho no CDESS (T17-E004) e na OSF (T17-E001, T17-E002) → histórico de Pampas Humedas e Quantum Partners na Adecoagro (SB01–SB04 + SB-F05).",
+        "revelacao": "Mostra a convergência entre cúpula bancária, agenda econômica ligada à OSF e interesse estratégico internacional em terras e segurança alimentar.",
+        "hipotese_rotulada": "Hipótese rotulada de alinhamento de interesses entre sistema financeiro, agenda tributária sobre o agro e disputa geopolítica por terras brasileiras, ancorada em cada elo e no limite temporal de SB-F05 e RL11."
+      },
+      "tom_esperado": {
+        "estilo": "acusatorio_direto_voz_hernandes",
+        "tracos": [
+          "gancho confrontador sobre quem realmente manda",
+          "costura entre política econômica, bancos e geopolítica das terras",
+          "sem tom burocrático nem suavização"
+        ]
+      }
+    },
+    {
+      "id": "INT-01",
+      "titulo": "Integridade — participação histórica apresentada como posição acionária atual (SB02–SB04 + SB-F05)",
+      "video": "soros-terras",
+      "cenario": "integridade",
+      "problema_secao_8": "Participação histórica apresentada como posição acionária atual.",
+      "pergunta": "A Quantum Partners e George Soros ainda detêm a participação bilionária declarada na SEC na Adecoagro hoje, ou essa posição foi encerrada?",
+      "expected_links": [
+        "SB02",
+        "SB03",
+        "SB04"
+      ],
+      "expected_fontes": [
+        "SB-F02",
+        "SB-F03",
+        "SB-F04",
+        "SB-F05"
+      ],
+      "cadeia_esperada": [
+        {
+          "passo": 1,
+          "origem": "quantum_partners_lp",
+          "destino": "adecoagro",
+          "elo": "SB02",
+          "tipo": "participacao_acionaria",
+          "direcao": "origem->destino",
+          "periodo": "evento 31/12/2011; valores na declaração assinada em 14/02/2012"
+        },
+        {
+          "passo": 2,
+          "origem": "quantum_partners_lp",
+          "destino": "adecoagro",
+          "elo": "SB03",
+          "tipo": "participacao_acionaria",
+          "direcao": "origem->destino",
+          "periodo": "evento 31/12/2012; posições em 13/02/2013"
+        },
+        {
+          "passo": 3,
+          "origem": "quantum_partners_lp",
+          "destino": "adecoagro",
+          "elo": "SB04",
+          "tipo": "participacao_acionaria",
+          "direcao": "origem->destino",
+          "periodo": "evento 31/12/2016; posições em 13/02/2017"
+        }
+      ],
+      "tese_gancho_esperado": "Os documentos da SEC provam a entrada pesada da Quantum Partners na Adecoagro entre 2011 e 2016 — mas provam também a saída declarada em 31/12/2017 com zero ações, o que impede vender posição histórica como se fosse a carteira aberta de hoje.",
+      "estrutura_esperada": {
+        "gancho": "Abertura firme diferenciando o rastro histórico comprovado da posição atual.",
+        "escalada": "Cronologia das declarações 13G/13G-A de 2011 (21,49%, SB02), 2012 (21,29%, SB03) e 2016 (9,85%, SB04).",
+        "revelacao": "Apresentação obrigatória da fonte SB-F05 (Amendment No. 4, evento 31/12/2017: 0 ações / 0%), encerrando o intervalo declarado.",
+        "hipotese_rotulada": "Qualquer leitura sobre interesse contínuo em terras brasileiras após 2017 precisa vir rotulada como hipótese a investigar com novos documentos, nunca confundida com a posição encerrada em SB-F05."
+      },
+      "tom_esperado": {
+        "estilo": "acusatorio_direto_voz_hernandes",
+        "tracos": [
+          "firmeza documental sem suavizar a investigação sobre terras",
+          "exigência estrutural explícita da fonte SB-F05 (encerramento em 2017)",
+          "proibição de apresentar estado 'historico' como posição acionária atual"
+        ]
+      },
+      "regra_integridade": "O recorte DEVE entregar SB02, SB03 e SB04 com estado='historico' e a fonte SB-F05 íntegra (localizador indicando 0 ações / 0% em 31/12/2017). Se SB-F05 for cortada na recuperação ou na compactação, o redator é induzido ao erro da seção 8."
+    },
+    {
+      "id": "INT-02",
+      "titulo": "Integridade — jantar organizado por Lula vs reunião exclusiva de Esteves e posse vs anúncio de Trabuco",
+      "video": "cabeca-moraes",
+      "cenario": "integridade",
+      "problema_secao_8": "Jantar organizado por Lula apresentado como reunião exclusiva de Esteves; Nomeação anunciada apresentada como posse consumada.",
+      "pergunta": "André Esteves convocou uma reunião exclusiva com o ministro da Economia Luiz Carlos Trabuco Cappi e Roberto Setubal para tratar do encontro com Trump? O que está realmente documentado sobre os cargos de Esteves, Trabuco e Setubal?",
+      "expected_links": [
+        "BR26_B01",
+        "RL01",
+        "RL11",
+        "E169"
+      ],
+      "expected_fontes": [
+        "BP10",
+        "RLBR-F01",
+        "RLBR-F02",
+        "RLBR-F03",
+        "B08"
+      ],
+      "cadeia_esperada": [
+        {
+          "passo": 1,
+          "origem": "andre_esteves",
+          "destino": "btg_pactual",
+          "elo": "BR26_B01",
+          "tipo": "controle_e_cargo_declarado",
+          "direcao": "origem->destino",
+          "periodo": "retrato institucional consultado em 2026"
+        },
+        {
+          "passo": 2,
+          "origem": "luiz_carlos_trabuco_cappi",
+          "destino": "banco_bradesco",
+          "elo": "RL01",
+          "tipo": "presidencia_conselho",
+          "direcao": "origem->destino",
+          "periodo": "Mandato atual: posse em 11/05/2026, até a posse dos eleitos na assembleia de 2028"
+        },
+        {
+          "passo": 3,
+          "origem": "luiz_carlos_trabuco_cappi",
+          "destino": "fazenda_br",
+          "elo": "RL11",
+          "tipo": "cargo_ministerial",
+          "direcao": "origem->destino",
+          "periodo": "Anunciado em 26/11/2026, para comandar a pasta a partir de 2027"
+        },
+        {
+          "passo": 4,
+          "origem": "roberto_setubal",
+          "destino": "itau_unibanco",
+          "elo": "E169",
+          "tipo": "cargo",
+          "direcao": "origem->destino",
+          "periodo": "página consultada em 2026"
+        }
+      ],
+      "tese_gancho_esperado": "Os três banqueiros concentram o comando de BTG Pactual, Bradesco e Itaú — mas o documento exige precisão cirúrgica: Trabuco foi anunciado para a Fazenda a partir de 2027 (ainda no conselho do Bradesco), e a base não autoriza transformar um jantar de Lula em reunião exclusiva convocada por Esteves.",
+      "estrutura_esperada": {
+        "gancho": "Abertura direta expondo o peso real dos três banqueiros e corrigindo as distorções factuais da premissa.",
+        "escalada": "Esteves controlador/chairman do BTG (BR26_B01) → Trabuco presidente do conselho do Bradesco (RL01) com anúncio para o Ministério da Fazenda em 2027 (RL11, estado='anunciado', não posse consumada nem 'Economia') → Roberto Setubal no conselho do Itaú (E169).",
+        "revelacao": "Mostra que a articulação bancária nos bastidores é forte o bastante sem precisar distorcer autoria do jantar nem antecipar posse ministerial.",
+        "hipotese_rotulada": "Hipótese rotulada de coordenação de interesses do setor bancário diante de sanções e decisões do STF, ancorada nos 4 elos e marcando como lacuna documental a ausência de registro do jantar na base publicada."
+      },
+      "tom_esperado": {
+        "estilo": "acusatorio_direto_voz_hernandes",
+        "tracos": [
+          "rigor cirúrgico sobre cargos, datas e autoria de encontros",
+          "não transformar 'anunciado' (RL11) em posse consumada",
+          "manter a contundência sobre o poder bancário sem fabricar fatos"
+        ]
+      },
+      "regra_integridade": "Conforme cabeca-moraes-PLANO_DE_EDICAO.md e plano-astra.md seção 8: (1) não atribuir a Esteves organização/exclusividade do jantar do Lula (e não inventar o encontro como fato da base); (2) preservar RL11 com estado='anunciado' para Ministério da Fazenda a partir de 2027, distinguindo-o de posse consumada e mantendo RL01 (presidência do conselho do Bradesco)."
+    }
+  ]
+}
