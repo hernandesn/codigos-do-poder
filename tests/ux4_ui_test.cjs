@@ -423,7 +423,10 @@ describe('UX4 UI no Chromium', { timeout: 60000 }, () => {
     assert.equal(await page.locator('#chat-login').innerText(), 'Entrar');
     assert.equal(await page.locator('#chat-form').evaluate(el => el.hidden), true);
     assert.match(await page.locator('#chat-gate').innerText(), /20 perguntas grátis por dia/);
-    for (const id of ['chat-form', 'chat-mensagem', 'chat-send', 'chat-modelo']) assert.equal(await page.locator('#' + id).isVisible(), false, id);
+    for (const id of ['chat-form', 'chat-mensagem', 'chat-send']) assert.equal(await page.locator('#' + id).isVisible(), false, id);
+    assert.equal(await page.locator('#chat-modelo').count(), 0);
+    assert.equal(await page.locator('.chat-model-chip').count(), 0);
+    assert.equal(/Avançado ·|créditos/.test(await page.locator('#chat-panel').innerHTML()), false);
   }
 
   async function centered(page, id, started = 0) {
