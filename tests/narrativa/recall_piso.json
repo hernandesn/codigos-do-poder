@@ -1,0 +1,91 @@
+{
+  "versao": "piso-2.2",
+  "atualizado_em": "2026-12-14",
+  "nota": "Pisos de regressão por variante com golden-1.0 sobre a base publicada 2.2 (associações de casos derivadas de investigation_cases.map_entity_id e relationships.case_id). Inclui pisos para o caminho --grafo (016 + 017 como role chat_fn, ponta a ponta via prepareChat).",
+  "estagio_2_sql_recall_min": 0.6531,
+  "estagio_2_sql_recall_min_grafo": 1,
+  "por_variante": {
+    "basico": {
+      "origem": "novo-orcamento-017",
+      "teto_chars": 24000,
+      "recall_min": 0.5102,
+      "recall_com_evidencia_min": 0.4694,
+      "elos_obrigatorios_12_em_ao_menos_um_caso_min": 11,
+      "sb_f05_casos_min": 2,
+      "casos_completos_min": 5
+    },
+    "avancado": {
+      "origem": "novo-orcamento-017",
+      "teto_chars": 60000,
+      "recall_min": 0.6327,
+      "recall_com_evidencia_min": 0.5102,
+      "elos_obrigatorios_12_em_ao_menos_um_caso_min": 12,
+      "sb_f05_casos_min": 3,
+      "casos_completos_min": 8
+    },
+    "roteiro": {
+      "origem": "novo-orcamento-017",
+      "teto_chars": 120000,
+      "recall_min": 0.6531,
+      "recall_com_evidencia_min": 0.6531,
+      "elos_obrigatorios_12_em_ao_menos_um_caso_min": 12,
+      "sb_f05_casos_min": 3,
+      "casos_completos_min": 8
+    },
+    "legado_16k": {
+      "origem": "baseline-cd6c8c0",
+      "teto_chars": 16000,
+      "recall_min": 0.4286,
+      "recall_com_evidencia_min": 0,
+      "elos_obrigatorios_12_em_ao_menos_um_caso_min": 10,
+      "sb_f05_casos_min": 1,
+      "casos_completos_min": 0
+    },
+    "legado_8k": {
+      "origem": "baseline-cd6c8c0",
+      "teto_chars": 8000,
+      "recall_min": 0.3469,
+      "recall_com_evidencia_min": 0,
+      "elos_obrigatorios_12_em_ao_menos_um_caso_min": 10,
+      "sb_f05_casos_min": 1,
+      "casos_completos_min": 0
+    }
+  },
+  "por_variante_grafo": {
+    "basico": {
+      "origem": "grafo-e2e-016-017",
+      "teto_chars": 24000,
+      "recall_min": 0.9796,
+      "recall_com_evidencia_min": 0.6735,
+      "elos_obrigatorios_12_em_ao_menos_um_caso_min": 12,
+      "elos_obrigatorios_12_em_todos_min": 12,
+      "sb_f05_casos_min": 4,
+      "sb_f05_com_evidencia_min": 3,
+      "casos_completos_min": 4
+    },
+    "avancado": {
+      "origem": "grafo-e2e-016-017",
+      "teto_chars": 60000,
+      "recall_min": 0.9796,
+      "recall_com_evidencia_min": 0.9796,
+      "elos_obrigatorios_12_em_ao_menos_um_caso_min": 12,
+      "elos_obrigatorios_12_em_todos_min": 12,
+      "elos_obrigatorios_12_com_evidencia_em_todos_min": 12,
+      "sb_f05_casos_min": 4,
+      "sb_f05_com_evidencia_min": 4,
+      "casos_completos_min": 11
+    },
+    "roteiro": {
+      "origem": "grafo-e2e-016-017",
+      "teto_chars": 120000,
+      "recall_min": 1,
+      "recall_com_evidencia_min": 1,
+      "elos_obrigatorios_12_em_ao_menos_um_caso_min": 12,
+      "elos_obrigatorios_12_em_todos_min": 12,
+      "elos_obrigatorios_12_com_evidencia_em_todos_min": 12,
+      "sb_f05_casos_min": 4,
+      "sb_f05_com_evidencia_min": 4,
+      "casos_completos_min": 11
+    }
+  }
+}
