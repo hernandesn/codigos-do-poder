@@ -2,7 +2,7 @@
 <html lang="pt-BR" data-theme="couro-osso">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://telegram.org/js/telegram-web-app.js 'sha256-0eqO5/lUAl2IFQbBzKBJqH4MrjU0B67NQM98FkVF1YQ='; style-src 'self' 'sha256-kV8fFAZQeyRswqju2Jg9d6sCoZkiC/aghtqqjuIFnCM='; style-src-attr 'none'; connect-src 'self' https://ozeiyqpbtggvuyhplisa.supabase.co; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-src 'none';">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://telegram.org/js/telegram-web-app.js 'sha256-0u/0qLUhCuhNMLxSPE/3EoODQH4r8O3wz7vp8V5yqeM='; style-src 'self' 'sha256-kV8fFAZQeyRswqju2Jg9d6sCoZkiC/aghtqqjuIFnCM='; style-src-attr 'none'; connect-src 'self' https://ozeiyqpbtggvuyhplisa.supabase.co; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-src 'none';">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <meta name="color-scheme" content="dark">
@@ -168,8 +168,8 @@ main{padding-bottom:120px}
       <form id="question-form" class="panel">
         <label for="question">Sua pergunta para a base</label>
         <textarea id="question" maxlength="2000" required placeholder="Que relações a base documenta sobre Mauá?"></textarea>
-        <div class="actions"><button id="send" type="submit">Perguntar</button><label for="model">Modelo</label><select id="model"><option value="basico">Básico · 1 crédito</option><option value="avancado">Avançado · 8 créditos</option></select></div>
-        <p class="note">Até 2000 caracteres. Você usa a mesma cota e o mesmo saldo do site.</p>
+        <div class="actions"><button id="send" type="submit">Perguntar</button><input id="model" type="hidden" value="basico"></div>
+        <p class="note">Até 2000 caracteres. Você usa a mesma cota diária do site.</p>
       </form>
       <p id="quota" class="note" role="status"></p>
     </section>
@@ -266,7 +266,7 @@ main{padding-bottom:120px}
     return { response, result };
   }
   function failed(response, result) {
-    const messages = { sem_creditos: 'Seus créditos acabaram.', orcamento_esgotado: 'Chat temporariamente indisponível.', fora_da_base: 'Não encontrei isso na base do atlas.', rate_limit: 'Muitas perguntas seguidas. Aguarde um minuto.', sem_vinculo: 'Vincule sua conta e reabra o mini app pelo bot.', replay: 'Esta abertura já foi usada. Feche e abra novamente pelo bot.', sem_login: 'Sua sessão expirou. Feche e abra novamente pelo bot.' };
+    const messages = { sem_creditos: 'As 20 perguntas grátis de hoje acabaram. Volte amanhã.', orcamento_esgotado: 'Chat temporariamente indisponível.', fora_da_base: 'Não encontrei isso na base do atlas.', rate_limit: 'Muitas perguntas seguidas. Aguarde um minuto.', sem_vinculo: 'Vincule sua conta e reabra o mini app pelo bot.', replay: 'Esta abertura já foi usada. Feche e abra novamente pelo bot.', sem_login: 'Sua sessão expirou. Feche e abra novamente pelo bot.' };
     status(messages[result.code] || result.message || 'Não foi possível concluir a pergunta.', true);
     if (result.code === 'sem_vinculo') { $('link-panel').hidden = false; $('chat-section').hidden = true; }
     if (response.status === 401) { proof = ''; $('send').disabled = true; }
@@ -293,7 +293,7 @@ main{padding-bottom:120px}
       const p = document.createElement('p'), detail = (final.fontes_detalhe || {})[source];
       p.className = 'sources'; p.textContent = '[' + source + '] ' + (detail ? detail.titulo + (detail.localizador ? ' · ' + detail.localizador : '') : source); node.append(p);
     }
-    $('quota').textContent = 'Cota grátis restante: ' + final.gratis_restantes + '. Saldo pago: ' + final.saldo_pago + '.';
+    $('quota').textContent = 'Cota grátis restante: ' + final.gratis_restantes + '.';
   }
   try {
     const { response, result } = await request('session');
