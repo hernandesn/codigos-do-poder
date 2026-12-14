@@ -9,7 +9,7 @@
 
   var PINOS = { VA: [12.45, 41.9], MT: [14.4, 35.9], LU: [6.13, 49.8] };
   var ID_ISO = { '840': 'US', '250': 'FR', '826': 'GB', '578': 'NO', '643': 'RU' };
-  var ROT = { s: 'documentado', t: 'inferência', p: 'hipótese / rascunho' };
+  var ROT = { s: 'confiança alta (sólido)', t: 'confiança média (tracejado)', p: 'confiança baixa, anunciada ou rascunho (pontilhado)' };
 
   function $(id) { return document.getElementById(id); }
   function fmt(n) { return Number(n || 0).toLocaleString('pt-BR'); }
@@ -49,22 +49,23 @@
   function linhaLegenda(classe, texto, tracoAttrs) {
     var s = traco();
     s.append(svgElns('line', tracoAttrs));
-    return el('li', null, s, document.createTextNode(texto));
+    return el('li', null, s, el('span', { text: texto }));
   }
   function legenda() {
     var esc = el('div', { class: 'esc' },
       el('span', { class: 'c0' }), el('span', { class: 'c1' }), el('span', { class: 'c2' }),
       el('span', { class: 'c3' }), el('span', { class: 'c4' }));
     var lista = el('ul', null,
-      linhaLegenda('s', 'documentado (sólido)', { x1: '1', y1: '4', x2: '29', y2: '4', stroke: '#d47a6e', 'stroke-width': '2.5' }),
-      linhaLegenda('t', 'inferência (tracejado)', { x1: '1', y1: '4', x2: '29', y2: '4', stroke: '#d47a6e', 'stroke-width': '2.5', 'stroke-dasharray': '7 5' }),
-      linhaLegenda('p', 'hipótese / rascunho (pontilhado)', { x1: '1', y1: '4', x2: '29', y2: '4', stroke: '#ab9b82', 'stroke-width': '2.5', 'stroke-dasharray': '1.5 5', 'stroke-linecap': 'round' })
+      linhaLegenda('s', 'confiança alta (sólido)', { x1: '1', y1: '4', x2: '29', y2: '4', stroke: '#d47a6e', 'stroke-width': '2.5' }),
+      linhaLegenda('t', 'confiança média (tracejado)', { x1: '1', y1: '4', x2: '29', y2: '4', stroke: '#d47a6e', 'stroke-width': '2.5', 'stroke-dasharray': '7 5' }),
+      linhaLegenda('p', 'confiança baixa, anunciada ou rascunho (pontilhado)', { x1: '1', y1: '4', x2: '29', y2: '4', stroke: '#ab9b82', 'stroke-width': '2.5', 'stroke-dasharray': '1.5 5', 'stroke-linecap': 'round' })
     );
     return el('div', { class: 'legenda', 'aria-label': 'Legenda' },
       el('div', { text: 'Fichas por país' }),
       esc,
       el('div', { class: 'esct' }, el('span', { text: '1' }), el('span', { text: '3' }), el('span', { text: '10' }), el('span', { text: '30' }), el('span', { text: '100+' })),
-      lista
+      lista,
+      el('p', { class: 'legenda-nota', text: 'Aqui o pontilhado ainda agrupa confiança baixa e estado anunciado ou rascunho.' })
     );
   }
 
@@ -790,7 +791,7 @@
         var tipos = el('p', { class: 'tipos' });
         ['s', 't', 'p'].forEach(function (k) {
           if (!v[k]) return;
-          tipos.append(el('span', { class: 'tag ' + k }, el('i'), document.createTextNode(v[k] + ' ' + ROT[k])));
+          tipos.append(el('span', { class: 'tag ' + k }, el('i'), el('span', { text: v[k] + ' ' + ROT[k] })));
         });
         var li = el('li', null, el('button', { type: 'button', class: 'linha', 'data-iso': b },
           el('span', { text: P[b] ? P[b].nome : b }),
