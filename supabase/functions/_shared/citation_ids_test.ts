@@ -1,4 +1,4 @@
-import { assessInferenceKey, boundContextJson, buildSystemPrompt, type ChatContextPayload, type ChatFinal, type ChatSseEvent, prepareChat, RESPOSTA_JSON_SCHEMA, sanitizeAnswer, streamPrepared } from './chat_core.ts'
+import { assessInferenceKey, boundContextJson, buildSystemPrompt, CHAT_CONTEXT_BUDGET, type ChatContextPayload, type ChatFinal, type ChatSseEvent, prepareChat, RESPOSTA_JSON_SCHEMA, sanitizeAnswer, streamPrepared } from './chat_core.ts'
 import { idKind, normalizeCitations } from './citation_ids.ts'
 import { lacunasEntreRaizes } from './lacunas.ts'
 import { createMemoryDb } from './memory_db.ts'
@@ -360,10 +360,10 @@ Deno.test('lacunas_entre_raizes sobrevive ao boundContextJson, inclusive no últ
 
   const meio = boundContextJson({
     raizes: [{ id: 'golpe64', nome: 'Golpe' }, { id: 'jacob_r', nome: 'Jacob' }],
-    entidades: [{ id: 'golpe64', nota: 'n'.repeat(18000) }],
+    entidades: [{ id: 'golpe64', nota: 'n'.repeat(26000) }],
     relacoes: [], fontes: [],
   })
-  assert(meio.length <= 16000, 'degrau intermediário cabe')
+  assert(meio.length <= CHAT_CONTEXT_BUDGET.basico, 'degrau intermediário cabe')
   const meioParsed = JSON.parse(meio)
   eq(meioParsed.lacunas_entre_raizes.length, 1, 'lacuna no degrau que encolhe nota')
   eq(meioParsed.lacunas_entre_raizes[0].de, 'golpe64', 'par preservado')
@@ -377,7 +377,7 @@ Deno.test('lacunas_entre_raizes sobrevive ao boundContextJson, inclusive no últ
       { id: 'jacob_r', nome: 'Jacob' },
     ],
     entidades: [{ id: 'meio', nome: 'Meio' }],
-    relacoes: [{ id: 'E219', origem: 'golpe64', destino: 'ipes', extra: 'Z'.repeat(20000) } as ChatContextPayload['relacoes'][number]],
+    relacoes: [{ id: 'E219', origem: 'golpe64', destino: 'ipes', extra: 'Z'.repeat(28000) } as ChatContextPayload['relacoes'][number]],
     fontes: [],
     ligacoes_entre_raizes: [{ de: 'golpe64', para: 'ipes', via: null, relacoes: ['E219'] }],
   })
