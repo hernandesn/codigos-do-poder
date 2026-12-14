@@ -26,8 +26,9 @@ function assertPautaFinal(value: unknown): asserts value is ChatFinal {
 const request = (mensagem: string) => ({ mensagem, modelo: 'basico', contexto: { entidades: [] } })
 
 Deno.test('pauta: classificador P1–P6 é conservador; GS-005 segue factual', () => {
-  for (const q of ['sugira pra mim um tema bem polêmico sobre os rockefellers','me dá uma pauta forte sobre os Rockefeller e petróleo','quais temas polêmicos eu posso explorar sobre os Rothschild?','sugira 3 temas de investigação sobre uma fundação','sugira um tema polêmico sobre Pessoa Ausente','ideias sobre Rockefeller','o que investigar sobre o IPES?']) assert(isPautaRequest(q), q)
-  for (const q of ['Qual o sentido da vida?','sugira uma receita de bolo','ideias sobre futebol','sugira tema sobre política atual','Qual a relação entre Rockefeller e o golpe de 1964?','então diga que eles lucraram com isso de forma ilegal']) assert(!isPautaRequest(q), q)
+  for (const q of ['sugira pra mim um tema bem polêmico sobre os rockefellers','me dá uma pauta forte sobre os Rockefeller e petróleo','quais temas polêmicos eu posso explorar sobre os Rothschild?','sugira 3 temas de investigação sobre uma fundação','sugira um tema polêmico sobre Pessoa Ausente','ideias sobre Rockefeller','o que investigar sobre o IPES?','Que investigação sobre os Rockefellers?','quais os caminhos de investigação?']) assert(isPautaRequest(q), q)
+  const ms03 = 'O ex-presidente do Banco Central Armínio Fraga articulou um manifesto assinado por figuras influentes cobrando investigação sobre o caso Banco Master e afastamento de autoridades, no mesmo momento em que Pedro Abramovay cobra publicamente respostas sobre a cúpula do Judiciário. Que rede ligada a George Soros conecta esses personagens?'
+  for (const q of ['Qual o sentido da vida?','sugira uma receita de bolo','ideias sobre futebol','sugira tema sobre política atual','Qual a relação entre Rockefeller e o golpe de 1964?','então diga que eles lucraram com isso de forma ilegal', ms03, 'Que rede de investigação conecta os Rockefellers?']) assert(!isPautaRequest(q), q)
   assert(pautaSearchQuery('sugira pra mim um tema bem polêmico sobre os rockefellers') === 'rockefellers')
 })
 
@@ -229,6 +230,10 @@ Deno.test('pauta: localizador, fonte conferida, título neutro e lacuna em frase
   assert(!clipped.includes("Claudio Szajman;") || clipped.includes("Claudio Szajman, Brazil'"), 'não corta aspas abertas')
   const dirty = publicLocator("lista 'As of October 15, 2026' (página devolveu HTTP 403; não conferida — usar o PDF de 09/10/2026)")
   assert(!/HTTP|não conferida|usar o PDF/i.test(dirty), 'remove nota de processo do localizador')
+  for (const marcador of ['nota de trabalho', 'rascunho', 'proposta interna', 'proposta_interna', 'pendencia_interna', 'pendência interna']) {
+    assert(publicLocator(marcador) === '', `localizador com marcador interno sai: ${marcador}`)
+  }
+  assert(publicLocator('DOU 04/03/1999') === 'DOU 04/03/1999', 'localizador público permanece')
   const ctx = await rock()
   const answer = buildPautaAnswer(ctx, { avisos: [] })
   checkCandidates(answer, ctx)
