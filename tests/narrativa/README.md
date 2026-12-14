@@ -47,3 +47,15 @@ node tests/narrativa/benchmark_recall.mjs \
   --mode avancado \
   --label fase2-multissalto
 ```
+
+## Dia 2 — motor narrativo
+
+O modo `roteiro` fica atrás de `CHAT_ROTEIRO_HABILITADO` (padrão desligado) e não entra em `CHAT_CREDITS`. A migration `018` só é aplicada por `supabase/tests/run_018_pglite.mjs`. O harness de recall não a carrega.
+
+```bash
+node supabase/functions/_shared/narrative_node_test.mjs
+node tests/narrativa/cabeca_moraes_roteiro_test.mjs
+node tests/narrativa/sem_texto_privado_test.mjs
+```
+
+`cabeca_moraes_cobertura.json` lista, por item do vídeo, presença ou ausência e os ids achados na base 2.2. `resultados/cabeca-moraes-lacunas.md` resume o que não pode virar fato. O teste de roteiro usa LLM mockado e o grafo real. O teste de 7-gramas lê a pasta privada por `NARRATIVA_GOLDEN_PRIVADO` e termina com SKIP limpo se ela não existir.
