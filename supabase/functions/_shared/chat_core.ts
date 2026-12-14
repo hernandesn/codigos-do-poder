@@ -474,7 +474,9 @@ export interface ChatFinal {
    * Só no caminho /roteiro. Ausente em basico, avancado e Radar.
    * Com a flag ligada, o Telegram herda o modo porque usa runChat.
    * Se o verificador reprovar, as frases reprovadas saem da fala e entram em avisos.
-   * aprovado fica false. Fala curta demais devolve crédito e orçamento.
+   * aprovado fica false. Fala curta demais devolve o crédito.
+   * O orçamento só volta se nenhuma chamada ao provedor ficou sem custo.
+   * Custo ausente em qualquer chamada liquida a reserva inteira.
    */
   roteiro?: { tese: string; aprovado: boolean; correcoes: number }
 }
@@ -7199,7 +7201,10 @@ type EntradaStream = {
 /**
  * Motor narrativo. Import dinâmico para não criar ciclo com narrative_engine.
  * Não passa pela trava jurídica do chat: a salvaguarda é o verificador por elo.
- * Fala vazia, ou o que sobra curto demais depois de tirar frase reprovada, devolve crédito e orçamento.
+ * Fala vazia, ou o que sobra curto demais depois de tirar frase reprovada, devolve o crédito.
+ * O orçamento volta só quando nenhuma chamada ao provedor aconteceu, ou quando toda chamada trouxe usage.cost.
+ * Se alguma chamada não trouxe custo, ou a chamada começou e não fechou com custo, o custo é desconhecido:
+ * commitBudget fica com a reserva inteira, nunca 0.
  * Sem erro, a fala sai inteira. Com erro, só o que passou, e o aviso lista o que saiu.
  */
 async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
@@ -7207,14 +7212,40 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
   const started = input.startedAt ?? Date.now()
   let fechado = false
   let usage: OpenRouterUsage | undefined
+  let chamadasIniciadas = 0
+  let chamadasSemCusto = 0
+  let custoSoma = 0
+  let avisouCustoDesconhecido = false
+  const custoDesconhecido = () => chamadasIniciadas > 0 && chamadasSemCusto > 0
+  const valorCusto = () => {
+    if (custoDesconhecido()) return prepared.estimate
+    return custoSoma > prepared.estimate ? prepared.estimate : custoSoma
+  }
+  const registrarCustoDesconhecido = () => {
+    if (!custoDesconhecido() || avisouCustoDesconhecido) return
+    avisouCustoDesconhecido = true
+    console.info(JSON.stringify({ evento: 'roteiro_custo_desconhecido', reserva: prepared.estimate }))
+  }
   const liberar = async () => {
     if (fechado) return
     fechado = true
+    // Chamada paga sem usage.cost: não solta a reserva e não grava 0.
+    if (custoDesconhecido()) {
+      registrarCustoDesconhecido()
+      await runIsolated([
+        {
+          run: async () => { await db.releaseReserve(prepared.reservation) },
+          label: 'chat_release_failed',
+          detail: releaseFailureDetail(prepared.reservation),
+        },
+        {
+          run: () => db.commitBudget(prepared.reservation.pedidoId, prepared.estimate),
+          label: 'chat_budget_commit_failed',
+        },
+      ])
+      return
+    }
     await releasePair(db, prepared.reservation, prepared.reservation.pedidoId)
-  }
-  const custoDe = () => {
-    const bruto = typeof usage?.cost === 'number' && Number.isFinite(usage.cost) && usage.cost >= 0 ? usage.cost : 0
-    return bruto > prepared.estimate ? prepared.estimate : bruto
   }
   emit({ event: 'meta', data: prepared.meta })
   try {
@@ -7224,7 +7255,6 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
     const provedor = provider && typeof provider === 'object' && !Array.isArray(provider)
       ? provider as Record<string, unknown>
       : undefined
-    let custoSoma = 0
     const llm = {
       async complete(messages: Array<{ role: 'system' | 'user'; content: string }>, opts?: { maxTokens?: number; temperature?: number }) {
         input.signal.throwIfAborted()
@@ -7238,19 +7268,28 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
           reasoning: CHAT_REASONING.avancado,
         }
         if (provedor) body.provider = provedor
+        chamadasIniciadas += 1
         let texto = ''
         let local: OpenRouterUsage | undefined
-        for await (const chunk of input.openrouter.stream({ body, signal: input.signal })) {
-          if (chunk.usage) local = { ...local, ...chunk.usage }
-          if (chunk.delta) texto += chunk.delta
-        }
-        const parte = typeof local?.cost === 'number' && Number.isFinite(local.cost) && local.cost >= 0 ? local.cost : 0
-        custoSoma += parte
-        usage = {
-          prompt_tokens: (usage?.prompt_tokens ?? 0) + (local?.prompt_tokens ?? 0),
-          completion_tokens: (usage?.completion_tokens ?? 0) + (local?.completion_tokens ?? 0),
-          total_tokens: (usage?.total_tokens ?? 0) + (local?.total_tokens ?? 0),
-          cost: custoSoma,
+        let conheceuCusto = false
+        try {
+          for await (const chunk of input.openrouter.stream({ body, signal: input.signal })) {
+            if (chunk.usage) {
+              local = { ...local, ...chunk.usage }
+              const parte = chunk.usage.cost
+              if (typeof parte === 'number' && Number.isFinite(parte) && parte >= 0) conheceuCusto = true
+            }
+            if (chunk.delta) texto += chunk.delta
+          }
+        } finally {
+          if (conheceuCusto && typeof local?.cost === 'number') custoSoma += local.cost
+          else chamadasSemCusto += 1
+          usage = {
+            prompt_tokens: (usage?.prompt_tokens ?? 0) + (local?.prompt_tokens ?? 0),
+            completion_tokens: (usage?.completion_tokens ?? 0) + (local?.completion_tokens ?? 0),
+            total_tokens: (usage?.total_tokens ?? 0) + (local?.total_tokens ?? 0),
+            cost: valorCusto(),
+          }
         }
         return texto
       },
@@ -7267,9 +7306,10 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
       : resultado.fala_limpa.trim()
     fala = limparFalaRoteiro(fala, prepared.context, prepared.apelidos)
     if (!fala || (reprovadas.length > 0 && falaCurtaDemais(fala))) {
+      const custoLog = custoDesconhecido() ? prepared.estimate : 0
       await liberar()
       emit({ event: 'error', data: { code: 'modelo_indisponivel', message: chatErrorMessage('modelo_indisponivel') } })
-      await safeLog(db, logRow(prepared, { cost: 0 }, 'modelo_indisponivel', started))
+      await safeLog(db, logRow(prepared, { ...usage, cost: custoLog }, 'modelo_indisponivel', started))
       return 200
     }
     const relConhecidos = new Set((prepared.context.relacoes ?? []).map((rel) => rel.id).filter(Boolean))
@@ -7314,7 +7354,8 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
       emit({ event: 'error', data: { code: 'modelo_indisponivel', message: chatErrorMessage('modelo_indisponivel') } })
       return 200
     }
-    const custo = custoDe()
+    const custo = valorCusto()
+    if (custoDesconhecido()) registrarCustoDesconhecido()
     try {
       await db.commitBudget(prepared.reservation.pedidoId, custo)
     } catch {
@@ -7345,14 +7386,16 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
       },
     }
     emit({ event: 'final', data: final })
-    await safeLog(db, logRow(prepared, { ...usage, cost: custo }, 'ok', started))
+    const statusLog = custoDesconhecido() ? 'ok_custo_desconhecido' : 'ok'
+    await safeLog(db, logRow(prepared, { ...usage, cost: custo }, statusLog, started))
     return 200
   } catch (err) {
+    const custoLog = custoDesconhecido() ? prepared.estimate : 0
     if (!fechado) await liberar()
     const userAbort = isAbortError(err, input.signal) && (input.isUserAbort ? input.isUserAbort() : true)
     const code: ChatErrorCode = userAbort ? 'abortado' : 'rede'
     emit({ event: 'error', data: { code, message: chatErrorMessage(code) } })
-    await safeLog(db, logRow(prepared, { ...usage, cost: 0 }, code, started))
+    await safeLog(db, logRow(prepared, { ...usage, cost: custoLog }, code, started))
     return 200
   }
 }
