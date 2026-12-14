@@ -2,17 +2,22 @@ import {
   apelidarRecorte,
   boundContextJson,
   buildSystemPrompt,
+  chatSpendCeilingUsd,
   CHAT_CONTEXT_BUDGET,
   CHAT_CONTEXT_JSON_MAX,
+  CHAT_DAILY_BUDGET_USD,
   CHAT_ENTITY_MAX,
+  estimarOrcamentoRoteiro,
   type ChatContextCase,
   type ChatContextMode,
   type ChatContextPayload,
   isPautaRequest,
   mergeGrafoIntoContext,
+  modelRequestBody,
   prepareChat,
   recuperarContexto,
   sanitizePublicCase,
+  saoPauloDay,
   validateChatBody,
 } from './chat_core.ts'
 import type { FichasDensasResult, GrafoCaminhosResult } from './pg_grafo_db.ts'
@@ -1858,4 +1863,95 @@ Deno.test('MENOR 4: Banco do Brasil não confirma Banco do Nordeste; sufixo cont
   assert(!colado.ausentes.some((nome) => /trabuco/i.test(nome)), `nome confirmado por sufixo não vira ausente: ${colado.ausentes.join(',')}`)
   assert(vistos.some((item) => item.query === 'luiz carlos trabuco cappi'), 'busca o sufixo, não um prefixo solto')
   assert(!vistos.some((item) => item.query === 'bradesco luiz' || item.query === 'banco do'), 'não busca prefixo frouxo')
+})
+
+function recorteCheio(): ChatContextPayload {
+  const relacoes = []
+  for (let i = 0; i < 40; i++) {
+    relacoes.push({
+      id: `REL_${i}`,
+      origem: 'andre_esteves',
+      destino: 'btg_pactual',
+      tipo: 'cargo',
+      afirmacao: `Elo ${i} documentado no conselho. ${'x'.repeat(2500)}`,
+      periodo: '2024',
+      estado: 'retrato_documental',
+      fontes: ['BP10'],
+    })
+  }
+  return {
+    raizes: [
+      { id: 'andre_esteves', nome: 'André Esteves', tipo: 'pessoa' },
+      { id: 'btg_pactual', nome: 'BTG Pactual', tipo: 'empresa' },
+    ],
+    entidades: [],
+    relacoes,
+    fontes: [{ id: 'BP10', titulo: 'Perfil institucional', editor: 'BTG' }],
+  }
+}
+
+Deno.test('roteiro reserva as cinco chamadas do recorte e recusa se o dia não cobre', async () => {
+  const antes = Deno.env.get('CHAT_ROTEIRO_HABILITADO')
+  Deno.env.set('CHAT_ROTEIRO_HABILITADO', '1')
+  const now = new Date('2026-12-14T12:00:00-03:00')
+  const userId = '11111111-1111-4111-8111-111111111111'
+  const pergunta = 'Quem segura o cargo?'
+  try {
+    const cheio = estimarOrcamentoRoteiro(pergunta, 'x'.repeat(120_000), false)
+    const stub = chatSpendCeilingUsd('avancado', modelRequestBody('avancado', 'ROTEIRO_INTERNO', pergunta))
+    assert(cheio > 0.3, `recorte de 120 mil cabe no dia: ${cheio}`)
+    assert(cheio < CHAT_DAILY_BUDGET_USD, `um roteiro cheio precisa caber no teto: ${cheio}`)
+    assert(cheio > stub, `a reserva (${cheio}) não usa o stub (${stub})`)
+
+    const ctx = recorteCheio()
+    const json = apelidarRecorte(ctx, 'roteiro').json
+    assert(json.length > 60_000, `recorte curto ${json.length}`)
+    const direto = estimarOrcamentoRoteiro(pergunta, json, false)
+    assert(direto > 0.3 && direto < CHAT_DAILY_BUDGET_USD, String(direto))
+
+    const db = createMemoryDb({ clock: () => now })
+    db.setPaid(userId, 20)
+    db.chatContext = async () => structuredClone(ctx)
+    const preparado = await prepareChat({
+      userId,
+      body: { mensagem: `/roteiro ${pergunta}`, contexto: { entidades: ['andre_esteves'] }, modelo: 'avancado' },
+      db,
+      clock: () => now,
+      inferenceKey: acceptedKey(),
+    })
+    assert(preparado.ok, 'um dia vazio aceita o roteiro')
+    if (!preparado.ok) return
+    assert(preparado.estimate === direto || Math.abs(preparado.estimate - direto) / direto < 0.05, `reserva ${preparado.estimate} calculada ${direto}`)
+    assert(preparado.estimate > stub, 'não reservou o stub')
+    const dia = saoPauloDay(now)
+    assert(Math.abs(db.budgetOf(dia).reservado - preparado.estimate) < 1e-6, 'segurou a reserva')
+    assert(db.snapshot(userId).paid === 12, 'reservou os 8 créditos do avançado')
+    await db.releasePaidLease(preparado.reservation.pedidoId)
+    await db.releaseReserve(preparado.reservation)
+    await db.releaseBudget(preparado.reservation.pedidoId)
+    assert(db.snapshot(userId).paid === 20, 'devolveu o crédito de teste')
+    assert(db.budgetOf(dia).reservado === 0, 'devolveu a reserva de teste')
+
+    const apertado = createMemoryDb({ clock: () => now })
+    apertado.setPaid(userId, 20)
+    apertado.chatContext = async () => structuredClone(ctx)
+    const recusa = await prepareChat({
+      userId,
+      body: { mensagem: `/roteiro ${pergunta}`, contexto: { entidades: ['andre_esteves'] }, modelo: 'avancado' },
+      db: apertado,
+      clock: () => now,
+      budgetUsd: 0.05,
+      inferenceKey: acceptedKey(),
+    })
+    assert(recusa.ok === false, 'teto curto recusa')
+    if (recusa.ok) return
+    eq(recusa.event.data.code, 'orcamento_esgotado', 'código')
+    assert(apertado.snapshot(userId).paid === 20, 'devolveu o crédito antes de começar')
+    assert(apertado.snapshot(userId).releaseCalls >= 1, 'houve liberação')
+    assert(apertado.budgetOf(dia).reservado === 0, 'não deixou orçamento preso')
+    assert(apertado.budgetOf(dia).gasto === 0, 'não debitou o dia')
+  } finally {
+    if (antes === undefined) Deno.env.delete('CHAT_ROTEIRO_HABILITADO')
+    else Deno.env.set('CHAT_ROTEIRO_HABILITADO', antes)
+  }
 })
