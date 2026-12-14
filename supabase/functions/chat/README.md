@@ -98,3 +98,9 @@ O URI do pooler, sem senha e sem host inventado:
 `postgresql://chat_fn.ozeiyqpbtggvuyhplisa:[SENHA]@[POOLER-HOST-DO-PAINEL]:6543/postgres`
 
 O host é o que o painel mostra em Connect → Transaction pooler. A senha é a do `ALTER ROLE chat_fn`, só no SQL Editor.
+
+## Modo roteiro (desligado)
+
+`CHAT_ROTEIRO_HABILITADO` fica desligada por padrão. Sem ela, `modelo: "roteiro"` continua `pedido_invalido` e uma mensagem que começa com `/roteiro` segue como texto comum do básico ou do avançado.
+
+Com a flag em `1`, `true`, `on`, `sim`, `yes` ou `ligado`, `modelo: "roteiro"` ou uma mensagem que começa com `/roteiro` usa o orçamento de 120 mil caracteres e o motor narrativo. A cobrança permanece no SKU `avancado` (`CHAT_CREDITS` não ganha chave `roteiro`). Não há rota HTTP nova. Com a flag ligada, o Telegram herda o modo: o webhook chama `runChat`, que passa por `validateChatBody`. Com a flag desligada, `/roteiro` no Telegram continua texto comum. O Radar não usa `runChat` e não lê essa flag.
