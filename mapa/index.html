@@ -2,7 +2,7 @@
 <html lang="pt-BR" data-theme="couro-osso">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://challenges.cloudflare.com 'sha256-X6HHIKlfKlNYipJ8vxRSANX/GKb6RlFm3szmr9jUbQo=' 'sha256-ln5ZnwA321rqVVWpe86+7CMlXLcfu52QVMxn4JVikiU='; style-src 'self'; style-src-attr 'unsafe-hashes' 'sha256-HcrxrymsUfZBh2iqACpi+YzaRtmhmGlNKYCmyB23K2o='; frame-src https://challenges.cloudflare.com; connect-src 'self' https://ozeiyqpbtggvuyhplisa.supabase.co; img-src 'self' data: blob:; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self';">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://challenges.cloudflare.com 'sha256-X6HHIKlfKlNYipJ8vxRSANX/GKb6RlFm3szmr9jUbQo=' 'sha256-SJuKoFTxexyjrWhi86BdpFZBnIrKRqoFbqifktz1bQU='; style-src 'self'; style-src-attr 'unsafe-hashes' 'sha256-HcrxrymsUfZBh2iqACpi+YzaRtmhmGlNKYCmyB23K2o='; frame-src https://challenges.cloudflare.com; connect-src 'self' https://ozeiyqpbtggvuyhplisa.supabase.co; img-src 'self' data: blob:; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self';">
   <meta name="referrer" content="no-referrer">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
@@ -15,7 +15,7 @@
   <meta name="theme-color" content="#0a0706">
   <link rel="preload" href="/dados-nucleo.json?v=862da727691d" as="fetch" type="application/json" crossorigin="anonymous">
   <title>Códigos do Poder · Mural investigativo</title>
-  <link rel="stylesheet" href="/mapa/mapa.css?v=41d8e686a28d">
+  <link rel="stylesheet" href="/mapa/mapa.css?v=c81c83b000fb">
 <link rel="stylesheet" href="/mapa-completo/grafo.css">
 </head>
 <body data-public="1">
@@ -132,8 +132,6 @@
       <button class="button primary" id="chat-login" type="button">Entrar</button>
     </section>
     <form id="chat-form" hidden>
-      <div class="chat-models" role="group" aria-label="Modelo e custo em créditos"><label class="chat-model-chip"><input type="radio" name="chat-model-chip" value="basico" checked>Básico · 1 crédito</label><label class="chat-model-chip"><input type="radio" name="chat-model-chip" value="avancado">Avançado · 8 créditos</label></div>
-      <label class="chat-model-select"><span class="chat-sr">Modelo e custo em créditos</span><select id="chat-modelo"><option value="basico">Básico · 1 crédito</option><option value="avancado">Avançado · 8 créditos</option></select></label>
       <p id="chat-context" class="chat-context"></p>
       <label class="chat-input" for="chat-mensagem"><span class="chat-sr">Pergunta</span><textarea id="chat-mensagem" maxlength="2000" rows="1" placeholder="Pergunta sobre o recorte visível…"></textarea></label>
       <div class="dialog-footer"><button type="button" class="button" id="chat-cancel" hidden>Cancelar</button><button type="submit" class="button primary" id="chat-send" aria-label="Enviar pergunta"><span aria-hidden="true">↑</span></button></div>
@@ -1826,7 +1824,7 @@ function refresh(){rebuild();filter();arrange();const needsFit=!layout().camera&
     config_ausente: 'Chat indisponível: a configuração pública do Supabase não está definida.',
     sem_login: 'Entre para usar o chat.',
     sessao_expirada: 'Sessão expirada. Entre de novo.',
-    sem_creditos: 'Seus créditos acabaram.',
+    sem_creditos: 'As 20 perguntas grátis de hoje acabaram. Volte amanhã.',
     orcamento_esgotado: 'Chat temporariamente indisponível.',
     rate_limit: 'Muitas perguntas seguidas. Tente de novo em instantes.',
     fora_da_base: 'Não encontrei isso na base do atlas.',
@@ -1972,9 +1970,11 @@ function refresh(){rebuild();filter();arrange();const needsFit=!layout().camera&
     const error = (events || []).find((item) => item.event === 'error' && item.data && item.data.code);
     if (error) {
       const code = String(error.data.code);
-      const message = typeof error.data.message === 'string' && error.data.message.trim()
-        ? error.data.message.trim()
-        : (MESSAGES[code] || MESSAGES.incompleto);
+      const message = code === 'sem_creditos'
+        ? MESSAGES.sem_creditos
+        : (typeof error.data.message === 'string' && error.data.message.trim()
+          ? error.data.message.trim()
+          : (MESSAGES[code] || MESSAGES.incompleto));
       return { ok: false, code, message, retry_after_s: error.data.retry_after_s };
     }
     const finalEvent = (events || []).find((item) => item.event === 'final' && item.data);
@@ -1984,7 +1984,7 @@ function refresh(){rebuild();filter();arrange();const needsFit=!layout().camera&
       try {
         const json = JSON.parse(raw);
         if (json && typeof json.code === 'string') {
-          return { ok: false, code: json.code, message: typeof json.message === 'string' ? json.message : (MESSAGES[json.code] || MESSAGES.incompleto) };
+          return { ok: false, code: json.code, message: json.code === 'sem_creditos' ? MESSAGES.sem_creditos : (typeof json.message === 'string' ? json.message : (MESSAGES[json.code] || MESSAGES.incompleto)) };
         }
       } catch { /* corpo que não é JSON */ }
     }
@@ -2481,8 +2481,7 @@ function refresh(){rebuild();filter();arrange();const needsFit=!layout().camera&
         const meta = documentRef.createElement('p');
         meta.className = 'chat-meta';
         const gratis = result.final.gratis_restantes;
-        const saldo = result.final.saldo_pago;
-        meta.textContent = `Depois deste pedido · grátis restantes ${gratis ?? '—'} · saldo pago ${saldo ?? '—'}`;
+        meta.textContent = `Depois deste pedido · grátis restantes ${gratis ?? '—'}`;
         item.appendChild(meta);
         if (result.final.conversa_id) conversaId = result.final.conversa_id;
       } else {
@@ -2723,9 +2722,6 @@ function refresh(){rebuild();filter();arrange();const needsFit=!layout().camera&
       viewport.addEventListener('scroll', resizeViewport);
     }
     if (view && typeof view.addEventListener === 'function') view.addEventListener('resize', resizeViewport);
-    const chips = documentRef.querySelectorAll?.('input[name="chat-model-chip"]') || [];
-    for (const chip of chips) chip.addEventListener('change', () => { if (chip.checked && $('chat-modelo')) $('chat-modelo').value = chip.value; });
-    $('chat-modelo')?.addEventListener('change', () => { for (const chip of chips) chip.checked = chip.value === $('chat-modelo').value; });
     resizeViewport();
     const form = $('chat-form');
     if (form) form.addEventListener('submit', onAsk);
