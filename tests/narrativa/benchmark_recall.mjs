@@ -124,7 +124,7 @@ function extractBaselineShared(ref) {
   return { tmpDir, sharedDir }
 }
 
-async function initPgliteDatabase({ syncSqlPath, extraSqlPaths = [], with016 = false, withGrafo = false }) {
+export async function initPgliteDatabase({ syncSqlPath, extraSqlPaths = [], with016 = false, withGrafo = false }) {
   const { PGlite } = await import(resolvePgliteSpecifier())
   const db = new PGlite()
   await db.exec('CREATE SCHEMA IF NOT EXISTS auth; CREATE TABLE IF NOT EXISTS auth.users(id uuid PRIMARY KEY);')
@@ -140,7 +140,8 @@ async function initPgliteDatabase({ syncSqlPath, extraSqlPaths = [], with016 = f
       if (num < 16) return true
       if (f === '016_chat_grafo_multisalto.sql') return Boolean(withGrafo)
       if (f === '017_chat_context_casos_completos.sql') return withCasosCompletos
-      return withGrafo
+      // 018 (hipóteses) só no PGlite de supabase/tests/run_018_pglite.mjs.
+      return false
     })
     .sort()
 
@@ -249,7 +250,7 @@ async function initPgliteDatabase({ syncSqlPath, extraSqlPaths = [], with016 = f
  * Cria um ChatDb que delega ao PGlite usando as MESMAS consultas SQL de pg_chat_db.ts
  * (e pg_grafo_db.ts quando `withGrafo = true`), registrando todas as chamadas.
  */
-function createPgliteChatDb(pglite, retrieverFn, callLog, opts = {}) {
+export function createPgliteChatDb(pglite, retrieverFn, callLog, opts = {}) {
   const withGrafo = Boolean(opts.withGrafo)
   const grafoLog = opts.grafoLog ?? []
   async function one(sqlText, params) {
