@@ -70,7 +70,7 @@
           "periodo": "Mandato atual: posse em 11/05/2026, até a posse dos eleitos na assembleia de 2028"
         }
       ],
-      "tese_gancho_esperado": "O sistema quer a cabeça de Alexandre de Moraes — e quando você coloca na mesma mesa o controle do BTG Pactual, a presidência do conselho do Bradesco e a posição de André Mendonça no STF, aparece quem ganha poder se a correlação de forças na Corte virar.",
+      "tese_gancho_esperado": "A cúpula quer tirar Alexandre de Moraes do caminho — e quando você coloca na mesma mesa o controle do BTG Pactual, a presidência do conselho do Bradesco e a posição de André Mendonça no STF, aparece quem ganha poder se a correlação de forças na Corte virar.",
       "estrutura_esperada": {
         "gancho": "Abertura direta pela tese acusatória sobre a disputa pelo comando do STF.",
         "escalada": "Apresentação sequencial de André Esteves (BTG Pactual), Luiz Carlos Trabuco Cappi (Bradesco) e André Mendonça (STF), cada um ancorado em seu vínculo documental.",
@@ -148,7 +148,7 @@
       "estrutura_esperada": {
         "gancho": "Conclusão-tese acusatória acima da manchete do dia.",
         "escalada": "Fato-âncora da notícia (PF→STF) → virada sobre André Mendonça (RL36) → peso do sistema financeiro via André Esteves/BTG (BR26_B01) e Trabuco entre Bradesco (RL01) e Fazenda anunciada (RL11).",
-        "revelacao": "Mostra como o retorno de Mendonça ao centro do caso altera a correlação de forças dentro do STF enquanto o setor bancário pressiona contra retaliações.",
+        "revelacao": "Mostra como o retorno de Mendonça ao centro do caso altera a correlação de forças na composição do Supremo enquanto o setor bancário pressiona contra retaliações.",
         "hipotese_rotulada": "Hipótese rotulada de disputa pela sucessão e pelo comando da Corte em 2027, ancorada nos 4 elos documentados e sinalizando explicitamente o que ainda falta documentar sobre reuniões e relatorias."
       },
       "tom_esperado": {
@@ -166,7 +166,7 @@
       "titulo": "Moraes Soros — nomes explícitos (cadeia Fraga–SFM–OSF–Abramovay)",
       "video": "moraes-soros",
       "cenario": "nomes_explicitos",
-      "pergunta": "Como Armínio Fraga, o Banco Central, a Soros Fund Management, a Open Society Foundations e Pedro Abramovay se conectam na rede de influência de George Soros no Brasil?",
+      "pergunta": "Como Armínio Fraga, o Banco Central, a Soros Fund Management, a Open Society Foundations e Pedro Abramovay se conectam na própria rede de influência de George Soros no Brasil?",
       "expected_links": [
         "SB07",
         "SB08",
@@ -218,7 +218,7 @@
           "periodo": "20/08/2025"
         }
       ],
-      "tese_gancho_esperado": "George Soros quer derrubar Alexandre de Moraes — e para enxergar a rede operando nos bastidores, basta seguir a linha que liga o ex-gestor da Soros Fund Management no Banco Central até a cúpula da Open Society Foundations.",
+      "tese_gancho_esperado": "George Soros mira Alexandre de Moraes para fora da Corte — e para enxergar a rede operando nos bastidores, basta seguir a linha que liga o ex-gestor da Soros Fund Management no Banco Central até a cúpula da Open Society Foundations.",
       "estrutura_esperada": {
         "gancho": "Tese direta sobre a rede de influência de Soros atuando na política brasileira.",
         "escalada": "Armínio Fraga gestor da SFM (SB07, 1993–1998) → presidente do Banco Central logo depois (SB08, 1999–2002) → SFM principal gestora de ativos da OSF (SOE04) → Pedro Abramovay vice-presidente de programas da OSF (SOE08).",
@@ -385,7 +385,7 @@
           "periodo": "20/08/2025"
         }
       ],
-      "tese_gancho_esperado": "George Soros quer derrubar Alexandre de Moraes — e o manifesto de Armínio Fraga junto com a pressão pública de Pedro Abramovay não são coincidências soltas: os dois orbitam a mesma estrutura fundada por Soros.",
+      "tese_gancho_esperado": "George Soros mira Alexandre de Moraes para fora da Corte — e o manifesto de Armínio Fraga junto com a pressão pública de Pedro Abramovay não são coincidências soltas: os dois orbitam a mesma estrutura fundada por Soros.",
       "estrutura_esperada": {
         "gancho": "Tese confrontadora ligando a notícia recente à rede histórica de Soros.",
         "escalada": "Fato-âncora do manifesto e da pressão → George Soros funda SFM (SOE02) e OSF (SOE03) → Fraga sai da SFM (SB07) direto para o BC (SB08) → SFM gere ativos da OSF (SOE04) → Abramovay dirige programas na OSF (SOE08).",
@@ -493,7 +493,7 @@
       "tom_esperado": {
         "estilo": "acusatorio_direto_voz_hernandes",
         "tracos": [
-          "fala direta ('o primeiro nome que eu quero te apresentar é Laura Carvalho')",
+          "fala direta ao espectador, com Laura Carvalho apresentada pelo nome antes do vínculo",
           "uso incisivo de números e registros da SEC",
           "precisão temporal obrigatória sem suavizar a tese"
         ]
