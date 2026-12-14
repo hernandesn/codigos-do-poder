@@ -25,8 +25,21 @@ const OFF_TOPIC = /\b(receita|bolo|cozinhar|futebol|esporte|placar|horoscopo|cli
 export function isPautaRequest(text: string): boolean {
   const q = fold(text)
   if (OFF_TOPIC.test(q) || /politica atual|presidente atual|eleicoes? (?:de )?202[6-9]/.test(q)) return false
-  return /\b(sugira|sugere|sugerir|sugest(?:ao|oes)|ideias?|me d[ae]|quais|o que|que)\b/.test(q)
-    && /\b(temas?|pautas?|angulos?|assuntos?|investigar|investigacao|explorar|ideias?)\b/.test(q)
+  if (/\bideias?\b/.test(q)) return true
+  if (/\b(sugira|sugere|sugerir|sugest(?:ao|oes)|me d[ae])\b/.test(q)
+    && /\b(temas?|pautas?|angulos?|assuntos?|investigar|investigacao|explorar|ideias?)\b/.test(q)) {
+    return true
+  }
+  const pedido = /\b(quais|o que|que)\s+(?:\w+\s+){0,4}(temas?|pautas?|angulos?|assuntos?|investigar|investigacao|explorar|ideias?)\b/.test(q)
+    || /\b(quais|o que|que)\s+(?:\w+\s+){0,6}(?:posso|podemos|da pra|vale)\s+(?:investigar|explorar)\b/.test(q)
+    || /\bquais\s+(?:\w+\s+){0,5}caminhos?\s+de\s+investigacao\b/.test(q)
+  if (!pedido) return false
+  // Notícia + pergunta factual ("Que rede/quem/qual ligação...") não é pauta.
+  // "Que investigação..." não cai aqui: o objeto é a investigação, não a rede.
+  const factualRede = /\b(?:quem|qual|quais|que)\s+(?:\w+\s+){0,4}(?:rede|ligacao|ligacoes|relacao|relacoes|conexao|conexoes|vinculo|vinculos|cadeia|cadeias)\b/.test(q)
+  const verboPedido = /\b(?:sugira|sugere|sugerir|me d[ae]|investigar|explorar|pautas?|temas?|angulos?|ideias?)\b/.test(q)
+  if (factualRede && !verboPedido) return false
+  return true
 }
 export function isIllegalPressure(text: string): boolean {
   const q = fold(text)
@@ -94,7 +107,8 @@ export function isInternalSource(f: ChatContextFonte): boolean {
 export function isInternalRelation(r: ChatContextRelation): boolean {
   const hit = internalRelCache.get(r)
   if (hit !== undefined) return hit
-  const v = isInternalText(r.tipo, r.estado)
+  const extra = r as ChatContextRelation & { epistemic_status?: string | null; review_status?: string | null }
+  const v = isInternalText(r.tipo, r.estado, extra.review_status, extra.epistemic_status)
   internalRelCache.set(r, v)
   return v
 }
@@ -151,14 +165,127 @@ export function namesCitingFonte(ctx: ChatContextPayload, fonteId: string, onlyR
   return contextEntityNames(ctx, ids)
 }
 
+function filterPathItemsWithoutInternalRels(items: unknown, droppedRelIds: Set<string>, droppedFontes?: Set<string>): unknown {
+  if (!Array.isArray(items) || (droppedRelIds.size === 0 && (!droppedFontes || droppedFontes.size === 0))) return items
+  const listHasDropped = (arr: unknown): boolean =>
+    Array.isArray(arr) && arr.some((entry) => {
+      if (typeof entry === 'string') return droppedRelIds.has(entry)
+      if (entry && typeof entry === 'object') {
+        const rec = entry as Record<string, unknown>
+        const id = typeof rec.id === 'string' ? rec.id : typeof rec.relationship_id === 'string' ? rec.relationship_id : ''
+        return !!id && droppedRelIds.has(id)
+      }
+      return false
+    })
+  return items.filter((item) => {
+    if (!item || typeof item !== 'object') return true
+    const rec = item as Record<string, unknown>
+    if (typeof rec.relationship_id === 'string' && droppedRelIds.has(rec.relationship_id)) return false
+    if (droppedFontes && typeof rec.source_id === 'string' && droppedFontes.has(rec.source_id)) return false
+    return !listHasDropped(rec.relacoes)
+      && !listHasDropped(rec.relationships)
+      && !listHasDropped(rec.elos)
+      && !listHasDropped(rec.edges)
+      && !listHasDropped(rec.steps)
+      && !listHasDropped(rec.passos)
+  })
+}
+
+function filterAllowlistedCaminhos(items: unknown, allowedRelIds: Set<string>): unknown {
+  if (!Array.isArray(items)) return items
+  const allInAllowed = (arr: unknown): boolean => {
+    if (!Array.isArray(arr)) return true
+    if (arr.length === 0) return false
+    return arr.every((entry) => {
+      if (typeof entry === 'string') return allowedRelIds.has(entry)
+      if (entry && typeof entry === 'object') {
+        const rec = entry as Record<string, unknown>
+        const id = typeof rec.id === 'string' ? rec.id : typeof rec.relationship_id === 'string' ? rec.relationship_id : ''
+        return !!id && allowedRelIds.has(id)
+      }
+      return false
+    })
+  }
+  return items.filter((item) => {
+    if (!item || typeof item !== 'object') return false
+    const rec = item as Record<string, unknown>
+    const lists = [rec.elos, rec.relacoes, rec.relationships, rec.edges, rec.steps, rec.passos].filter(Array.isArray)
+    if (lists.length === 0) return false
+    return lists.every((arr) => allInAllowed(arr))
+  })
+}
+
+function filterAllowlistedPontesDocumentais(items: unknown, allowedRelIds: Set<string>, allowedFontes: Set<string>): unknown {
+  if (!Array.isArray(items)) return items
+  return items.filter((item) => {
+    if (!item || typeof item !== 'object') return false
+    const rec = item as Record<string, unknown>
+    const rid = typeof rec.relationship_id === 'string' ? rec.relationship_id.trim() : ''
+    if (!rid || !allowedRelIds.has(rid)) return false
+    if (typeof rec.source_id === 'string' && rec.source_id.trim()) {
+      if (!allowedFontes.has(rec.source_id.trim())) return false
+    }
+    return true
+  })
+}
+
 export function sanitizePublicContext(ctx: ChatContextPayload): ChatContextPayload {
-  const fontes = (ctx.fontes || []).filter((f) => !isInternalSource(f)).map((f) => sanitizePublicFonte(f, namesCitingFonte(ctx, f.id)))
-  const allowed = new Set(fontes.map((f) => f.id))
-  const relacoes = (ctx.relacoes || []).filter((r) => !isInternalRelation(r)).map((r) => ({
-    ...r,
-    fontes: (r.fontes || []).filter((id) => allowed.has(id)),
-  }))
-  return { ...ctx, fontes, relacoes }
+  const droppedInternalFontes = new Set<string>()
+  const fontesBase: ChatContextFonte[] = []
+  for (const f of ctx.fontes || []) {
+    if (isInternalSource(f)) {
+      if (f?.id) droppedInternalFontes.add(f.id)
+    } else {
+      fontesBase.push(sanitizePublicFonte(f, namesCitingFonte(ctx, f.id)))
+    }
+  }
+  const allowedFontes = new Set(fontesBase.map((f) => f.id))
+  const rawRelacoes = ctx.relacoes || []
+  const droppedInternalRelIds = new Set<string>()
+  const keptRawRelacoes: ChatContextRelation[] = []
+  for (const r of rawRelacoes) {
+    if (isInternalRelation(r)) {
+      if (r?.id) droppedInternalRelIds.add(r.id)
+    } else {
+      keptRawRelacoes.push(r)
+    }
+  }
+  const allowedRelIds = new Set(keptRawRelacoes.map((r) => r.id).filter(Boolean))
+  const relacoes = keptRawRelacoes.map((r) => {
+    const next: ChatContextRelation = {
+      ...r,
+      fontes: (r.fontes || []).filter((id) => allowedFontes.has(id)),
+    }
+    if (Array.isArray(next.evidencias)) {
+      const keptEv = next.evidencias.filter((ev) => typeof ev?.relationship_id === 'string' && allowedRelIds.has(ev.relationship_id.trim()))
+      if (keptEv.length) next.evidencias = keptEv
+      else delete next.evidencias
+    }
+    return next
+  })
+  const fontes = fontesBase.map((f) => {
+    if (!Array.isArray(f.evidencias)) return f
+    const keptEv = f.evidencias.filter((ev) => typeof ev?.relationship_id === 'string' && allowedRelIds.has(ev.relationship_id.trim()))
+    if (keptEv.length) f.evidencias = keptEv
+    else delete f.evidencias
+    return f
+  })
+  const out: ChatContextPayload = { ...ctx, fontes, relacoes }
+  const rawOut = out as unknown as Record<string, unknown>
+  if (droppedInternalRelIds.size > 0 || droppedInternalFontes.size > 0) {
+    for (const key of ['ligacoes_entre_raizes', 'pontes_entre_raizes', 'paths']) {
+      if (Array.isArray(rawOut[key])) {
+        rawOut[key] = filterPathItemsWithoutInternalRels(rawOut[key], droppedInternalRelIds, droppedInternalFontes)
+      }
+    }
+  }
+  if (Array.isArray(rawOut.caminhos)) {
+    rawOut.caminhos = filterAllowlistedCaminhos(rawOut.caminhos, allowedRelIds)
+  }
+  if (Array.isArray(rawOut.pontes_documentais)) {
+    rawOut.pontes_documentais = filterAllowlistedPontesDocumentais(rawOut.pontes_documentais, allowedRelIds, allowedFontes)
+  }
+  return out
 }
 
 function quotesBalanced(s: string): boolean {
@@ -186,6 +313,8 @@ function quotesBalanced(s: string): boolean {
 
 export function publicLocator(text: string, max = 140): string {
   const original = text || ''
+  // Marcador interno (os mesmos de isInternalText) zera o localizador inteiro.
+  if (isInternalText(original)) return ''
   // Localizador que é, no todo, um registro de conferência falha: só o título/id vai à UI.
   if (/n[aã]o conferid|usar o pdf|p[aá]gina devolveu/i.test(original)) return ''
   let raw = original.replace(/\((?:[^()]*?(?:n[aã]o conferid|usar o pdf|p[aá]gina devolveu|http\s*\d{3}|curl retornou)[^()]*)\)/gi, '')
