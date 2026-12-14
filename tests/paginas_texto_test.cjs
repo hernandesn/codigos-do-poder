@@ -196,6 +196,15 @@ test('/metodo/ usa os números da base mesclada e o histórico cita ligações r
   assert.match(metodo, /866 delas trazem o período/);
   assert.match(metodo, /12 ligações em estado anunciado/);
   assert.match(metodo, /7 em rascunho/);
+  const etiquetas = metodo.slice(metodo.indexOf('Etiquetas que o site usa hoje'), metodo.indexOf('<h2>Limites</h2>'));
+  assert.match(etiquetas, /confiança alta/);
+  assert.match(etiquetas, /confiança média/);
+  assert.match(etiquetas, /confiança baixa/);
+  assert.match(etiquetas, /Pista não corroborada/);
+  assert.match(etiquetas, /O traço é a confiança\. O estado é a etiqueta\./);
+  assert.match(etiquetas, /pontilhado ainda agrupa confiança baixa e estado anunciado ou rascunho/);
+  assert.equal(etiquetas.includes('está planejada'), false);
+  assert.equal(etiquetas.includes('Não há data'), false);
   const hist = metodo.slice(metodo.indexOf('Histórico de correções'));
   for (const id of ['SL01', 'SL03', 'SL04', 'SL14', 'SL15', 'PR4-E015', 'PR2-E009']) {
     assert.equal(ligacao.has(id), true, id);
