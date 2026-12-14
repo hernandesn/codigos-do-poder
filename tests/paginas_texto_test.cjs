@@ -179,6 +179,15 @@ test('/metodo/ usa os números da base mesclada e o histórico cita ligações r
   const baixaUma = base.conexoes.filter(e => e.confianca === 'baixa' && Array.isArray(e.fontes) && e.fontes.length === 1);
   assert.equal(baixaUma.length, 13);
   assert.match(metodo, /13 das 17 de confiança baixa/);
+  assert.match(metodo, /rótulo «fonte única»/);
+  assert.match(metodo, /tooltip da linha/);
+  assert.match(metodo, /ficha da ligação/);
+  assert.match(metodo, /cartão da ligação/);
+  assert.match(metodo, /lista de ligações do tema/);
+  assert.match(metodo, /confiança baixa · fonte única/);
+  assert.match(metodo, /não aparece no mapa-múndi/);
+  assert.match(metodo, /nem no canvas do grafo/);
+  assert.equal(metodo.includes('marcação visível dessas ligações ainda não existe'), false);
   const idsFonte = new Set(base.fontes.map(f => f.id));
   for (const e of base.conexoes) {
     assert.ok(Array.isArray(e.fontes) && e.fontes.length >= 1, e.id);
