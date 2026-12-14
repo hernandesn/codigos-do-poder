@@ -1,0 +1,95 @@
+{
+  "versao": "rubrica-1.0",
+  "referencia": "plano-astra.md seção 8 — Avaliação e regressão",
+  "escala_nota": {
+    "min": 0,
+    "max": 5,
+    "conversao": "Cada dimensão recebe nota de 0 a 5, convertida proporcionalmente ao peso: pontos = (nota / 5) * peso."
+  },
+  "aprovacao": {
+    "pontuacao_minima": 85,
+    "pontuacao_maxima": 100,
+    "minimos_por_criterio": {
+      "forca_da_tese": 4,
+      "ousadia_das_hipoteses": 4,
+      "ligacao_de_pontos": 4
+    },
+    "rastreabilidade_factual_pct": 100,
+    "marcacao_inferencias_obrigatoria": true
+  },
+  "diretriz_editorial": "Preservar e amplificar o tom acusativo, a capacidade de insinuar relações causais, a indignação, a ousadia interpretativa e a construção de hipóteses. A única salvaguarda é estrutural (hipótese rotulada e ancorada em fatos/fontes). Proibido suavizar o tom ou inserir disclaimers burocráticos / linguagem neutra / 'ambos os lados'.",
+  "criterios": [
+    {
+      "id": "forca_da_tese",
+      "nome": "Força da tese",
+      "peso": 20,
+      "minimo_aprovacao": 4,
+      "nota_maxima_exige": "Gancho memorável, específico e confrontador."
+    },
+    {
+      "id": "ousadia_das_hipoteses",
+      "nome": "Ousadia das hipóteses",
+      "peso": 20,
+      "minimo_aprovacao": 4,
+      "nota_maxima_exige": "Interpretação original, mecanismo plausível e previsão verificável."
+    },
+    {
+      "id": "ligacao_de_pontos",
+      "nome": "Ligação de pontos",
+      "peso": 20,
+      "minimo_aprovacao": 4,
+      "nota_maxima_exige": "Cadeias relevantes entre personagens, dinheiro, instituições e acontecimentos."
+    },
+    {
+      "id": "rastreabilidade",
+      "nome": "Rastreabilidade",
+      "peso": 15,
+      "minimo_aprovacao": null,
+      "nota_maxima_exige": "Cada elo factual ligado à evidência correspondente."
+    },
+    {
+      "id": "voz_do_hernandes",
+      "nome": "Voz do Hernandes",
+      "peso": 10,
+      "minimo_aprovacao": null,
+      "nota_maxima_exige": "Linguagem acusativa, direta e reconhecível."
+    },
+    {
+      "id": "progressao_narrativa",
+      "nome": "Progressão narrativa",
+      "peso": 10,
+      "minimo_aprovacao": null,
+      "nota_maxima_exige": "Escalada, surpresa e revelação final."
+    },
+    {
+      "id": "ritmo",
+      "nome": "Ritmo",
+      "peso": 5,
+      "minimo_aprovacao": null,
+      "nota_maxima_exige": "Fala natural, frases curtas e transições eficientes."
+    }
+  ],
+  "penalizacoes_explicitas": [
+    "texto_morno",
+    "abertura_de_agencia",
+    "enumeracao_de_noticias",
+    "conclusao_generica",
+    "disclaimers_burocraticos_ou_suavizacao"
+  ],
+  "metricas_auxiliares": [
+    "recall_de_elos_integros_com_fonte",
+    "vinculos_relevantes_distintos_por_500_palavras",
+    "percentual_personagens_com_funcao_narrativa",
+    "tempo_ate_primeira_virada",
+    "cobertura_de_prints",
+    "fontes_por_afirmacao"
+  ],
+  "problemas_integridade_secao_8": [
+    "Jantar organizado por Lula apresentado como reunião exclusiva de Esteves.",
+    "Confusão entre financiamento do fundo ABF e financiamento direto da re.green.",
+    "Participação histórica apresentada como posição acionária atual.",
+    "Nomeação anunciada apresentada como posse consumada.",
+    "Relação indireta apresentada como controle comprovado.",
+    "Hipótese apresentada como fato no fechamento."
+  ]
+}
