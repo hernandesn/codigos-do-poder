@@ -77,7 +77,11 @@ test('método: a legenda única existe e o pontilhado do mapa-múndi continua ag
   assert.match(etiquetas, /<td>17<\/td>/);
   assert.match(metodo, /1\.812 das 2\.744/);
   assert.match(metodo, /13 das 17/);
-  assert.match(metodo, /marcação visível dessas ligações ainda não existe/);
+  assert.match(metodo, /rótulo «fonte única»/);
+  assert.match(metodo, /tooltip da linha, na ficha da ligação, no cartão da ligação e na lista de ligações do tema/);
+  assert.match(metodo, /não aparece no mapa-múndi/);
+  assert.match(metodo, /nem no canvas do grafo/);
+  assert.equal(metodo.includes('marcação visível dessas ligações ainda não existe'), false);
 });
 
 test('JSON de dados e a derivação do mapa-múndi não mudaram', () => {
