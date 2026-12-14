@@ -4,7 +4,7 @@ Suíte 100% offline (Node >= 22 + PGlite WASM) para medir o recall de recuperaç
 
 ## Estrutura
 
-- `golden/transcricoes/` — transcrições `.txt` e `PLANO_DE_EDICAO.md` dos 3 vídeos de referência (`cabeca-moraes`, `moraes-soros`, `soros-terras`).
+- Transcrições e planos de edição dos 3 vídeos de referência são **privados** e ficam FORA do repositório; os testes os leem de `NARRATIVA_GOLDEN_PRIVADO` (padrão: pasta privada no box) e seguem só com `golden_v1.json` (resumo estruturado, sem texto literal) quando ela não existe.
 - `golden/golden_v1.json` — padrão-ouro versionado (`golden-1.0`) com 10 casos (nomes explícitos, texto livre, notícia sem IDs e integridade documental da seção 8), cobrindo todos os 12 elos obrigatórios + `SOE04` + fonte `SB-F05`. Nenhuma pergunta contém IDs.
 - `golden/rubrica.json` — rubrica editorial da seção 8 do plano (pesos somando 100, aprovação >= 85/100, mínimos >= 4/5 em tese, ousadia e ligação de pontos; diretriz de não suavização).
 - `benchmark_recall.mjs` — harness plugável de 3 estágios:
