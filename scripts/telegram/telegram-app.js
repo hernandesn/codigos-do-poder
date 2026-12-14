@@ -88,7 +88,7 @@
     return { response, result };
   }
   function failed(response, result) {
-    const messages = { sem_creditos: 'Seus créditos acabaram.', orcamento_esgotado: 'Chat temporariamente indisponível.', fora_da_base: 'Não encontrei isso na base do atlas.', rate_limit: 'Muitas perguntas seguidas. Aguarde um minuto.', sem_vinculo: 'Vincule sua conta e reabra o mini app pelo bot.', replay: 'Esta abertura já foi usada. Feche e abra novamente pelo bot.', sem_login: 'Sua sessão expirou. Feche e abra novamente pelo bot.' };
+    const messages = { sem_creditos: 'As 20 perguntas grátis de hoje acabaram. Volte amanhã.', orcamento_esgotado: 'Chat temporariamente indisponível.', fora_da_base: 'Não encontrei isso na base do atlas.', rate_limit: 'Muitas perguntas seguidas. Aguarde um minuto.', sem_vinculo: 'Vincule sua conta e reabra o mini app pelo bot.', replay: 'Esta abertura já foi usada. Feche e abra novamente pelo bot.', sem_login: 'Sua sessão expirou. Feche e abra novamente pelo bot.' };
     status(messages[result.code] || result.message || 'Não foi possível concluir a pergunta.', true);
     if (result.code === 'sem_vinculo') { $('link-panel').hidden = false; $('chat-section').hidden = true; }
     if (response.status === 401) { proof = ''; $('send').disabled = true; }
@@ -115,7 +115,7 @@
       const p = document.createElement('p'), detail = (final.fontes_detalhe || {})[source];
       p.className = 'sources'; p.textContent = '[' + source + '] ' + (detail ? detail.titulo + (detail.localizador ? ' · ' + detail.localizador : '') : source); node.append(p);
     }
-    $('quota').textContent = 'Cota grátis restante: ' + final.gratis_restantes + '. Saldo pago: ' + final.saldo_pago + '.';
+    $('quota').textContent = 'Cota grátis restante: ' + final.gratis_restantes + '.';
   }
   try {
     const { response, result } = await request('session');
