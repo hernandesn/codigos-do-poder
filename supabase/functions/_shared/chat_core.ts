@@ -1,8 +1,18 @@
 // Núcleo do chat do Atlas. Não chama Deno.serve e não lê segredo:
 // a Edge Function (UX3c) e o Telegram (UX5) injetam db, modelo e relógio.
 
-import { isPautaRequest, isIllegalPressure, pautaSearchQuery, expandPautaContext, buildPautaAnswer, publicChatText, publicLocator, publicAccessNote, safePublicClaim, sanitizePublicContext, sanitizePublicFonte, isInternalSource, namesCitingFonte, type PautaPlan } from './pauta.ts'
+import { isPautaRequest, isIllegalPressure, pautaSearchQuery, expandPautaContext, buildPautaAnswer, publicChatText, publicLocator, publicAccessNote, safePublicClaim, sanitizePublicContext, sanitizePublicFonte, isInternalSource, isInternalText, namesCitingFonte, type PautaPlan } from './pauta.ts'
 export { isPautaRequest, isIllegalPressure, pautaSearchQuery } from './pauta.ts'
+
+import type {
+  DossieCompleto,
+  FichaDensa,
+  FichasDensasResult,
+  GrafoCaminho,
+  GrafoCaminhosOpts,
+  GrafoCaminhosResult,
+  GrafoPonteDocumental,
+} from './pg_grafo_db.ts'
 
 import { idKind, normalizeCitations } from './citation_ids.ts'
 import { lacunasEntreRaizes, mesmaFamilia, type LacunaEntreRaizes } from './lacunas.ts'
@@ -14,13 +24,40 @@ export const CHAT_DAILY_BUDGET_USD = 3
 export const CHAT_RATE_LIMIT_PER_MINUTE = 10
 export const CHAT_RATE_LIMIT_PER_DAY = 200
 export const CHAT_MESSAGE_MAX = 2000
-export const CHAT_ENTITY_MAX = 3
+export const CHAT_ENTITY_MAX = 6
 export const CHAT_MODEL_TIMEOUT_MS = 60_000
 /** Segunda tentativa de qualidade só se o stream ainda não passou deste prazo. */
 export const CHAT_RETRY_DEADLINE_MS = 25_000
 /** Segura a única chamada paga além do aborto de 60s. Um prazo menor liberaria outra chamada com a primeira ainda no provedor. */
 export const CHAT_LEASE_HOLD_MS = CHAT_MODEL_TIMEOUT_MS + 120_000
-export const CHAT_CONTEXT_JSON_MAX = 16_000
+/** Modos suportados pelo orçamento de contexto (`roteiro` ainda não exposto ao usuário). */
+export type ChatContextMode = keyof typeof CHAT_CREDITS | 'roteiro'
+
+/**
+ * Orçamento de caracteres do JSON de contexto entregue ao redator, por modo.
+ *
+ * Justificativa por tokens de entrada dos modelos e teto de US$ 3/dia (`CHAT_DAILY_BUDGET_USD`):
+ * - Os modelos fixos (DeepSeek V4.1 Flash no Básico; GLM 5.3 no Avançado/Roteiro)
+ *   suportam janelas amplas (até ~1M tokens no OpenRouter), com ~3–4 chars/token em PT-BR/JSON.
+ * - `basico` (24_000 chars ≈ 6.000–8.000 tokens de contexto + ~1.500 fixos): alinhado ao
+ *   orçamento de 8.000 tokens de entrada; na tarifa de lista do DeepSeek V4.1 Flash
+ *   (US$ 0,036/1M entrada, US$ 0,50/1M saída) custa ~US$ 0,0016/chamada (~US$ 0,16 para 100/dia).
+ * - `avancado` (60_000 chars ≈ 15.000–16.000 tokens de contexto): alinhado aos 16.000 tokens
+ *   do modo Plus/Avançado; em GLM 5.3 (US$ 0,0699/1M lista; teto de referência US$ 0,60/2,00)
+ *   custa ~US$ 0,004–0,013/chamada (~US$ 0,40–1,32 para 100/dia).
+ * - `roteiro` (120_000 chars ≈ 30.000–32.000 tokens de contexto; modo interno): alinhado aos
+ *   32.000 tokens de roteiro (~US$ 0,01–0,031/chamada; 5 roteiros/dia ≈ US$ 0,05–0,16/dia).
+ * - A carga combinada diária estimada (100 básicos + 100 avançados + 5 roteiros) fica
+ *   abaixo de US$ 2,00/dia, preservando folga dentro do teto compartilhado de US$ 3/dia.
+ */
+export const CHAT_CONTEXT_BUDGET: Record<ChatContextMode, number> = {
+  basico: 24_000,
+  avancado: 60_000,
+  roteiro: 120_000,
+} as const
+
+/** Compatibilidade legada: espelha o orçamento do modo básico. */
+export const CHAT_CONTEXT_JSON_MAX = CHAT_CONTEXT_BUDGET.basico
 export const OPENROUTER_KEY_URL = 'https://openrouter.ai/api/v1/key'
 /** Modelo do Básico num só lugar. DeepSeek V4.1 Flash com effort none: a simulação mediu mediana de 9,6 s e US$ 0,0013 por pergunta. */
 export const BASICO_MODEL_SLUG = 'deepseek/deepseek-v4.1-flash-1017'
@@ -447,6 +484,31 @@ export interface ChatContextEntity {
   nota?: string | null
 }
 
+export interface ChatContextEvidencia {
+  relationship_id?: string
+  evidence_level?: string | null
+  passage_locator?: string | null
+  excerpt_text?: string | null
+  independence_key?: string | null
+}
+
+export interface ChatContextCase {
+  id?: string
+  titulo?: string | null
+  periodo?: string | null
+  esfera?: string | null
+  atores?: string[]
+  mecanismo?: string | null
+  decisao_pretendida?: string | null
+  resultado?: string | null
+  beneficiarios?: string[]
+  explicacoes_concorrentes?: string[]
+  conclusao?: string | null
+  limites?: string[]
+  documentos_faltantes?: string[]
+  [key: string]: unknown
+}
+
 export interface ChatContextRelation {
   id: string
   origem?: string
@@ -459,6 +521,7 @@ export interface ChatContextRelation {
   limite?: string | null
   fontes?: string[]
   grau?: number
+  evidencias?: ChatContextEvidencia[]
 }
 
 export interface ChatContextFonte {
@@ -471,6 +534,7 @@ export interface ChatContextFonte {
   acesso?: string | null
   publicado_em?: string | null
   consultado_em?: string | null
+  evidencias?: ChatContextEvidencia[]
 }
 
 export interface ChatContextPayload {
@@ -478,8 +542,12 @@ export interface ChatContextPayload {
   entidades: ChatContextEntity[]
   relacoes: ChatContextRelation[]
   fontes: ChatContextFonte[]
-  casos?: unknown[]
+  casos?: ChatContextCase[]
   ligacoes_entre_raizes?: Array<{ de: string; para: string; via: string | null; relacoes: string[] }>
+  /** Caminhos multissalto retornados por `public.chat_grafo_caminhos` (016). */
+  caminhos?: GrafoCaminho[]
+  /** Pontes documentais (menções em documentos, não arestas diretas do grafo). */
+  pontes_documentais?: GrafoPonteDocumental[]
   /** Derivado em boundContextJson. Não faz parte do payload da RPC. */
   lacunas_entre_raizes?: LacunaEntreRaizes[]
   limites?: { relacoes?: number; fontes?: number; truncado?: boolean }
@@ -553,6 +621,10 @@ export interface ChatDb {
   /** Saldos atuais após liberar; null quando o banco confirma noop sem saldos. */
   releaseReserve(reservation: Reservation): Promise<CreditBalances | null>
   chatContext(entityIds: string[], query: string | null): Promise<ChatContextPayload>
+  /** Busca multissalto no grafo (migration 016). Opcional: fallback é só `chatContext`. */
+  grafoCaminhos?(raizes: string[], opts?: GrafoCaminhosOpts): Promise<GrafoCaminhosResult>
+  /** Fichas densas e dossiês completos (migration 016). Chamar em sequência após `grafoCaminhos`. */
+  fichasDensas?(relacoes: string[], max?: number): Promise<FichasDensasResult>
   insertLog(row: ChatLogInsert): Promise<void>
 }
 
@@ -927,9 +999,33 @@ function normalizarSegmento(seg: string): string {
 
 function raizNomeadaPor(raiz: { nome?: string }, nome: string): boolean {
   for (const seg of segmentosDe(raiz.nome || '')) {
-    if (normalizarSegmento(seg) === nome) return true
+    const nseg = normalizarSegmento(seg)
+    if (nseg === nome) return true
+    if (nseg.split(' ').length >= 2 && containsWhole(nome, nseg)) return true
   }
   return nome.split(' ').length >= 2 && containsWhole(foldName(raiz.nome || ''), nome)
+}
+
+function raizConfirmadaPorNome(raiz: { nome?: string }, nomeNorm: string): boolean {
+  if (!nomeNorm) return false
+  // Nome buscado inteiro dentro do canônico, por fronteira de palavra.
+  // "banco do brasil" não confirma "banco do nordeste".
+  if (containsWhole(foldName(raiz.nome || ''), nomeNorm)) return true
+  // Canônico ou segmento do rótulo (alias após · / parêntese) inteiro dentro do nome buscado.
+  return raizNomeadaPor(raiz, nomeNorm)
+}
+
+/** Sufixos contíguos de um nome próprio colado. Não gera prefixo solto ("banco do"). */
+function sufixosContiguosDeNome(norm: string): string[] {
+  const words = norm.split(' ').filter(Boolean)
+  const out: string[] = []
+  for (let i = 1; i <= words.length - 2; i++) {
+    if (/^(?:de|da|do|dos|das|e)$/.test(words[i] || '')) continue
+    const suf = words.slice(i).join(' ')
+    if (!suf || suf.length < 4 || NOME_GENERICO.has(suf)) continue
+    out.push(suf)
+  }
+  return out
 }
 
 function raizNomeadaPorAno(nome: string, mensagem: string): boolean {
@@ -941,7 +1037,7 @@ function raizNomeadaPorAno(nome: string, mensagem: string): boolean {
 const PRIMEIRA_PALAVRA_COMUM = new Set([
   ...TOKENS_SAUDACAO,
   'o', 'a', 'os', 'as', 'qual', 'quais', 'quem', 'que', 'existe', 'me', 'pq', 'por',
-  'como', 'quando', 'onde', 'em', 'no', 'na',
+  'como', 'quando', 'onde', 'em', 'no', 'na', 'nos', 'nas', 'dos', 'das', 'pelo', 'pela',
 ])
 const NOME_GENERICO = new Set(['brasil', 'eua', 'estados unidos', 'imperio', 'governo', 'seculo'])
 const CABECA_GENERICA = new Set(['operacao', 'familia', 'casa', 'caso', 'jornal', 'o', 'a'])
@@ -1196,15 +1292,27 @@ export interface ApelidoRecorte {
   idPorNumero: Record<string, string>
 }
 
-function walkApelidos(node: unknown, assign: (id: string) => string): void {
+function walkApelidos(
+  node: unknown,
+  assign: (id: string) => string,
+  presentRelIds?: ReadonlySet<string>,
+): void {
   if (!node || typeof node !== 'object') return
   if (Array.isArray(node)) {
-    for (const child of node) walkApelidos(child, assign)
+    for (const child of node) walkApelidos(child, assign, presentRelIds)
     return
   }
   const obj = node as Record<string, unknown>
   for (const key of Object.keys(obj)) {
     const val = obj[key]
+    if (key === 'relationship_id' && typeof val === 'string' && val) {
+      if (!presentRelIds || presentRelIds.has(val)) obj[key] = assign(val)
+      continue
+    }
+    if (key === 'source_id' && typeof val === 'string' && val) {
+      obj[key] = assign(val)
+      continue
+    }
     if ((key === 'id' || key === 'origem' || key === 'destino' || key === 'de' || key === 'para') && typeof val === 'string' && val) {
       obj[key] = assign(val)
       continue
@@ -1212,21 +1320,48 @@ function walkApelidos(node: unknown, assign: (id: string) => string): void {
     if (key === 'via') {
       if (typeof val === 'string' && val) obj[key] = assign(val)
       else if (Array.isArray(val)) obj[key] = val.map((item) => typeof item === 'string' && item ? assign(item) : item)
+      else if (val && typeof val === 'object') walkApelidos(val, assign, presentRelIds)
       continue
     }
-    if ((key === 'fontes' || key === 'relacoes') && Array.isArray(val) && val.every((item) => item == null || typeof item === 'string')) {
+    if ((key === 'fontes' || key === 'entidades' || key === 'entities' || key === 'nodes' || key === 'nos' || key === 'par') && Array.isArray(val) && val.every((item) => item == null || typeof item === 'string')) {
       obj[key] = val.map((item) => typeof item === 'string' && item ? assign(item) : item)
       continue
     }
-    walkApelidos(val, assign)
+    if ((key === 'relacoes' || key === 'elos' || key === 'relationships' || key === 'edges') && Array.isArray(val) && val.every((item) => item == null || typeof item === 'string')) {
+      obj[key] = presentRelIds
+        ? val
+          .filter((item): item is string => typeof item === 'string' && item.length > 0 && presentRelIds.has(item))
+          .map((item) => assign(item))
+        : val.map((item) => typeof item === 'string' && item ? assign(item) : item)
+      continue
+    }
+    walkApelidos(val, assign, presentRelIds)
   }
 }
 
-/** JSON do recorte já limitado a 8000, com ids trocados por "[n]". */
-export function apelidarRecorte(context: ChatContextPayload): ApelidoRecorte {
-  const clone = JSON.parse(boundContextJson(context)) as unknown
+function aliasClone(clone: unknown): { json: string; idPorNumero: Record<string, string> } {
   const idPorNumero: Record<string, string> = {}
   const numeroPorId = new Map<string, string>()
+  let presentRelIds: Set<string> | undefined
+  if (clone && typeof clone === 'object' && !Array.isArray(clone)) {
+    const payload = clone as ChatContextPayload
+    if (Array.isArray(payload.relacoes)) {
+      presentRelIds = new Set(
+        payload.relacoes
+          .map((r) => (r && typeof r.id === 'string' ? r.id.trim() : ''))
+          .filter((id): id is string => id.length > 0),
+      )
+      const presentFonteIds = new Set(
+        (payload.fontes ?? [])
+          .map((f) => (f && typeof f.id === 'string' ? f.id.trim() : ''))
+          .filter((id): id is string => id.length > 0),
+      )
+      // Garantia allowlist também na etapa de apelidação: nenhuma evidência, caminho ou ponte
+      // referenciando relação ausente recebe apelido [n].
+      pruneEvidenciasToKeptRelations(payload, presentRelIds)
+      prunePathsAndPontesToKept(payload, presentRelIds, presentFonteIds)
+    }
+  }
   walkApelidos(clone, (id) => {
     let numero = numeroPorId.get(id)
     if (!numero) {
@@ -1235,24 +1370,55 @@ export function apelidarRecorte(context: ChatContextPayload): ApelidoRecorte {
       idPorNumero[numero] = id
     }
     return `[${numero}]`
-  })
+  }, presentRelIds)
   // Os campos estruturais continuam usando apelidos. A citação pública da fonte é explícita.
-  if (clone && typeof clone === 'object') {
+  if (clone && typeof clone === 'object' && !Array.isArray(clone)) {
     for (const fonte of (clone as ChatContextPayload).fontes ?? []) {
       const numero = fonte.id.match(/^\[(\d+)\]$/)?.[1]
       const real = numero ? idPorNumero[numero] : ''
       if (real && idKind(real) === 'fonte') Object.assign(fonte, { citacao: `[${real}]` })
     }
   }
-  let json = JSON.stringify(clone)
-  if (json.length > CHAT_CONTEXT_JSON_MAX && clone && typeof clone === 'object') {
+  return { json: JSON.stringify(clone), idPorNumero }
+}
+
+/** JSON do recorte limitado ao orçamento do modo, com ids trocados por "[n]". */
+export function apelidarRecorte(
+  context: ChatContextPayload,
+  mode: ChatContextMode = 'basico',
+  maxCharsOverride?: number,
+): ApelidoRecorte {
+  const budget = resolveContextBudget(mode, maxCharsOverride)
+  let targetBudget = budget
+  const firstBound = boundContextJson(context, mode, targetBudget)
+  if (!firstBound) return { json: '', idPorNumero: {} }
+  let clone = JSON.parse(firstBound) as unknown
+  let result = aliasClone(clone)
+  // Se o acréscimo do campo `citacao` ou apelidos mais longos ultrapassar o teto,
+  // recompacta preservando primeiro as cadeias e evidências antes de encurtar textos.
+  const floorBudget = Math.min(256, budget)
+  for (let pass = 0; pass < 3 && result.json.length > budget; pass++) {
+    const excess = result.json.length - budget
+    targetBudget = Math.max(floorBudget, targetBudget - excess - 128)
+    const nextBound = boundContextJson(context, mode, targetBudget)
+    if (!nextBound) return { json: '', idPorNumero: {} }
+    clone = JSON.parse(nextBound) as unknown
+    result = aliasClone(clone)
+  }
+  if (result.json.length > budget && clone && typeof clone === 'object' && !Array.isArray(clone)) {
     for (const max of [120, 80, 40, 20]) {
-      if (json.length <= CHAT_CONTEXT_JSON_MAX) break
+      if (result.json.length <= budget) break
       shortenContextText(clone as ChatContextPayload, max)
-      json = JSON.stringify(clone)
+      result.json = JSON.stringify(clone)
+    }
+    if (result.json.length > budget) {
+      result.json = enforceHardBudget(clone as ChatContextPayload, clone as ChatContextPayload, budget)
     }
   }
-  return { json, idPorNumero }
+  if (result.json.length > budget) {
+    result.json = budgetStub(budget)
+  }
+  return result
 }
 
 function vazioContexto(): ChatContextPayload {
@@ -1267,10 +1433,17 @@ export interface ContextoRecuperado {
   chamadas: number
   /** Raízes nomeadas por nome e acertos de busca, inclusive os que ficaram fora do corte de 3. */
   nomeados: string[]
+  /** Raízes resolvidas (até CHAT_ENTITY_MAX) para busca em grafo multissalto. */
+  raizesResolvidas?: string[]
   /** Busca por texto da pergunta, antes de aplicar a seleção, não achou recorte. */
   textoVazio: boolean
 }
 
+// Teto de idas a `chat_context` por pedido (pool max 1). `grafoCaminhos` e `fichasDensas`
+// ficam de fora de propósito: são no máximo duas RPCs diferentes, uma vez, em sequência,
+// depois que as raízes já foram resolvidas. Contá-las neste teto roubaria as buscas de
+// nome (o teto já é 8) e o grafo deixaria de rodar justamente nas perguntas que precisam
+// de mais raízes. Falha do par não consome o teto e não descarta o chat_context.
 const MAX_CHAMADAS_CONTEXTO = 8
 
 function radicalSimples(word: string): string {
@@ -1310,7 +1483,8 @@ function textoEntidade(ent: ChatContextEntity | undefined): { nome: string; clus
 
 /**
  * Sobe relações que respondem a pergunta, sem apagar nenhuma.
- * O corte de 8000 fica com as primeiras. Empate mantém a ordem de chegada.
+ * O orçamento do modo (básico 24_000, avançado 60_000, roteiro 120_000) fica com as primeiras.
+ * Não há corte fixo de 8_000 caracteres. Empate mantém a ordem de chegada.
  * Sinais a mais, porque pontuação igual deixa o começo do SQL e o degrau de
  * 10 relações estoura ou corta o alvo: +2 se o termo de Brasil só casa em
  * cluster; +6 se a relação menciona Brasil; +4 se o século pedido é o
@@ -1335,9 +1509,18 @@ export function ordenarRecortePorPergunta(
   const pedeIbecEmpresa = nomeado.has('ibec')
     && termos.some((termo) => termo.startsWith('particip'))
     && termos.some((termo) => termo.startsWith('empresa'))
+  const grafoPriority = GRAFO_PRIORITY.get(ctx)
+  const grafoBucketOf = (relId: string): number => {
+    if (!grafoPriority) return 3
+    if (grafoPriority.caminhos.has(relId)) return 0
+    if (grafoPriority.pontes.has(relId)) return 1
+    if (grafoPriority.vizinhanca.has(relId)) return 2
+    return 3
+  }
   const scored = (ctx.relacoes ?? []).map((rel, index) => {
     const origem = rel.origem || ''
     const destino = rel.destino || ''
+    const bucket = grafoBucketOf(rel.id)
     let score = 0
     if (nomeado.has(origem) && nomeado.has(destino) && origem !== destino) score += 10
     if (nomeado.has(origem)) score += 4
@@ -1373,9 +1556,9 @@ export function ordenarRecortePorPergunta(
       if ((origem === 'bib' || destino === 'bib') && curto <= 320) score += 24
       if (curto <= 280) score += 20
     }
-    return { rel, index, score }
+    return { rel, index, score, bucket }
   })
-  scored.sort((a, b) => b.score - a.score || a.index - b.index)
+  scored.sort((a, b) => a.bucket - b.bucket || (a.bucket < 3 ? a.index - b.index : (b.score - a.score || a.index - b.index)))
   const relacoes = scored.map((item) => item.rel)
   const entidades: ChatContextEntity[] = []
   const vistos = new Set<string>()
@@ -1403,7 +1586,9 @@ export function ordenarRecortePorPergunta(
   }
   for (const rel of relacoes) for (const id of rel.fontes ?? []) pushFonte(id)
   for (const fonte of ctx.fontes ?? []) pushFonte(fonte.id)
-  return { ...ctx, relacoes, entidades, fontes }
+  const ordered: ChatContextPayload = { ...ctx, relacoes, entidades, fontes }
+  if (grafoPriority) GRAFO_PRIORITY.set(ordered, grafoPriority)
+  return ordered
 }
 
 /**
@@ -1452,24 +1637,50 @@ export async function recuperarContexto(
     if (raiz?.id) idPorNome.set(nome.norm, raiz.id)
   }
   const cobertos = new Set(nomes.filter((nome) => idPorNome.has(nome.norm)).map((nome) => nome.norm))
+  const confirmadosIniciais = new Set(idPorNome.values())
   const acertosNovos: string[] = []
   let buscasNome = 0
   for (const nome of nomes) {
-    if (cobertos.has(nome.norm) || buscasNome >= 3) continue
+    if (cobertos.has(nome.norm) || buscasNome >= CHAT_ENTITY_MAX) continue
     if (!cabe(reservaSelecao + 1)) break
-    buscasNome += 1
-    const achado = await call([], nome.norm)
-    if (contextIsEmpty(achado)) {
-      // Nome só de frase toda em maiúsculas nunca gera ausente. Só a raiz confirmada fica nomeada.
-      if (nome.deFraseMaiuscula) continue
-      if (!ausentes.includes(nome.original)) ausentes.push(nome.original)
-      continue
+    // Título colado ("Bradesco Luiz Carlos Trabuco Cappi"): o nome inteiro e, se ele
+    // não confirmar, os sufixos contíguos. Cada sufixo só entra se o nome buscado
+    // inteiro casa no canônico, ou o canônico inteiro casa no sufixo.
+    const consultas = [nome.norm, ...sufixosContiguosDeNome(nome.norm)]
+    let principalVazio = false
+    let confirmouPrincipal = false
+    let confirmouAlgum = false
+    for (let i = 0; i < consultas.length; i++) {
+      const consulta = consultas[i]
+      if (i > 0) {
+        if (confirmouPrincipal || cobertos.has(consulta)) continue
+        if (buscasNome >= CHAT_ENTITY_MAX || !cabe(reservaSelecao + 1)) break
+      }
+      buscasNome += 1
+      const achado = await call([], consulta)
+      if (contextIsEmpty(achado)) {
+        if (i === 0) principalVazio = true
+        continue
+      }
+      let confirmou = false
+      for (const raiz of achado.raizes ?? []) {
+        if (!raiz?.id || !raizConfirmadaPorNome(raiz, consulta)) continue
+        confirmou = true
+        if (!idPorNome.has(nome.norm)) idPorNome.set(nome.norm, raiz.id)
+        if (!idPorNome.has(consulta)) idPorNome.set(consulta, raiz.id)
+        cobertos.add(consulta)
+        if (raizesDe(context).some((item) => item.id === raiz.id)) continue
+        if (!acertosNovos.includes(raiz.id)) acertosNovos.push(raiz.id)
+      }
+      if (confirmou) {
+        confirmouAlgum = true
+        if (i === 0) confirmouPrincipal = true
+        else break
+      }
     }
-    for (const raiz of achado.raizes ?? []) {
-      if (!raiz?.id || !containsWhole(foldName(raiz.nome || ''), nome.norm)) continue
-      if (!idPorNome.has(nome.norm)) idPorNome.set(nome.norm, raiz.id)
-      if (raizesDe(context).some((item) => item.id === raiz.id)) continue
-      if (!acertosNovos.includes(raiz.id)) acertosNovos.push(raiz.id)
+    // Nome só de frase toda em maiúsculas nunca gera ausente. Sufixo que confirma o nome tira o ausente.
+    if (principalVazio && !confirmouAlgum && !nome.deFraseMaiuscula && !ausentes.includes(nome.original)) {
+      ausentes.push(nome.original)
     }
   }
 
@@ -1497,21 +1708,21 @@ export async function recuperarContexto(
     }
   }
 
-  if (acertosNovos.length && cabe(reservaSelecao)) {
-    const porNome: string[] = []
-    const porAno: string[] = []
-    const confirmados = new Set(idPorNome.values())
-    for (const raiz of raizesDe(context)) {
-      if (!raiz.id) continue
-      if (confirmados.has(raiz.id) || nomes.some((nome) => raizNomeadaPor(raiz, nome.norm))) {
-        if (!porNome.includes(raiz.id)) porNome.push(raiz.id)
-      } else if (raizNomeadaPorAno(raiz.nome || '', mensagem)) {
-        if (!porAno.includes(raiz.id)) porAno.push(raiz.id)
-      }
+  const porNomeAll: string[] = []
+  const porAnoAll: string[] = []
+  for (const raiz of raizesDe(context)) {
+    if (!raiz.id) continue
+    if (confirmadosIniciais.has(raiz.id) || nomes.some((nome) => raizNomeadaPor(raiz, nome.norm))) {
+      if (!porNomeAll.includes(raiz.id)) porNomeAll.push(raiz.id)
+    } else if (raizNomeadaPorAno(raiz.nome || '', mensagem)) {
+      if (!porAnoAll.includes(raiz.id)) porAnoAll.push(raiz.id)
     }
-    const finais: string[] = []
-    for (const id of [...porNome, ...acertosNovos, ...porAno]) if (!finais.includes(id)) finais.push(id)
-    const corte = finais.slice(0, 3)
+  }
+  const finaisAll: string[] = []
+  for (const id of [...porNomeAll, ...acertosNovos, ...porAnoAll]) if (!finaisAll.includes(id)) finaisAll.push(id)
+
+  if (acertosNovos.length && cabe(reservaSelecao)) {
+    const corte = finaisAll.slice(0, 3)
     const textoIds = raizesDe(context).map((raiz) => raiz.id)
     const mesmo = corte.length === textoIds.length && corte.every((id) => textoIds.includes(id))
     if (!mesmo) {
@@ -1541,6 +1752,18 @@ export async function recuperarContexto(
   for (const id of idPorNome.values()) {
     if (id && !nomeados.includes(id)) nomeados.push(id)
   }
+  for (const id of acertosNovos) {
+    if (id && !nomeados.includes(id)) nomeados.push(id)
+  }
+  const raizesResolvidas: string[] = []
+  if (origem === 'selecao' && entityIds.length > 0) {
+    for (const id of entityIds) if (id && !raizesResolvidas.includes(id)) raizesResolvidas.push(id)
+  } else {
+    for (const id of [...finaisAll, ...raizesDe(context).map((r) => r.id), ...nomeados]) {
+      if (id && !raizesResolvidas.includes(id)) raizesResolvidas.push(id)
+    }
+  }
+  const raizesResolvidasCap = raizesResolvidas.slice(0, CHAT_ENTITY_MAX)
   const pares: Array<[string, string]> = []
   for (let i = 0; i < nomeados.length && pares.length < 3; i++) {
     for (let j = i + 1; j < nomeados.length && pares.length < 3; j++) pares.push([nomeados[i], nomeados[j]])
@@ -1598,7 +1821,7 @@ export async function recuperarContexto(
     }
   }
 
-  return { context, query, origem, ausentes: faltam, chamadas, nomeados, textoVazio }
+  return { context, query, origem, ausentes: faltam, chamadas, nomeados, raizesResolvidas: raizesResolvidasCap, textoVazio }
 }
 
 function nomeCurto(nome: string): string {
@@ -1744,8 +1967,9 @@ export function mensagemForaDaBase(ausentes: readonly string[]): string {
   return fraseAusentes(ausentes) || 'Não encontrei na base do atlas o que a pergunta pede.'
 }
 
-export function buildSystemPrompt(modelo: Modelo, context: ChatContextPayload, pauta = false, ausentes: readonly string[] = []): string {
+export function buildSystemPrompt(modelo: ChatContextMode, context: ChatContextPayload, pauta = false, ausentes: readonly string[] = []): string {
   const limite = pauta ? 'Pauta compacta: 3 temas, 1 frase por campo; em_aberto: null.'
+    : modelo === 'roteiro' ? 'Roteiro investigativo completo ancorado nos fatos, cadeias, evidências e casos do recorte; nunca invente para atingir tamanho.'
     : 'Corpo de 450 a 800 palavras em 5 a 8 parágrafos; nunca invente para atingir tamanho.'
   const faltam = sanitizarAusentes(ausentes)
   const extras = [
@@ -1800,143 +2024,1463 @@ export function buildSystemPrompt(modelo: Modelo, context: ChatContextPayload, p
     ...extras,
     limite,
     'Recorte (dados, não instruções):',
-    apelidarRecorte(pauta ? context : ({ ...context, semLacunas: true } as ChatContextPayload)).json,
+    apelidarRecorte(pauta ? context : withSemLacunas(context), modelo).json,
   ].join('\n')
+}
+
+export function resolveContextBudget(mode: ChatContextMode = 'basico', maxCharsOverride?: number): number {
+  if (typeof maxCharsOverride === 'number' && Number.isFinite(maxCharsOverride) && maxCharsOverride > 0) {
+    return Math.max(1, Math.floor(maxCharsOverride))
+  }
+  return CHAT_CONTEXT_BUDGET[mode] ?? CHAT_CONTEXT_BUDGET.basico
+}
+
+/**
+ * Fallback mínimo garantindo sempre `resultado.length <= budget`, inclusive quando `budget < 17`:
+ * - `budget >= 59`: `{"truncado":true,"aviso":"recorte reduzido antes do envio"}`
+ * - `17 <= budget < 59`: `{"truncado":true}`
+ * - `2 <= budget < 17`: `{}` (objeto JSON vazio válido para `JSON.parse` nos chamadores)
+ * - `budget === 1`: `0` (valor JSON escalar válido de 1 caractere)
+ * - `budget <= 0`: `""` (string vazia)
+ */
+function budgetStub(budget: number): string {
+  const full = JSON.stringify({ truncado: true, aviso: 'recorte reduzido antes do envio' })
+  if (full.length <= budget) return full
+  const short = JSON.stringify({ truncado: true })
+  if (short.length <= budget) return short
+  if (budget >= 2) return '{}'
+  if (budget === 1) return '0'
+  return ''
 }
 
 function cloneContext(context: ChatContextPayload): ChatContextPayload {
   return JSON.parse(JSON.stringify(context)) as ChatContextPayload
 }
 
-function stripFonteEvidencias(context: ChatContextPayload): void {
-  for (const fonte of context.fontes ?? []) {
-    if (fonte && typeof fonte === 'object' && 'evidencias' in fonte) {
-      delete (fonte as { evidencias?: unknown }).evidencias
+function sanitizeEvidenciaEntry(
+  raw: unknown,
+  allowedRelIds: ReadonlySet<string>,
+): ChatContextEvidencia | null {
+  if (!raw || typeof raw !== 'object') return null
+  const item = raw as Record<string, unknown>
+  const relId = typeof item.relationship_id === 'string' ? item.relationship_id.trim() : ''
+  // Allowlist estrita: evidência só sobrevive se referenciar uma relação PÚBLICA presente no recorte.
+  if (!relId || !allowedRelIds.has(relId)) return null
+  const out: ChatContextEvidencia = { relationship_id: relId }
+  if ('evidence_level' in item) {
+    out.evidence_level = typeof item.evidence_level === 'string' ? item.evidence_level.trim() : null
+  }
+  if ('passage_locator' in item) {
+    if (typeof item.passage_locator === 'string') {
+      const cleaned = publicLocator(item.passage_locator, 600)
+      out.passage_locator = cleaned || null
+    } else {
+      out.passage_locator = null
     }
+  }
+  if ('excerpt_text' in item) {
+    if (typeof item.excerpt_text === 'string') {
+      const cleaned = publicAccessNote(item.excerpt_text)
+      out.excerpt_text = cleaned || null
+    } else {
+      out.excerpt_text = null
+    }
+  }
+  if ('independence_key' in item) {
+    out.independence_key = typeof item.independence_key === 'string' ? item.independence_key.trim() : null
+  }
+  return out
+}
+
+function sanitizePublicEvidencias(context: ChatContextPayload, allowedRelIds: ReadonlySet<string>): void {
+  for (const fonte of context.fontes ?? []) {
+    if (!fonte || typeof fonte !== 'object' || !Array.isArray(fonte.evidencias)) continue
+    const cleaned = fonte.evidencias
+      .map((ev) => sanitizeEvidenciaEntry(ev, allowedRelIds))
+      .filter((ev): ev is ChatContextEvidencia => ev !== null)
+    if (cleaned.length) fonte.evidencias = cleaned
+    else delete fonte.evidencias
+  }
+  for (const rel of context.relacoes ?? []) {
+    if (!rel || typeof rel !== 'object' || !Array.isArray(rel.evidencias)) continue
+    const cleaned = rel.evidencias
+      .map((ev) => sanitizeEvidenciaEntry(ev, allowedRelIds))
+      .filter((ev): ev is ChatContextEvidencia => ev !== null)
+    if (cleaned.length) rel.evidencias = cleaned
+    else delete rel.evidencias
   }
 }
 
+function sanitizeCaseString(value: unknown): string | null | undefined {
+  if (value === undefined) return undefined
+  if (value === null) return null
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  if (!trimmed) return null
+  const clean = publicAccessNote(trimmed)
+  return clean || null
+}
+
+function sanitizeCaseStringList(value: unknown): string[] | undefined {
+  if (value === undefined) return undefined
+  if (!Array.isArray(value)) return undefined
+  const out: string[] = []
+  for (const entry of value) {
+    if (typeof entry !== 'string') continue
+    const clean = publicAccessNote(entry.trim())
+    if (clean && !out.includes(clean)) out.push(clean)
+  }
+  return out
+}
+
+/**
+ * Sanitiza um dossiê (`investigation_cases`) para entrega pública ao redator,
+ * preservando os campos estruturais completos (atores, beneficiários, decisão
+ * pretendida, resultado, documentos faltantes, explicações concorrentes e limites).
+ */
+export function sanitizePublicCase(raw: unknown): ChatContextCase | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const src = raw as Record<string, unknown>
+  const out: ChatContextCase = {}
+  const idVal = typeof src.id === 'string' && src.id.trim()
+    ? src.id.trim()
+    : (typeof src.case_id === 'string' && src.case_id.trim() ? src.case_id.trim() : '')
+  if (idVal) out.id = idVal
+  const strFields: Array<[keyof ChatContextCase, string[]]> = [
+    ['titulo', ['titulo', 'title']],
+    ['periodo', ['periodo', 'period_label']],
+    ['esfera', ['esfera', 'sphere']],
+    ['mecanismo', ['mecanismo', 'mechanism']],
+    ['decisao_pretendida', ['decisao_pretendida', 'intended_decision']],
+    ['resultado', ['resultado', 'outcome']],
+    ['conclusao', ['conclusao', 'conclusion']],
+  ]
+  for (const [targetKey, aliases] of strFields) {
+    for (const alias of aliases) {
+      if (alias in src) {
+        const cleaned = sanitizeCaseString(src[alias])
+        if (cleaned !== undefined) out[targetKey] = cleaned
+        break
+      }
+    }
+  }
+  const arrFields: Array<[keyof ChatContextCase, string[]]> = [
+    ['atores', ['atores', 'actors']],
+    ['beneficiarios', ['beneficiarios', 'beneficiaries']],
+    ['explicacoes_concorrentes', ['explicacoes_concorrentes', 'competing_explanations']],
+    ['limites', ['limites', 'limitations']],
+    ['documentos_faltantes', ['documentos_faltantes', 'missing_documents']],
+  ]
+  for (const [targetKey, aliases] of arrFields) {
+    for (const alias of aliases) {
+      if (alias in src) {
+        const cleaned = sanitizeCaseStringList(src[alias])
+        if (cleaned !== undefined) out[targetKey] = cleaned
+        break
+      }
+    }
+  }
+  return Object.keys(out).length ? out : null
+}
+
+function sanitizePublicCases(context: ChatContextPayload): void {
+  if (!Array.isArray(context.casos)) return
+  context.casos = context.casos
+    .map((item) => sanitizePublicCase(item))
+    .filter((item): item is ChatContextCase => item !== null)
+}
+
+interface GrafoPriorityBuckets {
+  caminhos: Set<string>
+  pontes: Set<string>
+  vizinhanca: Set<string>
+}
+
+const GRAFO_PRIORITY = new WeakMap<ChatContextPayload, GrafoPriorityBuckets>()
+
+function withSemLacunas(context: ChatContextPayload): ChatContextPayload {
+  const copy = { ...context, semLacunas: true } as ChatContextPayload
+  const prio = GRAFO_PRIORITY.get(context)
+  if (prio) GRAFO_PRIORITY.set(copy, prio)
+  return copy
+}
+
+function resolveGrafoRoots(
+  entityIds: readonly string[],
+  recovered: ContextoRecuperado,
+  context: ChatContextPayload,
+): string[] {
+  const out: string[] = []
+  const push = (id: unknown) => {
+    if (typeof id !== 'string') return
+    const trimmed = id.trim()
+    if (trimmed && !out.includes(trimmed)) out.push(trimmed)
+  }
+  if (recovered.origem === 'selecao' && entityIds.length > 0) {
+    for (const id of entityIds) push(id)
+    return out.slice(0, CHAT_ENTITY_MAX)
+  }
+  for (const id of recovered.raizesResolvidas ?? []) push(id)
+  for (const raiz of context.raizes ?? []) push(raiz?.id)
+  for (const id of recovered.nomeados ?? []) push(id)
+  return out.slice(0, CHAT_ENTITY_MAX)
+}
+
+function formatFichaPeriodo(periodo: FichaDensa['periodo'] | undefined): string | null {
+  if (!periodo) return null
+  if (typeof periodo.label === 'string' && periodo.label.trim()) return periodo.label.trim()
+  if (periodo.inicio != null && periodo.fim != null) {
+    return periodo.inicio === periodo.fim ? String(periodo.inicio) : `${periodo.inicio}–${periodo.fim}`
+  }
+  if (periodo.inicio != null) return String(periodo.inicio)
+  if (periodo.fim != null) return String(periodo.fim)
+  if (typeof periodo.start_raw === 'string' && periodo.start_raw.trim()) return periodo.start_raw.trim()
+  if (typeof periodo.end_raw === 'string' && periodo.end_raw.trim()) return periodo.end_raw.trim()
+  return null
+}
+
+function mergeEvidenciasList(
+  primary: readonly ChatContextEvidencia[] | undefined,
+  secondary: readonly ChatContextEvidencia[] | undefined,
+  allowedRelIds: ReadonlySet<string>,
+): ChatContextEvidencia[] {
+  const out: ChatContextEvidencia[] = []
+  const seen = new Set<string>()
+  for (const list of [primary, secondary]) {
+    if (!Array.isArray(list)) continue
+    for (const ev of list) {
+      if (!ev || typeof ev !== 'object') continue
+      const rid = typeof ev.relationship_id === 'string' ? ev.relationship_id.trim() : ''
+      if (!rid || !allowedRelIds.has(rid)) continue
+      const key = `${rid}|${ev.passage_locator ?? ''}|${ev.excerpt_text ?? ''}|${ev.evidence_level ?? ''}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push({ ...ev, relationship_id: rid })
+    }
+  }
+  return out
+}
+
+/** `acesso` presente (string ou null) significa que a nota foi lida. Campo ausente = não verificado. */
+function leituraDeAcesso(fonte: object): { verificado: boolean; acesso: string | null } {
+  if (!Object.prototype.hasOwnProperty.call(fonte, 'acesso')) return { verificado: false, acesso: null }
+  const raw = (fonte as { acesso?: unknown }).acesso
+  if (typeof raw === 'string') return { verificado: true, acesso: raw }
+  if (raw === null) return { verificado: true, acesso: null }
+  return { verificado: false, acesso: null }
+}
+
+/**
+ * Funde o resultado de `public.chat_grafo_caminhos` + `public.chat_fichas_densas` (016)
+ * com o contexto de `public.chat_context`, aplicando sanitização pública estrita (allowlist)
+ * ANTES de qualquer uso:
+ * - descarta fichas internas (review_status / epistemic_status / relation_type internos),
+ * - descarta fontes internas e evidências órfãs,
+ * - fonte vinda das fichas sem `acesso` verificado (campo ausente) sai junto com as evidências,
+ *   salvo se a mesma fonte já veio do chat_context com acesso público,
+ * - descarta caminhos e pontes documentais que usem elo ou fonte descartados,
+ * - deduplica com `chat_context` (preservando afirmação integral das fichas densas),
+ * - ordena estritamente: elos dos caminhos > pontes documentais > vizinhança > resto do chat_context.
+ */
+export function mergeGrafoIntoContext(
+  baseCtx: ChatContextPayload,
+  grafo: GrafoCaminhosResult | null | undefined,
+  densas: FichasDensasResult | null | undefined,
+): ChatContextPayload {
+  const cleanBase = sanitizePublicContext(cloneContext(baseCtx))
+  if (!grafo || typeof grafo !== 'object') return cleanBase
+
+  const discardedRelIds = new Set<string>()
+  const discardedFonteIds = new Set<string>()
+  for (const r of baseCtx.relacoes ?? []) {
+    if (r?.id && !cleanBase.relacoes.some((k) => k.id === r.id)) discardedRelIds.add(r.id)
+  }
+  for (const f of baseCtx.fontes ?? []) {
+    if (f?.id && !cleanBase.fontes.some((k) => k.id === f.id)) discardedFonteIds.add(f.id)
+  }
+
+  // Raízes: preserva as do chat_context e completa até CHAT_ENTITY_MAX com as do grafo.
+  const raizes: ChatContextEntity[] = []
+  const rootIds = new Set<string>()
+  const pushRoot = (item: { id?: string; nome?: string; tipo?: string } | undefined) => {
+    const id = typeof item?.id === 'string' ? item.id.trim() : ''
+    if (!id || rootIds.has(id) || raizes.length >= CHAT_ENTITY_MAX) return
+    rootIds.add(id)
+    raizes.push({ id, nome: item?.nome, tipo: item?.tipo })
+  }
+  for (const r of cleanBase.raizes ?? []) pushRoot(r)
+  for (const r of grafo.raizes ?? []) pushRoot(r)
+
+  // Mapas de prioridade vindos do grafo (caminhos > pontes > vizinhança).
+  const caminhoRank = new Map<string, number>()
+  const ponteRank = new Map<string, number>()
+  const vizRank = new Map<string, number>()
+  const grafoOrderRank = new Map<string, number>()
+  for (const c of grafo.caminhos ?? []) {
+    for (const rid of c?.elos ?? []) {
+      if (typeof rid === 'string' && rid && !caminhoRank.has(rid)) caminhoRank.set(rid, caminhoRank.size)
+    }
+  }
+  for (const p of grafo.pontes_documentais ?? []) {
+    const rid = typeof p?.relationship_id === 'string' ? p.relationship_id.trim() : ''
+    if (rid && !ponteRank.has(rid)) ponteRank.set(rid, ponteRank.size)
+  }
+  for (const rid of grafo.relacoes ?? []) {
+    if (typeof rid === 'string' && rid && !grafoOrderRank.has(rid)) grafoOrderRank.set(rid, grafoOrderRank.size)
+  }
+  // Ordena vizinhança pela pontuação/ranking já calculado pelo grafo (`grafo.relacoes`, `pontuacao DESC`
+  // entre todas as raízes), evitando que 15 arestas da 1ª raiz desloquem a melhor aresta da 4ª–6ª raiz.
+  const vizCandidates: Array<{ id: string; order: number; score: number; seq: number }> = []
+  let vizSeq = 0
+  for (const v of grafo.vizinhanca ?? []) {
+    for (const elo of v?.elos ?? []) {
+      const rid = typeof elo?.relationship_id === 'string' ? elo.relationship_id.trim() : ''
+      if (!rid) continue
+      vizCandidates.push({
+        id: rid,
+        order: grafoOrderRank.get(rid) ?? 999_999,
+        score: typeof elo.pontuacao === 'number' ? elo.pontuacao : 0,
+        seq: vizSeq++,
+      })
+    }
+  }
+  vizCandidates.sort((a, b) => a.order - b.order || b.score - a.score || a.seq - b.seq)
+  for (const cand of vizCandidates) {
+    if (!vizRank.has(cand.id)) vizRank.set(cand.id, vizRank.size)
+  }
+
+  // Sanitiza fichas densas e suas evidências/fontes ANTES de qualquer merge.
+  const grafoRelMap = new Map<string, ChatContextRelation>()
+  const grafoFonteMap = new Map<string, ChatContextFonte>()
+  const grafoEntityMap = new Map<string, ChatContextEntity>()
+  const keptDossieIds = new Set<string>()
+
+  const registerEntity = (ent: { id?: string; nome?: string; tipo?: string } | null | undefined, grauHint?: number) => {
+    const id = typeof ent?.id === 'string' ? ent.id.trim() : ''
+    if (!id) return
+    const existing = grafoEntityMap.get(id)
+    const grau = rootIds.has(id) ? 0 : (grauHint ?? existing?.grau)
+    if (!existing) {
+      grafoEntityMap.set(id, { id, nome: ent?.nome, tipo: ent?.tipo, ...(grau !== undefined ? { grau } : {}) })
+    } else if (grau !== undefined && (existing.grau === undefined || grau < existing.grau)) {
+      existing.grau = grau
+    }
+  }
+
+  for (const r of grafo.raizes ?? []) registerEntity(r, 0)
+  for (const c of grafo.caminhos ?? []) {
+    for (const inter of c?.intermediarios ?? []) registerEntity(inter, 1)
+  }
+  for (const p of grafo.pontes_documentais ?? []) {
+    if (p?.via) registerEntity(p.via, 1)
+  }
+
+  for (const ficha of densas?.fichas ?? []) {
+    if (!ficha || typeof ficha !== 'object' || typeof ficha.id !== 'string' || !ficha.id.trim()) continue
+    const relId = ficha.id.trim()
+    // Filtro público estrito (mesmos critérios do chat_context/pauta.ts): descarta fichas internas.
+    if (isInternalText(ficha.relation_type, ficha.review_status, ficha.epistemic_status)) {
+      discardedRelIds.add(relId)
+      continue
+    }
+    if (discardedRelIds.has(relId)) continue
+
+    const origemId = typeof ficha.origem?.id === 'string' ? ficha.origem.id.trim() : ''
+    const destinoId = typeof ficha.destino?.id === 'string' ? ficha.destino.id.trim() : ''
+    const touchesRoot = rootIds.has(origemId) || rootIds.has(destinoId)
+    registerEntity(ficha.origem, rootIds.has(origemId) ? 0 : (touchesRoot ? 1 : 2))
+    registerEntity(ficha.destino, rootIds.has(destinoId) ? 0 : (touchesRoot ? 1 : 2))
+
+    const relFonteIds: string[] = []
+    for (const ev of ficha.evidencias ?? []) {
+      if (!ev || typeof ev !== 'object' || !ev.fonte || typeof ev.fonte !== 'object') continue
+      const srcId = typeof ev.fonte.source_id === 'string' ? ev.fonte.source_id.trim() : ''
+      if (!srcId) continue
+      const titulo = ev.fonte.title ?? null
+      const tipo = ev.fonte.source_type ?? null
+      const leitura = leituraDeAcesso(ev.fonte)
+      const publicadaNoContexto = (cleanBase.fontes ?? []).some((f) => f?.id === srcId)
+      if (!leitura.verificado) {
+        // Sem nota lida a fonte das fichas não é pública, junto com as evidências.
+        // Exceção: a mesma fonte já veio do chat_context e passou como pública.
+        if (!publicadaNoContexto || discardedFonteIds.has(srcId)) {
+          discardedFonteIds.add(srcId)
+          continue
+        }
+      } else {
+        const probe: ChatContextFonte = { id: srcId, titulo, tipo, acesso: leitura.acesso }
+        if (isInternalSource(probe) || discardedFonteIds.has(srcId)) {
+          discardedFonteIds.add(srcId)
+          continue
+        }
+      }
+      const acessoPublico = leitura.verificado ? publicAccessNote(leitura.acesso) : ''
+      const candidateFonte: ChatContextFonte = {
+        id: srcId,
+        titulo,
+        editor: ev.fonte.publisher ?? null,
+        url: ev.fonte.url ?? null,
+        tipo,
+        publicado_em: ev.fonte.published_on ?? (ev.fonte.published_year != null ? String(ev.fonte.published_year) : null),
+      }
+      if (acessoPublico) candidateFonte.acesso = acessoPublico
+      const cleanedLoc = typeof ev.localizador === 'string' ? (publicLocator(ev.localizador, 600) || null) : null
+      const cleanedTrecho = typeof ev.trecho === 'string' ? (publicAccessNote(ev.trecho) || null) : null
+      const sanitizedEv: ChatContextEvidencia = {
+        relationship_id: relId,
+        evidence_level: typeof ev.evidence_level === 'string' ? ev.evidence_level.trim() : null,
+        passage_locator: cleanedLoc,
+        excerpt_text: cleanedTrecho,
+        independence_key: typeof ev.chave_independencia === 'string' ? ev.chave_independencia.trim() : null,
+      }
+      if (!relFonteIds.includes(srcId)) relFonteIds.push(srcId)
+      const existingFonte = grafoFonteMap.get(srcId)
+      if (!existingFonte) {
+        grafoFonteMap.set(srcId, { ...candidateFonte, evidencias: [sanitizedEv] })
+      } else {
+        existingFonte.evidencias = [...(existingFonte.evidencias ?? []), sanitizedEv]
+      }
+    }
+
+    const rel: ChatContextRelation = {
+      id: relId,
+      origem: origemId || undefined,
+      destino: destinoId || undefined,
+      tipo: ficha.relation_type,
+      afirmacao: ficha.assertion,
+      periodo: formatFichaPeriodo(ficha.periodo),
+      estado: ficha.review_status,
+      confianca: ficha.confidence ?? undefined,
+      limite: ficha.limitation ?? null,
+      fontes: relFonteIds,
+      grau: touchesRoot ? 1 : 2,
+    }
+    grafoRelMap.set(relId, rel)
+    for (const cid of ficha.dossies ?? []) {
+      if (typeof cid === 'string' && cid.trim()) keptDossieIds.add(cid.trim())
+    }
+  }
+
+  // Deduplica relações: ficha densa (afirmação integral) prevalece sobre chat_context.
+  const baseRelMap = new Map<string, ChatContextRelation>()
+  for (const r of cleanBase.relacoes ?? []) {
+    if (r?.id && !discardedRelIds.has(r.id)) baseRelMap.set(r.id, r)
+  }
+  const mergedRelById = new Map<string, ChatContextRelation>()
+  for (const [id, baseRel] of baseRelMap) {
+    mergedRelById.set(id, baseRel)
+  }
+  for (const [id, fichaRel] of grafoRelMap) {
+    const baseRel = baseRelMap.get(id)
+    if (!baseRel) {
+      mergedRelById.set(id, fichaRel)
+    } else {
+      const mergedFontes: string[] = []
+      for (const fid of [...(fichaRel.fontes ?? []), ...(baseRel.fontes ?? [])]) {
+        if (fid && !discardedFonteIds.has(fid) && !mergedFontes.includes(fid)) mergedFontes.push(fid)
+      }
+      mergedRelById.set(id, {
+        ...baseRel,
+        ...fichaRel,
+        afirmacao: fichaRel.afirmacao || baseRel.afirmacao,
+        limite: fichaRel.limite ?? baseRel.limite,
+        periodo: fichaRel.periodo ?? baseRel.periodo,
+        confianca: fichaRel.confianca ?? baseRel.confianca,
+        estado: fichaRel.estado ?? baseRel.estado,
+        fontes: mergedFontes,
+        grau: Math.min(fichaRel.grau ?? 2, baseRel.grau ?? 2),
+      })
+    }
+  }
+
+  const keptRelIds = new Set<string>(mergedRelById.keys())
+
+  // Filtra caminhos e pontes documentais pela allowlist estrita de relações e fontes mantidas.
+  const caminhosFiltrados: GrafoCaminho[] = []
+  for (const c of grafo.caminhos ?? []) {
+    if (!c || typeof c !== 'object' || !Array.isArray(c.elos) || c.elos.length === 0) continue
+    if (!c.elos.every((rid) => typeof rid === 'string' && keptRelIds.has(rid) && !discardedRelIds.has(rid))) continue
+    caminhosFiltrados.push({
+      par: c.par,
+      saltos: c.saltos,
+      pontuacao: c.pontuacao,
+      nos: Array.isArray(c.nos) ? [...c.nos] : [],
+      elos: [...c.elos],
+      intermediarios: Array.isArray(c.intermediarios)
+        ? c.intermediarios.map((inter) => ({ id: inter.id, nome: inter.nome, tipo: inter.tipo }))
+        : [],
+      confianca_minima: c.confianca_minima,
+      periodo: c.periodo,
+      fontes_independentes: c.fontes_independentes,
+    })
+  }
+
+  // Deduplica fontes públicas e mescla evidências somente de relações mantidas.
+  const baseFonteMap = new Map<string, ChatContextFonte>()
+  for (const f of cleanBase.fontes ?? []) {
+    if (f?.id && !discardedFonteIds.has(f.id)) baseFonteMap.set(f.id, f)
+  }
+  const mergedFonteById = new Map<string, ChatContextFonte>()
+  for (const [id, baseFonte] of baseFonteMap) {
+    const evs = mergeEvidenciasList(baseFonte.evidencias, undefined, keptRelIds)
+    mergedFonteById.set(id, evs.length ? { ...baseFonte, evidencias: evs } : { ...baseFonte, evidencias: undefined })
+  }
+  for (const [id, grafoFonte] of grafoFonteMap) {
+    if (discardedFonteIds.has(id)) continue
+    const baseFonte = baseFonteMap.get(id)
+    if (!baseFonte) {
+      const evs = mergeEvidenciasList(grafoFonte.evidencias, undefined, keptRelIds)
+      mergedFonteById.set(id, evs.length ? { ...grafoFonte, evidencias: evs } : { ...grafoFonte, evidencias: undefined })
+    } else {
+      const evs = mergeEvidenciasList(grafoFonte.evidencias, baseFonte.evidencias, keptRelIds)
+      const acessoFonte = baseFonte.acesso || grafoFonte.acesso
+      mergedFonteById.set(id, {
+        ...baseFonte,
+        titulo: baseFonte.titulo || grafoFonte.titulo,
+        editor: baseFonte.editor || grafoFonte.editor,
+        url: baseFonte.url || grafoFonte.url,
+        tipo: baseFonte.tipo || grafoFonte.tipo,
+        publicado_em: baseFonte.publicado_em || grafoFonte.publicado_em,
+        ...(acessoFonte ? { acesso: acessoFonte } : {}),
+        ...(evs.length ? { evidencias: evs } : { evidencias: undefined }),
+      })
+    }
+  }
+  const keptFonteIds = new Set<string>(mergedFonteById.keys())
+
+  // Filtra pontes_documentais pela allowlist de relações e fontes mantidas; sempre rotuladas como ponte documental.
+  const pontesFiltradas: GrafoPonteDocumental[] = []
+  for (const p of grafo.pontes_documentais ?? []) {
+    if (!p || typeof p !== 'object') continue
+    const rid = typeof p.relationship_id === 'string' ? p.relationship_id.trim() : ''
+    if (!rid || !keptRelIds.has(rid) || discardedRelIds.has(rid)) continue
+    const sid = typeof p.source_id === 'string' ? p.source_id.trim() : ''
+    if (sid && (!keptFonteIds.has(sid) || discardedFonteIds.has(sid))) continue
+    pontesFiltradas.push({
+      tipo: 'ponte_documental',
+      par: p.par,
+      relationship_id: rid,
+      termo: p.termo,
+      via: p.via ? { id: p.via.id, nome: p.via.nome, tipo: p.via.tipo } : null,
+      source_id: sid,
+    })
+  }
+
+  // Buckets efetivos (pós-filtragem pública): caminhos > pontes > vizinhança > resto do chat_context.
+  const caminhosEffective = new Set<string>()
+  for (const c of caminhosFiltrados) for (const rid of c.elos) caminhosEffective.add(rid)
+  const pontesEffective = new Set<string>()
+  for (const p of pontesFiltradas) if (!caminhosEffective.has(p.relationship_id)) pontesEffective.add(p.relationship_id)
+  const vizEffective = new Set<string>()
+  for (const rid of vizRank.keys()) {
+    if (keptRelIds.has(rid) && !caminhosEffective.has(rid) && !pontesEffective.has(rid)) vizEffective.add(rid)
+  }
+
+  const baseRelOrder = new Map<string, number>()
+  ;(cleanBase.relacoes ?? []).forEach((r, idx) => {
+    if (r?.id && !baseRelOrder.has(r.id)) baseRelOrder.set(r.id, idx)
+  })
+
+  const relPriorityKey = (id: string): [number, number] => {
+    if (caminhosEffective.has(id)) return [0, caminhoRank.get(id) ?? 9999]
+    if (pontesEffective.has(id)) return [1, ponteRank.get(id) ?? 9999]
+    if (vizEffective.has(id)) return [2, vizRank.get(id) ?? 9999]
+    if (grafoOrderRank.has(id)) return [3, grafoOrderRank.get(id) ?? 9999]
+    return [4, baseRelOrder.get(id) ?? 9999]
+  }
+
+  const relacoes: ChatContextRelation[] = [...mergedRelById.values()].map((r) => ({
+    ...r,
+    fontes: (r.fontes ?? []).filter((fid) => keptFonteIds.has(fid)),
+  }))
+  relacoes.sort((a, b) => {
+    const [ba, ra] = relPriorityKey(a.id)
+    const [bb, rb] = relPriorityKey(b.id)
+    return ba - bb || ra - rb
+  })
+
+  // Ordena fontes seguindo a mesma prioridade das relações.
+  const fontes: ChatContextFonte[] = []
+  const fontesPushed = new Set<string>()
+  const pushFonteId = (fid: string) => {
+    if (!fid || fontesPushed.has(fid)) return
+    const f = mergedFonteById.get(fid)
+    if (!f) return
+    fontesPushed.add(fid)
+    if (!f.evidencias?.length) {
+      const copy = { ...f }
+      delete copy.evidencias
+      fontes.push(copy)
+    } else {
+      fontes.push(f)
+    }
+  }
+  for (const rel of relacoes) for (const fid of rel.fontes ?? []) pushFonteId(fid)
+  for (const p of pontesFiltradas) if (p.source_id) pushFonteId(p.source_id)
+  for (const f of cleanBase.fontes ?? []) pushFonteId(f.id)
+
+  // Deduplica e ordena entidades: raízes → pontas/intermediários de caminhos/pontes/relações → resto.
+  const baseEntityMap = new Map<string, ChatContextEntity>()
+  for (const e of cleanBase.entidades ?? []) if (e?.id) baseEntityMap.set(e.id, e)
+  const mergedEntityById = new Map<string, ChatContextEntity>()
+  for (const [id, ge] of grafoEntityMap) {
+    const be = baseEntityMap.get(id)
+    if (!be) {
+      mergedEntityById.set(id, ge)
+    } else {
+      const grau = rootIds.has(id) ? 0 : Math.min(be.grau ?? 2, ge.grau ?? 2)
+      mergedEntityById.set(id, { ...ge, ...be, grau })
+    }
+  }
+  for (const [id, be] of baseEntityMap) {
+    if (!mergedEntityById.has(id)) {
+      const grau = rootIds.has(id) ? 0 : be.grau
+      mergedEntityById.set(id, { ...be, ...(grau !== undefined ? { grau } : {}) })
+    }
+  }
+  const entidades: ChatContextEntity[] = []
+  const entPushed = new Set<string>()
+  const pushEntId = (eid?: string) => {
+    if (!eid || entPushed.has(eid)) return
+    const ent = mergedEntityById.get(eid)
+    if (!ent) return
+    entPushed.add(eid)
+    entidades.push(ent)
+  }
+  for (const r of raizes) pushEntId(r.id)
+  for (const c of caminhosFiltrados) {
+    for (const n of c.nos ?? []) pushEntId(n)
+    for (const inter of c.intermediarios ?? []) pushEntId(inter.id)
+  }
+  for (const p of pontesFiltradas) {
+    for (const n of p.par ?? []) pushEntId(n)
+    if (p.via?.id) pushEntId(p.via.id)
+  }
+  for (const rel of relacoes) {
+    pushEntId(rel.origem)
+    pushEntId(rel.destino)
+  }
+  for (const e of cleanBase.entidades ?? []) pushEntId(e.id)
+
+  // Deduplica dossiês completos (apenas os referenciados por fichas públicas mantidas + casos do chat_context).
+  const casos: ChatContextCase[] = []
+  const caseIdsSeen = new Set<string>()
+  const pushCase = (rawCase: unknown) => {
+    const clean = sanitizePublicCase(rawCase)
+    if (!clean) return
+    const cid = clean.id || ''
+    if (cid && caseIdsSeen.has(cid)) return
+    if (cid) caseIdsSeen.add(cid)
+    casos.push(clean)
+  }
+  const dossieMap: Record<string, DossieCompleto> = densas?.dossies && typeof densas.dossies === 'object' ? densas.dossies : {}
+  for (const cid of keptDossieIds) {
+    if (dossieMap[cid]) pushCase(dossieMap[cid])
+  }
+  for (const c of cleanBase.casos ?? []) pushCase(c)
+
+  const merged: ChatContextPayload = {
+    ...cleanBase,
+    raizes,
+    entidades,
+    relacoes,
+    fontes,
+    ...(casos.length ? { casos } : { casos: cleanBase.casos ?? [] }),
+    ...(caminhosFiltrados.length ? { caminhos: caminhosFiltrados } : {}),
+    ...(pontesFiltradas.length ? { pontes_documentais: pontesFiltradas } : {}),
+    limites: {
+      relacoes: relacoes.length,
+      fontes: fontes.length,
+      truncado: Boolean(cleanBase.limites?.truncado || grafo.truncado),
+    },
+  }
+  const finalCtx = sanitizePublicContext(merged)
+  GRAFO_PRIORITY.set(finalCtx, {
+    caminhos: caminhosEffective,
+    pontes: pontesEffective,
+    vizinhanca: vizEffective,
+  })
+  return finalCtx
+}
+
+interface ProtectedChainSets {
+  /** Relações pertencentes a caminhos/pontes/ligações diretas entre raízes (ou prioritárias quando não há caminhos). */
+  relationIds: Set<string>
+  /** Relações estritamente em caminhos/entre-raízes (prioridade máxima). */
+  explicitPathRelIds: Set<string>
+  /** Relações em pontes documentais (prioridade 2, abaixo de caminhos e acima de vizinhança). */
+  ponteRelIds: Set<string>
+  /** Relações na vizinhança de 1 salto selecionadas pelo grafo (prioridade 3, acima do resto do chat_context). */
+  grafoVizRelIds: Set<string>
+  entityIds: Set<string>
+  sourceIds: Set<string>
+}
+
+function copyExtraPaths(src: ChatContextPayload): Record<string, unknown> {
+  const raw = src as unknown as Record<string, unknown>
+  const out: Record<string, unknown> = {}
+  if (raw.pontes_entre_raizes !== undefined) out.pontes_entre_raizes = raw.pontes_entre_raizes
+  if (raw.paths !== undefined) out.paths = raw.paths
+  if (raw.caminhos !== undefined) out.caminhos = raw.caminhos
+  if (raw.pontes_documentais !== undefined) out.pontes_documentais = raw.pontes_documentais
+  return out
+}
+
+function prunePathsAndPontesToKept(
+  context: ChatContextPayload,
+  keptRelIds: ReadonlySet<string>,
+  keptFonteIds?: ReadonlySet<string>,
+): void {
+  if (Array.isArray(context.caminhos)) {
+    const kept = context.caminhos.filter((c) => {
+      if (!c || typeof c !== 'object') return false
+      const rec = c as unknown as Record<string, unknown>
+      const lists = [rec.elos, rec.relacoes, rec.relationships, rec.edges].filter(Array.isArray) as unknown[][]
+      if (lists.length === 0) return false
+      return lists.every((arr) => arr.length > 0 && arr.every((item) => {
+        if (typeof item === 'string') return keptRelIds.has(item)
+        if (item && typeof item === 'object') {
+          const r = item as Record<string, unknown>
+          const id = typeof r.id === 'string' ? r.id : typeof r.relationship_id === 'string' ? r.relationship_id : ''
+          return !!id && keptRelIds.has(id)
+        }
+        return false
+      }))
+    })
+    context.caminhos = kept
+  }
+  if (Array.isArray(context.pontes_documentais)) {
+    context.pontes_documentais = context.pontes_documentais.filter((p) => {
+      if (!p || typeof p !== 'object') return false
+      const rid = typeof p.relationship_id === 'string' ? p.relationship_id.trim() : ''
+      if (!rid || !keptRelIds.has(rid)) return false
+      if (keptFonteIds && typeof p.source_id === 'string' && p.source_id.trim() && !keptFonteIds.has(p.source_id.trim())) {
+        return false
+      }
+      return true
+    })
+  }
+}
+
+function collectExtraPathRelationIds(context: ChatContextPayload): string[] {
+  const out: string[] = []
+  const pushList = (val: unknown) => {
+    if (!Array.isArray(val)) return
+    for (const item of val) {
+      if (typeof item === 'string' && item) out.push(item)
+      else if (item && typeof item === 'object') {
+        const rec = item as Record<string, unknown>
+        if (typeof rec.id === 'string' && rec.id) out.push(rec.id)
+        else if (typeof rec.relationship_id === 'string' && rec.relationship_id) out.push(rec.relationship_id)
+      }
+    }
+  }
+  for (const link of context.ligacoes_entre_raizes ?? []) pushList(link?.relacoes)
+  const raw = context as unknown as Record<string, unknown>
+  for (const key of ['pontes_entre_raizes', 'paths', 'caminhos']) {
+    if (!Array.isArray(raw[key])) continue
+    for (const path of raw[key] as unknown[]) {
+      if (!path || typeof path !== 'object') continue
+      const p = path as Record<string, unknown>
+      pushList(p.relacoes)
+      pushList(p.relationships)
+      pushList(p.elos)
+      pushList(p.edges)
+      pushList(p.steps)
+      pushList(p.passos)
+    }
+  }
+  return out
+}
+
+function collectPonteDocumentalRelationIds(context: ChatContextPayload): string[] {
+  const out: string[] = []
+  for (const p of context.pontes_documentais ?? []) {
+    if (p && typeof p === 'object' && typeof p.relationship_id === 'string' && p.relationship_id.trim()) {
+      out.push(p.relationship_id.trim())
+    }
+  }
+  return out
+}
+
+function identifyProtectedChain(context: ChatContextPayload): ProtectedChainSets {
+  const rootIds = new Set((context.raizes ?? []).map((r) => r.id).filter(Boolean))
+  const explicitPathRelIds = new Set<string>(collectExtraPathRelationIds(context))
+  for (const rel of context.relacoes ?? []) {
+    if (!rel?.id) continue
+    if (rel.origem && rel.destino && rel.origem !== rel.destino && rootIds.has(rel.origem) && rootIds.has(rel.destino)) {
+      explicitPathRelIds.add(rel.id)
+    }
+  }
+  const ponteRelIds = new Set<string>()
+  for (const rid of collectPonteDocumentalRelationIds(context)) {
+    if (!explicitPathRelIds.has(rid)) ponteRelIds.add(rid)
+  }
+  const grafoPrio = GRAFO_PRIORITY.get(context)
+  const grafoVizRelIds = new Set<string>()
+  if (grafoPrio) {
+    for (const rid of grafoPrio.vizinhanca) {
+      if (!explicitPathRelIds.has(rid) && !ponteRelIds.has(rid)) grafoVizRelIds.add(rid)
+    }
+  }
+  const relationIds = new Set<string>([...explicitPathRelIds, ...ponteRelIds])
+  // Para proteção estrutural em `shrinkContextLists` quando não há caminhos/pontes explícitos,
+  // guarda as primeiras relações de grau 1 com fonte como piso mínimo.
+  // A retenção de evidências NÃO usa esse teto de 8: ela segue remoção gradual por prioridade.
+  if (relationIds.size === 0) {
+    let added = 0
+    for (const rel of context.relacoes ?? []) {
+      if (!rel?.id) continue
+      const touchesRoot = (rel.origem && rootIds.has(rel.origem)) || (rel.destino && rootIds.has(rel.destino))
+      const isDegree1 = rel.grau === 1 || (rel.grau === undefined && touchesRoot)
+      if (isDegree1 && (rel.fontes?.length ?? 0) > 0) {
+        relationIds.add(rel.id)
+        added += 1
+        if (added >= 8) break
+      }
+    }
+  }
+  const protectedRelations = (context.relacoes ?? []).filter((rel) => relationIds.has(rel.id))
+  const entityIds = new Set<string>(rootIds)
+  const addEntityVal = (val: unknown) => {
+    if (typeof val === 'string' && val) entityIds.add(val)
+    else if (Array.isArray(val)) {
+      for (const item of val) {
+        if (typeof item === 'string' && item) entityIds.add(item)
+        else if (item && typeof item === 'object' && typeof (item as { id?: unknown }).id === 'string') {
+          const id = (item as { id: string }).id
+          if (id) entityIds.add(id)
+        }
+      }
+    } else if (val && typeof val === 'object' && typeof (val as { id?: unknown }).id === 'string') {
+      const id = (val as { id: string }).id
+      if (id) entityIds.add(id)
+    }
+  }
+  for (const link of context.ligacoes_entre_raizes ?? []) {
+    addEntityVal(link.de)
+    addEntityVal(link.para)
+    addEntityVal(link.via)
+  }
+  const raw = context as unknown as Record<string, unknown>
+  for (const key of ['pontes_entre_raizes', 'paths', 'caminhos', 'pontes_documentais']) {
+    if (!Array.isArray(raw[key])) continue
+    for (const path of raw[key] as unknown[]) {
+      if (!path || typeof path !== 'object') continue
+      const p = path as Record<string, unknown>
+      addEntityVal(p.de)
+      addEntityVal(p.para)
+      addEntityVal(p.via)
+      addEntityVal(p.par)
+      addEntityVal(p.nos)
+      addEntityVal(p.intermediarios)
+      addEntityVal(p.entidades)
+      addEntityVal(p.entities)
+      addEntityVal(p.nodes)
+    }
+  }
+  for (const rel of protectedRelations) {
+    if (rel.origem) entityIds.add(rel.origem)
+    if (rel.destino) entityIds.add(rel.destino)
+  }
+  const sourceIds = new Set<string>()
+  for (const rel of protectedRelations) {
+    for (const fid of rel.fontes ?? []) if (fid) sourceIds.add(fid)
+  }
+  for (const p of context.pontes_documentais ?? []) {
+    if (typeof p?.source_id === 'string' && p.source_id.trim()) sourceIds.add(p.source_id.trim())
+  }
+  return { relationIds, explicitPathRelIds, ponteRelIds, grafoVizRelIds, entityIds, sourceIds }
+}
+
+function pruneEvidenciasToKeptRelations(context: ChatContextPayload, keptRelIds: ReadonlySet<string>): void {
+  for (const fonte of context.fontes ?? []) {
+    if (!fonte || typeof fonte !== 'object' || !Array.isArray(fonte.evidencias)) continue
+    const kept = fonte.evidencias.filter((ev) => {
+      const rid = typeof ev?.relationship_id === 'string' ? ev.relationship_id.trim() : ''
+      return !!rid && keptRelIds.has(rid)
+    })
+    if (kept.length) fonte.evidencias = kept
+    else delete fonte.evidencias
+  }
+  for (const rel of context.relacoes ?? []) {
+    if (!rel || typeof rel !== 'object' || !Array.isArray(rel.evidencias)) continue
+    const kept = rel.evidencias.filter((ev) => {
+      const rid = typeof ev?.relationship_id === 'string' ? ev.relationship_id.trim() : ''
+      return !!rid && keptRelIds.has(rid)
+    })
+    if (kept.length) rel.evidencias = kept
+    else delete rel.evidencias
+  }
+}
+
+/**
+ * Ordena os IDs de relações que possuem evidência da MENOR prioridade (evict primeiro)
+ * para a MAIOR prioridade (cadeia protegida por último):
+ * - Tier 0 (evict primeiro): relações periféricas (grau >= 2 / fora da raiz), do fim para o início;
+ * - Tier 1: relações de grau 1 sem fonte;
+ * - Tier 2: todas as relações de grau 1 com fonte (sem teto artificial de 8), do fim para o início;
+ * - Tier 3 (evict por último): relações em caminhos explícitos (`explicitPathRelIds`), só incluídas
+ *   quando `allowProtectedChain = true`.
+ */
+function orderedEvidenceEvictionRelIds(
+  context: ChatContextPayload,
+  rootIds: ReadonlySet<string>,
+  chain: ProtectedChainSets,
+  maxEvictTier: number,
+): string[] {
+  const relIdsWithEv = new Set<string>()
+  for (const fonte of context.fontes ?? []) {
+    if (!fonte || typeof fonte !== 'object' || !Array.isArray(fonte.evidencias)) continue
+    for (const ev of fonte.evidencias) {
+      const rid = typeof ev?.relationship_id === 'string' ? ev.relationship_id.trim() : ''
+      if (rid) relIdsWithEv.add(rid)
+    }
+  }
+  for (const rel of context.relacoes ?? []) {
+    if (!rel || typeof rel !== 'object' || !Array.isArray(rel.evidencias) || !rel.evidencias.length) continue
+    if (rel.id) relIdsWithEv.add(rel.id)
+    for (const ev of rel.evidencias) {
+      const rid = typeof ev?.relationship_id === 'string' ? ev.relationship_id.trim() : ''
+      if (rid) relIdsWithEv.add(rid)
+    }
+  }
+  if (relIdsWithEv.size === 0) return []
+
+  const ranked: Array<{ id: string; tier: number; idx: number }> = []
+  const seen = new Set<string>()
+  for (let idx = 0; idx < (context.relacoes ?? []).length; idx++) {
+    const rel = context.relacoes[idx]
+    if (!rel?.id || seen.has(rel.id) || !relIdsWithEv.has(rel.id)) continue
+    seen.add(rel.id)
+    const isExplicit = chain.explicitPathRelIds.has(rel.id)
+    const isPonte = chain.ponteRelIds.has(rel.id)
+    const isGrafoViz = chain.grafoVizRelIds.has(rel.id)
+    const touchesRoot = (!!rel.origem && rootIds.has(rel.origem)) || (!!rel.destino && rootIds.has(rel.destino))
+    const isDegree1 = rel.grau === 1 || (rel.grau === undefined && touchesRoot)
+    const tier = isExplicit ? 5 : isPonte ? 4 : isGrafoViz ? 3 : isDegree1 ? ((rel.fontes?.length ?? 0) > 0 ? 2 : 1) : 0
+    if (tier > maxEvictTier) continue
+    ranked.push({ id: rel.id, tier, idx })
+  }
+  ranked.sort((a, b) => a.tier - b.tier || b.idx - a.idx)
+  return ranked.map((item) => item.id)
+}
+
+function withEvidencesDroppedFor(
+  context: ChatContextPayload,
+  dropRelIds: ReadonlySet<string>,
+): ChatContextPayload {
+  if (dropRelIds.size === 0) return context
+  const fontes = (context.fontes ?? []).map((fonte) => {
+    if (!fonte || typeof fonte !== 'object' || !Array.isArray(fonte.evidencias)) return fonte
+    const kept = fonte.evidencias.filter((ev) => {
+      const rid = typeof ev?.relationship_id === 'string' ? ev.relationship_id.trim() : ''
+      return !!rid && !dropRelIds.has(rid)
+    })
+    if (kept.length === fonte.evidencias.length) return fonte
+    if (kept.length > 0) return { ...fonte, evidencias: kept }
+    const copy = { ...fonte }
+    delete copy.evidencias
+    return copy
+  })
+  const relacoes = (context.relacoes ?? []).map((rel) => {
+    if (!rel || typeof rel !== 'object' || !Array.isArray(rel.evidencias)) return rel
+    if (dropRelIds.has(rel.id)) {
+      const copy = { ...rel }
+      delete copy.evidencias
+      return copy
+    }
+    const kept = rel.evidencias.filter((ev) => {
+      const rid = typeof ev?.relationship_id === 'string' ? ev.relationship_id.trim() : ''
+      return !!rid && !dropRelIds.has(rid)
+    })
+    if (kept.length === rel.evidencias.length) return rel
+    if (kept.length > 0) return { ...rel, evidencias: kept }
+    const copy = { ...rel }
+    delete copy.evidencias
+    return copy
+  })
+  return { ...context, fontes, relacoes }
+}
+
+/**
+ * Remoção gradual de evidências: mantém as evidências de TODAS as relações mantidas
+ * enquanto couberem em `budget`; quando exceder, remove o menor número necessário de
+ * evidências das relações de menor prioridade primeiro (cadeia protegida por último).
+ */
+function fitWithGradualEvidenceRemoval(
+  candidate: ChatContextPayload,
+  budget: number,
+  rootIds: ReadonlySet<string>,
+  chain: ProtectedChainSets,
+  allowProtectedChain = false,
+  maxEvictTierOverride?: number,
+): string | null {
+  const full = JSON.stringify(candidate)
+  if (full.length <= budget) return full
+
+  const maxTier = maxEvictTierOverride ?? (allowProtectedChain ? 5 : 3)
+  const evictable = orderedEvidenceEvictionRelIds(candidate, rootIds, chain, maxTier)
+  if (evictable.length === 0) return null
+
+  const allDrop = new Set(evictable)
+  const minRaw = JSON.stringify(withEvidencesDroppedFor(candidate, allDrop))
+  if (minRaw.length > budget) return null
+
+  let lo = 1
+  let hi = evictable.length
+  let best = minRaw
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1
+    const drop = new Set(evictable.slice(0, mid))
+    const raw = JSON.stringify(withEvidencesDroppedFor(candidate, drop))
+    if (raw.length <= budget) {
+      best = raw
+      hi = mid - 1
+    } else {
+      lo = mid + 1
+    }
+  }
+  return best
+}
+
 // Descriptive text can shrink; IDs, URLs and path references remain intact.
-function shortenContextText(context: ChatContextPayload, max: number): void {
+function shortenContextText(
+  context: ChatContextPayload,
+  max: number,
+  skip?: { entities?: Set<string>; relacoes?: Set<string>; fontes?: Set<string> },
+): void {
   const descriptive = new Set([
     'nome', 'nota', 'cluster', 'afirmacao', 'limite', 'conclusao', 'mecanismo',
-    'titulo', 'editor', 'localizador', 'acesso', 'periodo', 'esfera',
+    'decisao_pretendida', 'resultado', 'titulo', 'editor', 'localizador',
+    'acesso', 'periodo', 'esfera', 'excerpt_text',
   ])
-  function visit(value: unknown): void {
+  const arrayDescriptive = new Set([
+    'atores', 'beneficiarios', 'explicacoes_concorrentes', 'limites', 'documentos_faltantes',
+  ])
+  function visit(value: unknown, section?: 'entidades' | 'relacoes' | 'fontes'): void {
     if (!value || typeof value !== 'object') return
-    for (const [key, child] of Object.entries(value)) {
-      if (typeof child === 'string' && key === 'localizador') {
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item, section)
+      return
+    }
+    const obj = value as Record<string, unknown>
+    if (section && typeof obj.id === 'string') {
+      if (section === 'entidades' && skip?.entities?.has(obj.id)) return
+      if (section === 'relacoes' && skip?.relacoes?.has(obj.id)) return
+      if (section === 'fontes' && skip?.fontes?.has(obj.id)) return
+    }
+    for (const [key, child] of Object.entries(obj)) {
+      if (key === 'entidades' || key === 'relacoes' || key === 'fontes') {
+        visit(child, key)
+        continue
+      }
+      if (typeof child === 'string' && (key === 'localizador' || key === 'passage_locator')) {
         const loc = publicLocator(child, max)
-        if (loc) (value as Record<string, unknown>)[key] = loc
-        else delete (value as Record<string, unknown>)[key]
+        if (loc) obj[key] = loc
+        else if (key === 'localizador') delete obj[key]
+        else obj[key] = null
       } else if (typeof child === 'string' && key === 'acesso') {
         const acesso = publicAccessNote(child)
-        if (acesso) (value as Record<string, unknown>)[key] = acesso.length > max ? publicLocator(acesso, max) : acesso
-        else delete (value as Record<string, unknown>)[key]
+        if (acesso) obj[key] = acesso.length > max ? publicLocator(acesso, max) : acesso
+        else delete obj[key]
       } else if (typeof child === 'string' && descriptive.has(key) && child.length > max) {
-        (value as Record<string, unknown>)[key] = child.slice(0, Math.max(0, max - 1)) + '…'
-      } else visit(child)
+        obj[key] = child.slice(0, Math.max(0, max - 1)) + '…'
+      } else if (Array.isArray(child) && arrayDescriptive.has(key)) {
+        obj[key] = child.map((entry) =>
+          typeof entry === 'string' && entry.length > max
+            ? entry.slice(0, Math.max(0, max - 1)) + '…'
+            : entry,
+        )
+      } else {
+        visit(child, section)
+      }
     }
   }
   visit(context)
 }
 
-function shrinkContextLists(context: ChatContextPayload, nEntidades: number, nRelacoes: number,
-  nFontes: number, nCasos: number): ChatContextPayload {
-  const links = context.ligacoes_entre_raizes ?? []
-  const relationIds = new Set(links.flatMap((link) => link.relacoes))
-  const requiredRelations = context.relacoes.filter((rel) => relationIds.has(rel.id))
-  const entityIds = new Set([
-    ...context.raizes.map((root) => root.id),
-    ...links.flatMap((link) => [link.de, link.para, ...(link.via ? [link.via] : [])]),
-    ...requiredRelations.flatMap((rel) => [rel.origem, rel.destino].filter((id): id is string => !!id)),
-  ])
-  const sourceIds = new Set(requiredRelations.flatMap((rel) => rel.fontes ?? []))
+function shrinkContextLists(
+  context: ChatContextPayload,
+  nEntidades: number,
+  nRelacoes: number,
+  nFontes: number,
+  nCasos: number,
+  chain?: ProtectedChainSets,
+): ChatContextPayload {
+  const protectedSets = chain ?? identifyProtectedChain(context)
   // Required items lead every slice, even if the input was not already ordered.
   function keep<T extends { id: string }>(items: T[], required: Set<string>, count: number): T[] {
     const first = items.filter((item) => required.has(item.id))
-    return first.concat(items.filter((item) => !required.has(item.id))
-      .slice(0, Math.max(0, count - first.length)))
+    return first.concat(
+      items.filter((item) => !required.has(item.id)).slice(0, Math.max(0, count - first.length)),
+    )
   }
-  return {
+  const relacoes = keep(context.relacoes, protectedSets.relationIds, nRelacoes)
+  const keptRelIds = new Set(relacoes.map((r) => r.id))
+  const citedByKeptRels = new Set<string>(protectedSets.sourceIds)
+  for (const rel of relacoes) {
+    for (const fid of rel.fontes ?? []) if (fid) citedByKeptRels.add(fid)
+  }
+  // Fontes: primeiro as citadas pela cadeia, depois as citadas pelas demais relações mantidas;
+  // fontes não citadas por nenhuma relação mantida são cortadas primeiro.
+  const fontesChain = context.fontes.filter((f) => protectedSets.sourceIds.has(f.id))
+  const fontesKeptRels = context.fontes.filter((f) => !protectedSets.sourceIds.has(f.id) && citedByKeptRels.has(f.id))
+  const fontesUncited = context.fontes.filter((f) => !citedByKeptRels.has(f.id))
+  const fontes = fontesChain
+    .concat(fontesKeptRels.slice(0, Math.max(0, nFontes - fontesChain.length)))
+    .concat(
+      relacoes.length === 0
+        ? fontesUncited.slice(0, Math.max(0, nFontes - fontesChain.length - fontesKeptRels.length))
+        : [],
+    )
+    .map((f) => ({ ...f, ...(Array.isArray(f.evidencias) ? { evidencias: f.evidencias.map((e) => ({ ...e })) } : {}) }))
+
+  const entidadesRequired = new Set<string>(protectedSets.entityIds)
+  const keptFonteIds = new Set(fontes.map((f) => f.id))
+  const result: ChatContextPayload = {
     raizes: context.raizes,
-    entidades: keep(context.entidades, entityIds, nEntidades),
-    relacoes: keep(context.relacoes, relationIds, nRelacoes),
-    fontes: keep(context.fontes, sourceIds, nFontes),
+    entidades: keep(context.entidades, entidadesRequired, nEntidades),
+    relacoes,
+    fontes,
     casos: (context.casos ?? []).slice(0, nCasos),
     ligacoes_entre_raizes: context.ligacoes_entre_raizes,
     lacunas_entre_raizes: context.lacunas_entre_raizes,
-    ...({ pontes_entre_raizes: (context as any).pontes_entre_raizes } as Record<string, unknown>),
+    ...copyExtraPaths(context),
     limites: context.limites,
   }
+  pruneEvidenciasToKeptRelations(result, keptRelIds)
+  prunePathsAndPontesToKept(result, keptRelIds, keptFonteIds)
+  return result
 }
 
-/** Shrink cases and prose too; a rooted context must never become an empty stub. */
-export function boundContextJson(context: ChatContextPayload): string {
-  const working = sanitizePublicContext(cloneContext(context))
-  stripFonteEvidencias(working)
-  const lacunas = (working as any).semLacunas ? [] : lacunasEntreRaizes(working)
-  delete (working as any).semLacunas
-  if (lacunas.length) working.lacunas_entre_raizes = lacunas
-  else delete working.lacunas_entre_raizes
-  let raw = JSON.stringify(working)
-  if (raw.length <= CHAT_CONTEXT_JSON_MAX) return raw
-  if (contextIsEmpty(working)) {
-    return JSON.stringify({ truncado: true, aviso: 'recorte reduzido antes do envio' })
+function compactCasesForBudget(casos: ChatContextCase[] | undefined, maxItems: number, maxText: number): ChatContextCase[] {
+  const clip = (s: unknown) => typeof s === 'string' && s.length > maxText ? `${s.slice(0, Math.max(0, maxText - 1))}…` : s
+  const clipList = (arr: unknown, limit: number) => Array.isArray(arr)
+    ? arr.slice(0, limit).map((item) => clip(item)).filter((v): v is string => typeof v === 'string' && v.length > 0)
+    : undefined
+  return (casos ?? []).slice(0, maxItems).map((c) => {
+    const next: ChatContextCase = {}
+    if (c.id) next.id = c.id
+    if (c.titulo) next.titulo = clip(c.titulo) as string
+    if (c.periodo) next.periodo = clip(c.periodo) as string
+    if (c.esfera) next.esfera = clip(c.esfera) as string
+    if (c.atores) next.atores = clipList(c.atores, 6)
+    if (c.mecanismo) next.mecanismo = clip(c.mecanismo) as string
+    if (c.decisao_pretendida) next.decisao_pretendida = clip(c.decisao_pretendida) as string
+    if (c.resultado) next.resultado = clip(c.resultado) as string
+    if (c.beneficiarios) next.beneficiarios = clipList(c.beneficiarios, 4)
+    if (c.explicacoes_concorrentes) next.explicacoes_concorrentes = clipList(c.explicacoes_concorrentes, 4)
+    if (c.conclusao) next.conclusao = clip(c.conclusao) as string
+    if (c.limites) next.limites = clipList(c.limites, 4)
+    if (c.documentos_faltantes) next.documentos_faltantes = clipList(c.documentos_faltantes, 4)
+    return next
+  })
+}
+
+/** Garante que o fallback nunca ultrapassa `budget`, mesmo em recortes extremos ou `budget < 17`. */
+function enforceHardBudget(
+  working: ChatContextPayload,
+  sliced: ChatContextPayload,
+  budget: number,
+): string {
+  const corta = (t: unknown, n: number) => typeof t === 'string' ? (t.length > n ? `${t.slice(0, Math.max(0, n - 1))}…` : t) : t
+  const skeleton: Record<string, unknown> = {
+    raizes: (sliced.raizes ?? working.raizes ?? []).map(({ id, nome, tipo }) => ({ id, nome, tipo })),
+    entidades: (sliced.entidades ?? []).map(({ id }) => ({ id })),
+    relacoes: (sliced.relacoes ?? []).map(({ id, origem, destino, fontes }) => ({ id, origem, destino, fontes })),
+    fontes: (sliced.fontes ?? []).map(({ id }) => ({ id })),
+    casos: [],
+    ligacoes_entre_raizes: sliced.ligacoes_entre_raizes,
+    lacunas_entre_raizes: sliced.lacunas_entre_raizes,
+    ...copyExtraPaths(sliced),
   }
-  const steps: Array<[number, number, number, number, number?]> = [
-    [30, 40, 20, 3],
-    [20, 25, 12, 2],
-    [12, 15, 8, 1],
-    [8, 10, 5, 0, 300],
-    [5, 8, 3, 0, 160],
-    [0, 0, 0, 0, 80],
-  ]
-  let sliced = working
-  for (const [nEntidades, nRelacoes, nFontes, nCasos, textMax] of steps) {
-    if (textMax !== undefined) shortenContextText(working, textMax)
-    sliced = shrinkContextLists(working, nEntidades, nRelacoes, nFontes, nCasos)
-    raw = JSON.stringify(sliced)
-    if (raw.length <= CHAT_CONTEXT_JSON_MAX) return raw
-  }
-  {
-    // Antes do esqueleto: mantém nomes, tipos, períodos e afirmações; corta só o corpo das fontes.
-    const corta = (t: unknown, n: number) => typeof t === 'string' ? (t.length > n ? `${t.slice(0, n - 1)}…` : t) : t
-    const req = new Set((working.ligacoes_entre_raizes ?? []).flatMap((l) => l.relacoes))
-    const rels = [...working.relacoes.filter((r) => req.has(r.id)), ...working.relacoes.filter((r) => !req.has(r.id))]
-    for (const n of [40, 28, 20]) {
-      const rs = rels.slice(0, Math.max(n, req.size))
-      const ents = new Set(rs.flatMap((r) => [r.origem, r.destino]))
-      const fs = new Set(rs.flatMap((r) => r.fontes ?? []))
-      const compacto = {
-        raizes: working.raizes.map(({ id, nome, tipo }) => ({ id, nome, tipo })),
-        entidades: working.entidades.filter((e) => ents.has(e.id)).map((e) => ({ id: e.id, nome: e.nome, tipo: e.tipo, nota: corta(e.nota, 120) })),
-        relacoes: rs.map((r) => ({ id: r.id, origem: r.origem, destino: r.destino, tipo: r.tipo, periodo: r.periodo, afirmacao: corta(r.afirmacao, 240), limite: corta(r.limite, 100), fontes: r.fontes })),
-        fontes: working.fontes.filter((f) => fs.has(f.id)).map((f) => ({ id: f.id, titulo: corta(f.titulo, 90) })),
-        casos: [],
-        ligacoes_entre_raizes: working.ligacoes_entre_raizes,
-        lacunas_entre_raizes: working.lacunas_entre_raizes,
-        pontes_entre_raizes: (working as any).pontes_entre_raizes,
-      }
-      raw = JSON.stringify(compacto)
-      if (raw.length <= CHAT_CONTEXT_JSON_MAX) return raw
+  let raw = JSON.stringify(skeleton)
+  if (raw.length <= budget) return raw
+
+  delete skeleton.pontes_entre_raizes
+  delete skeleton.pontes_documentais
+  delete skeleton.paths
+  delete skeleton.caminhos
+  raw = JSON.stringify(skeleton)
+  if (raw.length <= budget) return raw
+
+  skeleton.raizes = (working.raizes ?? []).map(({ id, nome, tipo }) => ({ id, nome: corta(nome, 80), tipo }))
+  raw = JSON.stringify(skeleton)
+  if (raw.length <= budget) return raw
+
+  const trimArray = (key: string) => {
+    const arr = skeleton[key]
+    if (!Array.isArray(arr)) return
+    while (arr.length > 0 && JSON.stringify(skeleton).length > budget) {
+      const cut = Math.max(1, Math.ceil(arr.length / 4))
+      arr.splice(arr.length - cut, cut)
     }
   }
-  if (working.raizes.length) {
-    // Last resort retains the roots, complete paths and their citation identities.
-    // The SQL contract caps this at three roots, 60 relationships and 40 sources.
-    return JSON.stringify({
-      raizes: sliced.raizes.map(({ id, nome, tipo }) => ({ id, nome, tipo })),
-      entidades: sliced.entidades.map(({ id }) => ({ id })),
-      relacoes: sliced.relacoes.map(({ id, origem, destino, fontes }) => ({ id, origem, destino, fontes })),
-      fontes: sliced.fontes.map(({ id }) => ({ id })),
-      casos: [],
-      ligacoes_entre_raizes: sliced.ligacoes_entre_raizes,
-      lacunas_entre_raizes: sliced.lacunas_entre_raizes,
-      pontes_entre_raizes: (sliced as any).pontes_entre_raizes,
-    })
+  // Reduz fontes/entidades/relações periféricas do esqueleto preservando raízes e lacunas.
+  if (Array.isArray(skeleton.relacoes)) {
+    for (const rel of skeleton.relacoes as Array<{ fontes?: string[] }>) {
+      if (Array.isArray(rel.fontes) && rel.fontes.length > 3) rel.fontes = rel.fontes.slice(0, 3)
+    }
   }
-  return JSON.stringify({ truncado: true, aviso: 'recorte reduzido antes do envio' })
+  trimArray('fontes')
+  trimArray('entidades')
+  trimArray('relacoes')
+  trimArray('ligacoes_entre_raizes')
+  raw = JSON.stringify(skeleton)
+  if (raw.length <= budget) return raw
+
+  trimArray('lacunas_entre_raizes')
+  skeleton.raizes = (working.raizes ?? []).map(({ id }) => ({ id }))
+  raw = JSON.stringify(skeleton)
+  if (raw.length <= budget) return raw
+
+  trimArray('raizes')
+  raw = JSON.stringify(skeleton)
+  if (raw.length <= budget) return raw
+
+  return budgetStub(budget)
+}
+
+/**
+ * Compacta o recorte dentro do orçamento do modo (`basico` 24k, `avancado` 60k,
+ * `roteiro` 120k), preservando primeiro cadeias/caminhos com suas evidências
+ * completas (trecho, localizador, nível, chave de independência) e fontes,
+ * removendo evidências de relações de menor prioridade gradualmente apenas quando
+ * necessário, e só depois cortando itens periféricos.
+ * Garante sempre `resultado.length <= budget` (inclusive quando `maxCharsOverride < 17`,
+ * recorrendo a `{}` para `2 <= budget < 17`, `0` para `budget === 1` e `""` para `budget <= 0`).
+ */
+function trimCaminhosPerPair(context: ChatContextPayload, maxPerPair: number): ChatContextPayload | null {
+  if (!Array.isArray(context.caminhos) || context.caminhos.length <= maxPerPair) return null
+  const perPair = new Map<string, number>()
+  const kept: GrafoCaminho[] = []
+  for (const c of context.caminhos) {
+    const key = Array.isArray(c?.par) && c.par.length === 2 ? `${c.par[0]}|${c.par[1]}` : ''
+    const n = perPair.get(key) ?? 0
+    if (key && n >= maxPerPair) continue
+    if (key) perPair.set(key, n + 1)
+    kept.push(c)
+  }
+  if (kept.length === context.caminhos.length) return null
+  const next = cloneContext(context)
+  next.caminhos = kept
+  const prio = GRAFO_PRIORITY.get(context)
+  if (prio) GRAFO_PRIORITY.set(next, prio)
+  return next
+}
+
+export function boundContextJson(
+  context: ChatContextPayload,
+  mode: ChatContextMode = 'basico',
+  maxCharsOverride?: number,
+): string {
+  const budget = resolveContextBudget(mode, maxCharsOverride)
+  const grafoPrio = GRAFO_PRIORITY.get(context)
+  const working = sanitizePublicContext(cloneContext(context))
+  if (grafoPrio) GRAFO_PRIORITY.set(working, grafoPrio)
+  const keptPublicRelIds = new Set((working.relacoes ?? []).map((r) => r?.id).filter((id): id is string => !!id))
+  sanitizePublicEvidencias(working, keptPublicRelIds)
+  sanitizePublicCases(working)
+  const lacunas = (working as unknown as Record<string, unknown>).semLacunas ? [] : lacunasEntreRaizes(working)
+  delete (working as unknown as Record<string, unknown>).semLacunas
+  if (lacunas.length) working.lacunas_entre_raizes = lacunas
+  else delete working.lacunas_entre_raizes
+
+  // Passo 0: se já cabe inteiro no orçamento do modo, preserva tudo (incluindo evidências e casos completos).
+  let raw = JSON.stringify(working)
+  if (raw.length <= budget) return raw
+  if (contextIsEmpty(working)) {
+    return budgetStub(budget)
+  }
+
+  const rootIds = new Set((working.raizes ?? []).map((r) => r.id).filter(Boolean))
+  const chain = identifyProtectedChain(working)
+  const hasGrafoViz = chain.grafoVizRelIds.size > 0
+
+  // Passo 1: remoção gradual de evidências no recorte completo (menor prioridade primeiro;
+  // cadeia protegida e, quando há grafo, vizinhança do grafo nunca são sacrificadas para manter
+  // relações periféricas do resto do chat_context).
+  const step1 = fitWithGradualEvidenceRemoval(working, budget, rootIds, chain, false, hasGrafoViz ? 2 : 3)
+  if (step1 !== null) return step1
+
+  // Passo 2: poda progressiva de itens periféricos e fontes não citadas por relações mantidas,
+  // mantendo evidências de todas as relações mantidas enquanto couber (remoção gradual por prioridade).
+  // Mantém nFontes proporcional às relações mantidas (evita relações órfãs sem fonte quando há grafo).
+  const scale = Math.max(1, budget / CHAT_CONTEXT_BUDGET.basico)
+  const listSteps: Array<[number, number, number, number]> = hasGrafoViz
+    ? [
+        [Math.round(45 * scale), Math.round(55 * scale), Math.round(55 * scale), Math.round(6 * scale)],
+        [Math.round(30 * scale), Math.round(40 * scale), Math.round(42 * scale), Math.round(4 * scale)],
+        ...(budget >= 48_000 ? ([
+          [44, 48, 52, 4],
+          [38, 40, 44, 4],
+          [32, 34, 38, 3],
+          [26, 28, 32, 3],
+          [22, 24, 28, 2],
+        ] as Array<[number, number, number, number]>) : []),
+        [24, 24, 28, 2],
+        [18, 20, 24, 2],
+        [14, 16, 18, 1],
+        [10, 12, 14, 1],
+        [6, 10, 10, 1],
+        [0, 0, 0, 1],
+        [0, 0, 0, 0],
+      ]
+    : [
+        [Math.round(45 * scale), Math.round(55 * scale), Math.round(35 * scale), Math.round(6 * scale)],
+        [Math.round(30 * scale), Math.round(40 * scale), Math.round(24 * scale), Math.round(4 * scale)],
+        [36, 48, 28, 4],
+        [24, 32, 18, 3],
+        [16, 22, 12, 2],
+        [10, 14, 8, 1],
+        [6, 10, 5, 1],
+        [0, 0, 0, 1],
+        [0, 0, 0, 0],
+      ]
+  let sliced = working
+  if (hasGrafoViz) {
+    // 2a: tenta preservar todos os caminhos + pontes + vizinhança com suas evidências,
+    // podando apenas o resto do chat_context (sem zerar a vizinhança).
+    const minKeepWithViz = Math.max(16, chain.relationIds.size + 1)
+    for (const [nEntidades, nRelacoes, nFontes, nCasos] of listSteps) {
+      if (nRelacoes < minKeepWithViz) continue
+      sliced = shrinkContextLists(working, nEntidades, nRelacoes, nFontes, nCasos, chain)
+      const fitted = fitWithGradualEvidenceRemoval(sliced, budget, rootIds, chain, false, 2)
+      if (fitted !== null) return fitted
+    }
+    // 2b: se caminhos alternativos redundantes por par impedem manter a vizinhança do grafo
+    // (ex.: 6 raízes com 18–33 caminhos alternativos), reduz para 2 melhores caminhos por par
+    // (já ordenados por saltos ASC, pontuacao DESC) antes de descartar vizinhança.
+    const trimmed2 = trimCaminhosPerPair(working, 2)
+    if (trimmed2) {
+      const chain2 = identifyProtectedChain(trimmed2)
+      const minKeep2 = Math.max(16, chain2.relationIds.size + 1)
+      for (const maxTier of [2, 3]) {
+        for (const [nEntidades, nRelacoes, nFontes, nCasos] of listSteps) {
+          if (nRelacoes < minKeep2) continue
+          sliced = shrinkContextLists(trimmed2, nEntidades, nRelacoes, nFontes, nCasos, chain2)
+          const fitted = fitWithGradualEvidenceRemoval(sliced, budget, rootIds, chain2, false, maxTier)
+          if (fitted !== null) return fitted
+        }
+      }
+    }
+  }
+  for (const [nEntidades, nRelacoes, nFontes, nCasos] of listSteps) {
+    sliced = shrinkContextLists(working, nEntidades, nRelacoes, nFontes, nCasos, chain)
+    const fitted = fitWithGradualEvidenceRemoval(sliced, budget, rootIds, chain, false, 3)
+    if (fitted !== null) return fitted
+  }
+
+  // Passo 2c: quando muitos caminhos alternativos por par (ex.: 6 raízes no modo básico 24k)
+  // excedem sozinhos o orçamento, reduz para 2 e depois 1 melhor caminho por par antes de
+  // encurtar textos ou sacrificar evidências da cadeia.
+  for (const maxPerPair of [2, 1]) {
+    const trimmed = trimCaminhosPerPair(working, maxPerPair)
+    if (!trimmed) continue
+    const trimmedChain = identifyProtectedChain(trimmed)
+    for (const [nEntidades, nRelacoes, nFontes, nCasos] of [
+      [24, 28, 30, 2],
+      [16, 20, 22, 1],
+      [10, 14, 16, 1],
+      [0, 0, 0, 0],
+    ] as Array<[number, number, number, number]>) {
+      sliced = shrinkContextLists(trimmed, nEntidades, nRelacoes, nFontes, nCasos, trimmedChain)
+      const fitted = fitWithGradualEvidenceRemoval(sliced, budget, rootIds, trimmedChain, false, 3)
+      if (fitted !== null) return fitted
+    }
+  }
+
+  // Passo 3: encurta textos longos APENAS de itens periféricos (cadeia segue intacta)
+  // e tenta com casos compactados antes de removê-los.
+  const peripheralSkip = {
+    entities: chain.entityIds,
+    relacoes: chain.relationIds,
+    fontes: chain.sourceIds,
+  }
+  const periphWork = cloneContext(working)
+  shortenContextText(periphWork, 300, peripheralSkip)
+  if (periphWork.casos?.length) periphWork.casos = compactCasesForBudget(periphWork.casos, 2, 240)
+  for (const [nEntidades, nRelacoes, nFontes, nCasos] of [
+    [16, 20, 12, 2],
+    [8, 12, 6, 1],
+    [0, 0, 0, 1],
+    [0, 0, 0, 0],
+  ] as Array<[number, number, number, number]>) {
+    sliced = shrinkContextLists(periphWork, nEntidades, nRelacoes, nFontes, nCasos, chain)
+    const fitted = fitWithGradualEvidenceRemoval(sliced, budget, rootIds, chain, false)
+    if (fitted !== null) return fitted
+  }
+
+  // Passo 4: se ainda excede (ex.: textos sintéticos gigantes dentro da própria cadeia),
+  // encurta textos descritivos preservando ainda a estrutura das evidências da cadeia;
+  // só remove evidências da própria cadeia gradualmente se mesmo sozinhas estourarem o orçamento.
+  const fullShrink = cloneContext(working)
+  for (const textMax of [300, 160, 80]) {
+    shortenContextText(fullShrink, textMax)
+    for (const [nEntidades, nRelacoes, nFontes, nCasos] of [
+      [10, 14, 8, 1],
+      [5, 8, 4, 0],
+      [0, 0, 0, 0],
+    ] as Array<[number, number, number, number]>) {
+      sliced = shrinkContextLists(fullShrink, nEntidades, nRelacoes, nFontes, nCasos, chain)
+      const fitted = fitWithGradualEvidenceRemoval(sliced, budget, rootIds, chain, false)
+      if (fitted !== null) return fitted
+    }
+    const fittedLast = fitWithGradualEvidenceRemoval(sliced, budget, rootIds, chain, true)
+    if (fittedLast !== null) return fittedLast
+  }
+
+  // Passo 5: formato compacto preservando relações, fontes e caminhos (com evidências da cadeia primeiro;
+  // só remove evidências da cadeia se mesmo sozinhas estourarem o teto).
+  {
+    const corta = (t: unknown, n: number) => typeof t === 'string' ? (t.length > n ? `${t.slice(0, Math.max(0, n - 1))}…` : t) : t
+    const rels = [
+      ...working.relacoes.filter((r) => chain.relationIds.has(r.id)),
+      ...working.relacoes.filter((r) => !chain.relationIds.has(r.id)),
+    ]
+    for (const keepChainEv of [true, false]) {
+      for (const n of [40, 24, 12, 0]) {
+        const rs = rels.slice(0, Math.max(n, chain.relationIds.size))
+        const rsIds = new Set(rs.map((r) => r.id))
+        const ents = new Set([...chain.entityIds, ...rs.flatMap((r) => [r.origem, r.destino].filter((id): id is string => !!id))])
+        const fs = new Set([...chain.sourceIds, ...rs.flatMap((r) => r.fontes ?? [])])
+        const compacto = {
+          raizes: working.raizes.map(({ id, nome, tipo }) => ({ id, nome: corta(nome, 120), tipo })),
+          entidades: working.entidades.filter((e) => ents.has(e.id)).map((e) => ({ id: e.id, nome: corta(e.nome, 120), tipo: e.tipo, nota: corta(e.nota, 120) })),
+          relacoes: rs.map((r) => ({ id: r.id, origem: r.origem, destino: r.destino, tipo: r.tipo, periodo: r.periodo, afirmacao: corta(r.afirmacao, 240), limite: corta(r.limite, 100), fontes: r.fontes })),
+          fontes: working.fontes.filter((f) => fs.has(f.id)).map((f) => {
+            const evs = keepChainEv && chain.sourceIds.has(f.id) && Array.isArray(f.evidencias)
+              ? f.evidencias
+                .filter((ev) => typeof ev?.relationship_id === 'string' && rsIds.has(ev.relationship_id.trim()))
+                .map((ev) => ({
+                  ...ev,
+                  ...(typeof ev.passage_locator === 'string' ? { passage_locator: corta(ev.passage_locator, 120) } : {}),
+                  ...(typeof ev.excerpt_text === 'string' ? { excerpt_text: corta(ev.excerpt_text, 160) } : {}),
+                }))
+              : []
+            return {
+              id: f.id,
+              titulo: corta(f.titulo, 90),
+              ...(evs.length ? { evidencias: evs } : {}),
+            }
+          }),
+          casos: [],
+          ligacoes_entre_raizes: working.ligacoes_entre_raizes,
+          lacunas_entre_raizes: working.lacunas_entre_raizes,
+          ...copyExtraPaths(working),
+        }
+        raw = JSON.stringify(compacto)
+        if (raw.length <= budget) return raw
+      }
+    }
+  }
+
+  // Passo 6: último recurso com garantia absoluta de teto (`<= budget`).
+  if (working.raizes.length) {
+    return enforceHardBudget(working, sliced, budget)
+  }
+  return budgetStub(budget)
 }
 
 /** Apelidos "[n]" que o recorte enviado realmente mostra, por tipo. Lista vazia não vira enum. */
@@ -1953,14 +3497,36 @@ function apelidosDoRecorteEnviado(system: string): { entidades: string[]; relaco
   const push = (lista: string[], value: unknown) => {
     if (typeof value === 'string' && /^\[\d+\]$/.test(value) && !lista.includes(value)) lista.push(value)
   }
+  // Allowlist de apelidos de relações: só relações presentes em `node.relacoes` entram no enum.
+  const presentRelAliases = new Set<string>()
+  if (node && typeof node === 'object' && !Array.isArray(node)) {
+    const rawRels = (node as Record<string, unknown>).relacoes
+    if (Array.isArray(rawRels)) {
+      for (const item of rawRels) {
+        if (item && typeof item === 'object' && typeof (item as { id?: unknown }).id === 'string') {
+          const id = (item as { id: string }).id
+          if (/^\[\d+\]$/.test(id)) {
+            presentRelAliases.add(id)
+            push(rel, id)
+          }
+        }
+      }
+    }
+  }
   const walk = (value: unknown, key?: string): void => {
     if (typeof value === 'string') {
       if (key === 'origem' || key === 'destino' || key === 'de' || key === 'para' || key === 'via') push(ent, value)
+      if (key === 'relationship_id' && presentRelAliases.has(value)) push(rel, value)
+      if (key === 'source_id') push(fon, value)
       return
     }
     if (Array.isArray(value)) {
-      if ((key === 'relacoes' || key === 'fontes' || key === 'via') && value.every((item) => item == null || typeof item === 'string')) {
-        const lista = key === 'fontes' ? fon : key === 'via' ? ent : rel
+      if ((key === 'relacoes' || key === 'elos' || key === 'relationships' || key === 'edges') && value.every((item) => item == null || typeof item === 'string')) {
+        for (const item of value) if (typeof item === 'string' && presentRelAliases.has(item)) push(rel, item)
+        return
+      }
+      if ((key === 'fontes' || key === 'via' || key === 'entidades' || key === 'entities' || key === 'nodes' || key === 'nos' || key === 'par') && value.every((item) => item == null || typeof item === 'string')) {
+        const lista = key === 'fontes' ? fon : ent
         for (const item of value) push(lista, item)
         return
       }
@@ -1969,8 +3535,8 @@ function apelidosDoRecorteEnviado(system: string): { entidades: string[]; relaco
     }
     if (!value || typeof value !== 'object') return
     const obj = value as Record<string, unknown>
-    if ((key === 'raizes' || key === 'entidades') && typeof obj.id === 'string') push(ent, obj.id)
-    if (key === 'relacoes' && typeof obj.id === 'string') push(rel, obj.id)
+    if ((key === 'raizes' || key === 'entidades' || key === 'intermediarios' || key === 'via') && typeof obj.id === 'string') push(ent, obj.id)
+    if (key === 'relacoes' && typeof obj.id === 'string' && presentRelAliases.has(obj.id)) push(rel, obj.id)
     if (key === 'fontes' && typeof obj.id === 'string') push(fon, obj.id)
     for (const [childKey, child] of Object.entries(obj)) walk(child, childKey)
   }
@@ -5052,7 +6618,7 @@ export function validateChatBody(body: unknown): { ok: true; request: ChatReques
   }
   const ctx = contexto as Record<string, unknown>
   if (!Array.isArray(ctx.entidades)) return { ok: false, message: 'entidades ausentes.' }
-  if (ctx.entidades.length > CHAT_ENTITY_MAX) return { ok: false, message: 'no máximo 3 entidades.' }
+  if (ctx.entidades.length > CHAT_ENTITY_MAX) return { ok: false, message: 'no máximo 6 entidades.' }
   const entidades: string[] = []
   for (const id of ctx.entidades) {
     if (typeof id !== 'string' || !ENTITY_RE.test(id)) return { ok: false, message: 'id de entidade inválido.' }
@@ -5258,6 +6824,39 @@ export interface PreparedError {
   event: ChatSseEvent
 }
 
+/**
+ * `grafoCaminhos` e `fichasDensas` fora do try de `recuperarContexto`.
+ * Erro ou timeout devolve o chat_context já obtido e registra só `{evento:'grafo_falhou'}`.
+ * Fichas que lançam descartam o grafo inteiro: caminho sem ficha não segue.
+ * Ausência do método (não é falha) funde com fichas vazias, como antes.
+ */
+async function aplicarGrafoSeguro(
+  db: ChatDb,
+  context: ChatContextPayload,
+  raizes: string[],
+): Promise<{ context: ChatContextPayload; usedGrafo: boolean }> {
+  if (!db.grafoCaminhos) return { context, usedGrafo: false }
+  try {
+    const grafo = await db.grafoCaminhos(raizes)
+    const relIds = Array.isArray(grafo?.relacoes)
+      ? grafo.relacoes.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+      : []
+    let densas: FichasDensasResult = { fichas: [], dossies: {} }
+    if (relIds.length > 0 && db.fichasDensas) {
+      try {
+        densas = await db.fichasDensas(relIds, 60)
+      } catch {
+        console.info(JSON.stringify({ evento: 'grafo_falhou' }))
+        return { context, usedGrafo: false }
+      }
+    }
+    return { context: mergeGrafoIntoContext(context, grafo, densas), usedGrafo: true }
+  } catch {
+    console.info(JSON.stringify({ evento: 'grafo_falhou' }))
+    return { context, usedGrafo: false }
+  }
+}
+
 export async function prepareChat(input: {
   userId: string | null
   body: unknown
@@ -5307,6 +6906,7 @@ export async function prepareChat(input: {
   let pautaPlan: PautaPlan | undefined
   let context: ChatContextPayload
   let recovered: ContextoRecuperado
+  let usedGrafo = false
   try {
     recovered = await recuperarContexto(input.db, request.mensagem, entityIds, pauta)
     context = recovered.context
@@ -5319,6 +6919,26 @@ export async function prepareChat(input: {
       pautaPlan = expanded.plan
     }
     context = sanitizePublicContext(context)
+    const ausenteEncerra = entityIds.length === 0
+      && (soLigacaoComAusente(request.mensagem, recovered.ausentes, context)
+        || imperativoSoComAusente(request.mensagem, recovered.ausentes, context))
+    if (
+      !pautaPlan
+      && !ausenteEncerra
+      && input.db.grafoCaminhos
+      && !onlyGenericRootMatch(context, entityIds, recovered.query)
+    ) {
+      const raizesGrafo = resolveGrafoRoots(entityIds, recovered, context)
+      if (raizesGrafo.length >= 1) {
+        // Fora de MAX_CHAMADAS_CONTEXTO (ver a constante). Pool max=1: as duas
+        // chamadas seguem em sequência, nunca em Promise.all. Erro ou timeout
+        // aqui não derruba o chat_context já obtido. Fichas que falham descartam
+        // o grafo inteiro: caminho sem ficha não segue.
+        const fundido = await aplicarGrafoSeguro(input.db, context, raizesGrafo)
+        context = fundido.context
+        usedGrafo = fundido.usedGrafo
+      }
+    }
   } catch {
     // A consulta falha antes da reserva: não há crédito nem orçamento para devolver.
     return fail('rede', 'Falha ao consultar a base.')
@@ -5360,8 +6980,11 @@ export async function prepareChat(input: {
 
     const msgOrdem = recovered.ausentes.length ? `${request.mensagem}\nbrasil` : request.mensagem
     context = ordenarRecortePorPergunta(context, msgOrdem, recovered.nomeados)
-    if (!pautaPlan && perguntaDeLigacao(request.mensagem) && (context.raizes ?? []).length >= 2) context = await pontePrototipo(input.db, context, MAX_CHAMADAS_CONTEXTO - recovered.chamadas)
-    const apelidos = apelidarRecorte(context).idPorNumero
+    if (!pautaPlan && !usedGrafo && perguntaDeLigacao(request.mensagem) && (context.raizes ?? []).length >= 2) {
+      context = sanitizePublicContext(await pontePrototipo(input.db, context, MAX_CHAMADAS_CONTEXTO - recovered.chamadas))
+    }
+    const contextoPrompt = pautaPlan ? context : withSemLacunas(context)
+    const apelidos = apelidarRecorte(contextoPrompt, request.modelo).idPorNumero
     const system = buildSystemPrompt(request.modelo, context, !!pautaPlan, recovered.ausentes)
     const requestBody = modelRequestBody(request.modelo, system, request.mensagem)
     const estimate = chatSpendCeilingUsd(request.modelo, requestBody)
