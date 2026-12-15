@@ -185,6 +185,7 @@ test('/metodo/ usa os números da base mesclada e o histórico cita ligações r
   assert.match(metodo, /cartão da ligação/);
   assert.match(metodo, /lista de ligações do tema/);
   assert.match(metodo, /confiança baixa · fonte única/);
+  assert.match(metodo, /na ficha a linha fica «baixa · fonte única»/);
   assert.match(metodo, /não aparece no mapa-múndi/);
   assert.match(metodo, /nem no canvas do grafo/);
   assert.equal(metodo.includes('marcação visível dessas ligações ainda não existe'), false);
