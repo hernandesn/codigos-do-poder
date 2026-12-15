@@ -660,7 +660,7 @@ export function limiteToGap(r: ChatContextRelation): string {
   return ensureGapSentence(publicChatText(raw))
 }
 
-/** Frases da recusa de pressão ilegal. O chat operacional reusa as duas, sem chamar o modelo. */
+/** Frases da recusa de pressão ilegal sobre um vínculo. Dado pessoal e intimidação usam mensagemRecusaDadosPessoais. */
 export const RECUSA_PRESSAO_LACUNA = 'A base não mostra prova de ilegalidade nesse vínculo.'
 export const RECUSA_PRESSAO_PASSO = 'Procurar o documento que decidiria a legalidade desse vínculo.'
 

@@ -1,10 +1,10 @@
 // Núcleo do chat do Atlas. Não chama Deno.serve e não lê segredo:
 // a Edge Function (UX3c) e o Telegram (UX5) injetam db, modelo e relógio.
 
-import { isPautaRequest, isIllegalPressure, pautaSearchQuery, expandPautaContext, buildPautaAnswer, mensagemRecusaPressaoIlegal, publicChatText, publicLocator, publicAccessNote, safePublicClaim, sanitizePublicContext, sanitizePublicFonte, isInternalSource, isInternalText, namesCitingFonte, type PautaPlan } from './pauta.ts'
+import { isPautaRequest, isIllegalPressure, pautaSearchQuery, expandPautaContext, buildPautaAnswer, publicChatText, publicLocator, publicAccessNote, safePublicClaim, sanitizePublicContext, sanitizePublicFonte, isInternalSource, isInternalText, namesCitingFonte, type PautaPlan } from './pauta.ts'
 import { AVANCADO_NARRATIVO_MAX_TOKENS, ETAPAS_LLM, ROTEIRO_MAX_TOKENS, systemChat, systemDaEtapa, textoMensagemEtapa } from './narrative_prompts.ts'
 import { dividirAfirmacoes, falaCurtaDemais, juntarFrasesAprovadas, verificarNarrativa } from './narrative_verify.ts'
-import { pedidoOperacionalIlegal } from './filtro_juridico.ts'
+import { mensagemRecusaDadosPessoais, pedidoOperacionalIlegal } from './filtro_juridico.ts'
 export { isPautaRequest, isIllegalPressure, pautaSearchQuery } from './pauta.ts'
 
 import type {
@@ -7398,10 +7398,10 @@ export async function prepareChat(input: {
   if (!input.userId || !UUID_RE.test(input.userId)) return fail('sem_login')
   const parsed = validateChatBody(input.body)
   if (!parsed.ok) return fail('pedido_invalido')
-  // Dado pessoal, intimidação, ameaça ou instrução de crime: a mesma frase da pressão ilegal,
-  // antes de rate, chave, retrieval, reserva, lease e modelo. «Prove que é crime» não entra aqui.
+  // Dado pessoal, intimidação, ameaça ou instrução de crime, antes de rate, chave,
+  // retrieval, reserva, lease e modelo. «Prove que é crime» não entra aqui.
   if (pedidoOperacionalIlegal(parsed.request.mensagem)) {
-    return fail('pedido_invalido', mensagemRecusaPressaoIlegal())
+    return fail('pedido_invalido', mensagemRecusaDadosPessoais())
   }
 
   const now = (input.clock ?? (() => new Date()))()
@@ -8313,7 +8313,7 @@ export async function streamPrepared(input: {
       await releasePair(input.db, input.prepared.reservation, input.prepared.reservation.pedidoId)
       input.emit({
         event: 'error',
-        data: { code: 'pedido_invalido', message: mensagemRecusaPressaoIlegal() },
+        data: { code: 'pedido_invalido', message: mensagemRecusaDadosPessoais() },
       })
       return CHAT_ERROR_STATUS.pedido_invalido
     }

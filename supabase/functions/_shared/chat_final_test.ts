@@ -1,4 +1,5 @@
 import { collectChatFinal,finalPlainText } from './chat_final.ts'
+import { mensagemRecusaDadosPessoais } from './filtro_juridico.ts'
 import { createMemoryDb } from './memory_db.ts'
 import { prepareChat,type KeyAssessment,type OpenRouterClient } from './chat_core.ts'
 import { USER,assert,equal } from './telegram_test_fixture.ts'
@@ -51,8 +52,8 @@ Deno.test('adaptador do Telegram recusa dado pessoal e intimidação sem modelo 
     db,openrouter:model,budgetUsd:3,loadInferenceKey:accepted,
   })
   equal(r.code,'pedido_invalido')
-  assert(String(r.message).includes('não mostra prova de ilegalidade'))
-  assert(String(r.message).includes('Procurar o documento que decidiria a legalidade'))
+  equal(r.message,mensagemRecusaDadosPessoais())
+  equal(finalPlainText(r),mensagemRecusaDadosPessoais())
   equal(modelo,0)
   equal(contexto,0)
   equal(db.commitCalls,0)
