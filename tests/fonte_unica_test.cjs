@@ -58,14 +58,15 @@ function carregarRotulo(html) {
 test('mural: a função e os rótulos estão no HTML, o mapa-múndi e o canvas não', () => {
   const html = read('mapa/index.html');
   const css = read('mapa/mapa.css');
-  assert.match(html, /function rotuloFonteUnica\(e\)/);
-  assert.match(html, /function htmlFonteUnica\(e\)/);
+  assert.match(html, /function rotuloFonteUnica\(e,confJa\)/);
+  assert.match(html, /function htmlFonteUnica\(e,confJa\)/);
   assert.ok(html.includes('fonte única'));
   assert.ok(html.includes('confiança baixa · fonte única'));
-  assert.match(html, /<small>\$\{\(e\.fontes\|\|\[\]\)\.length\} fonte\$\{\(e\.fontes\|\|\[\]\)\.length===1\?'':'s'\}\$\{htmlFonteUnica\(e\)\}/);
-  assert.match(html, /k==='Confiança'\?htmlFonteUnica\(item\):''/);
-  assert.match(html, /\$\{esc\(statusLabel\(e\)\)\}\$\{sufixoIndicado\(e\)\}\$\{htmlFonteUnica\(e\)\}<\/small>/);
-  assert.match(html, /\$\{htmlFonteUnica\(e\)\}<\/small><\/li>/);
+  assert.equal(html.includes("rotuloFonteUnica(e).texto!=='confiança baixa · fonte única'"), false);
+  assert.match(html, /<small>\$\{\(e\.fontes\|\|\[\]\)\.length\} fonte\$\{\(e\.fontes\|\|\[\]\)\.length===1\?'':'s'\}\$\{htmlFonteUnica\(e,true\)\}/);
+  assert.match(html, /k==='Confiança'\?htmlFonteUnica\(item,true\):''/);
+  assert.match(html, /\$\{esc\(statusLabel\(e\)\)\}\$\{sufixoIndicado\(e\)\}\$\{htmlFonteUnica\(e,norm\(statusLabel\(e\)\)\.includes\('confianca'\)\)\}<\/small>/);
+  assert.match(html, /\$\{htmlFonteUnica\(e,confJa\)\}<\/small><\/li>/);
   assert.match(css, /\.fonte-unica\{font-style:italic\}/);
   assert.match(css, /\.fonte-unica-baixa\{font-weight:600\}/);
   assert.equal((html.match(/style="/g) || []).length, 1);
@@ -119,6 +120,12 @@ test('rotuloFonteUnica na base mesclada: 1812, 13 baixas, zero nas demais', () =
   const baixaUma = rotulo({ fontes: ['s1'], confianca: 'baixa' });
   assert.equal(baixaUma.texto, 'confiança baixa · fonte única');
   assert.equal(baixaUma.classe.includes('fonte-unica-baixa'), true);
+  const baixaJa = rotulo({ fontes: ['s1'], confianca: 'baixa' }, true);
+  assert.equal(baixaJa.texto, 'fonte única');
+  assert.equal(baixaJa.classe, 'fonte-unica fonte-unica-baixa');
+  const altaJa = rotulo({ fontes: ['s1'], confianca: 'alta' }, true);
+  assert.equal(altaJa.texto, 'fonte única');
+  assert.equal(altaJa.classe, 'fonte-unica');
 });
 
 function extrairConst(src, nome) {
@@ -197,7 +204,10 @@ test('lista do tema não repete confiança baixa', () => {
       if (semAviso.includes(item.id)) {
         vistos.add(item.id);
         assert.equal(n, 1, item.id);
-        assert.equal(vezes(item.small, 'confiança baixa · fonte única'), 1, item.id);
+        assert.match(item.small, /confiança baixa · /, item.id);
+        assert.match(item.small, /<span class="fonte-unica fonte-unica-baixa">fonte única<\/span>/, item.id);
+        assert.equal(vezes(item.small, 'fonte única'), 1, item.id);
+        assert.equal(item.small.includes('confiança baixa · fonte única'), false, item.id);
         assert.equal(item.small.includes('confiança baixa · confiança'), false, item.id);
       }
       const c = tv.confianca_nao_alta?.[item.id];
@@ -217,6 +227,101 @@ test('lista do tema não repete confiança baixa', () => {
   const smallVarias = smallsDaLista(varias)[0].small;
   assert.equal(vezes(smallVarias, 'confiança baixa'), 1);
   assert.equal(smallVarias.includes('fonte única'), false);
+});
+
+function textoDe(html) {
+  return html.replace(/<[^>]+>/g, '');
+}
+
+function avaliarSuperficie(html, edge, expr) {
+  const host = { e: edge, aviso: null };
+  const context = vm.createContext(host);
+  const source = [
+    extrairNorm(html),
+    extrairConst(html, 'esc'),
+    extrairConst(html, 'indicadoDe'),
+    extrairConst(html, 'sufixoIndicado'),
+    extrairConst(html, 'statuses'),
+    extrairConst(html, 'statusLabel'),
+    extrairFuncao(html, 'rotuloFonteUnica'),
+    extrairFuncao(html, 'htmlFonteUnica'),
+    extrairFuncao(html, 'relationHtml'),
+    'const e=this.e,item=this.e,a=null,b=null,aviso=this.aviso,pinned=false;',
+    'const relationType=v=>typeof v==="string"?v:"Relação";',
+    'const nodes=new Map();',
+    'function extensionReady(){return false;}',
+    'function sourceHtml(){return "";}',
+    'this.saida=(' + expr + ');',
+  ].join('\n');
+  vm.runInContext(source, context, { filename: 'mapa/index.html:superficie' });
+  return host.saida;
+}
+
+function extrairEntre(html, inicio, fim) {
+  const start = html.indexOf(inicio);
+  assert.notEqual(start, -1, inicio);
+  const end = html.indexOf(fim, start + inicio.length);
+  assert.notEqual(end, -1, fim);
+  return html.slice(start, end);
+}
+
+test('as 13 de confiança baixa com fonte única não repetem a confiança', () => {
+  const html = read('mapa/index.html');
+  const base = mergeParts(
+    JSON.parse(read('dados-nucleo.json')),
+    JSON.parse(read('dados-extensao.json')),
+  );
+  const baixas = base.conexoes.filter(e => e.confianca === 'baixa' && Array.isArray(e.fontes) && e.fontes.length === 1);
+  assert.equal(baixas.length, 13);
+  const tipExpr = extrairEntre(html, 'tip.innerHTML=', '`;').slice('tip.innerHTML='.length) + '`';
+  const fichaExpr = extrairEntre(html, "[['Registro',item.id.replaceAll", ".join('')") + ".join('')";
+  const temas = JSON.parse(
+    html.match(/<script id="research-views" type="application\/json">([\s\S]*?)<\/script>/)[1],
+  ).filter(v => v && v.grupo === 'tema');
+  const emTema = new Set();
+  for (const e of baixas) {
+    const tip = avaliarSuperficie(html, e, tipExpr);
+    assert.equal(vezes(tip, 'confiança baixa'), 1, e.id + ' tooltip: ' + tip);
+    assert.match(tip, /1 fonte · <span class="fonte-unica fonte-unica-baixa">fonte única<\/span>/, e.id);
+    assert.equal(tip.includes('confiança baixa · fonte única'), false, e.id);
+    const linhas = avaliarSuperficie(html, e, fichaExpr);
+    const forte = linhas.match(/<span>Confiança<\/span><strong>([\s\S]*?)<\/strong>/);
+    assert.ok(forte, e.id);
+    assert.equal(textoDe(forte[1]), 'baixa · fonte única', e.id);
+    assert.match(forte[1], /class="fonte-unica fonte-unica-baixa"/, e.id);
+    assert.equal(forte[1].includes('confiança baixa'), false, e.id);
+    assert.equal(vezes(linhas, 'confiança baixa'), 0, e.id);
+    const card = avaliarSuperficie(html, e, 'relationHtml(this.e,this.e.origem)');
+    const small = card.match(/<small>([\s\S]*?)<\/small>/)[1];
+    assert.equal(vezes(small, 'confiança baixa'), 1, e.id + ' cartão: ' + small);
+    assert.match(small, /<span class="fonte-unica fonte-unica-baixa">confiança baixa · fonte única<\/span>/, e.id);
+    for (const tv of temas) {
+      if (!(tv.ligacoes || []).includes(e.id)) continue;
+      emTema.add(e.id);
+      const lista = smallsDaLista(htmlListaTema(html, [e], tv));
+      assert.equal(lista.length, 1, e.id);
+      assert.equal(vezes(lista[0].small, 'confiança baixa'), 1, e.id + ' lista: ' + lista[0].small);
+      assert.match(lista[0].small, /<span class="fonte-unica fonte-unica-baixa">fonte única<\/span>/, e.id);
+    }
+  }
+  assert.equal(emTema.size, 4);
+  const comAviso = htmlListaTema(html, [baixas[0]], {
+    confianca_nao_alta: { [baixas[0].id]: 'baixa' },
+    aviso_na_ficha: { [baixas[0].id]: 'confiança baixa · nota editorial' },
+  });
+  const smallAviso = smallsDaLista(comAviso)[0].small;
+  assert.equal(vezes(smallAviso, 'confiança baixa'), 1, smallAviso);
+  assert.match(smallAviso, /<span class="fonte-unica fonte-unica-baixa">fonte única<\/span>/);
+  assert.equal(smallAviso.includes('confiança baixa · fonte única'), false);
+  const statusComConf = {
+    id: 'X-STATUS', origem: 'a', destino: 'b', tipo: 't', periodo: '2020',
+    fontes: ['s1'], confianca: 'baixa', estado: 'confiança baixa no estado',
+  };
+  const cardEstado = avaliarSuperficie(html, statusComConf, 'relationHtml(this.e,this.e.origem)');
+  const smallEstado = cardEstado.match(/<small>([\s\S]*?)<\/small>/)[1];
+  assert.equal(vezes(smallEstado, 'confiança baixa'), 1, smallEstado);
+  assert.match(smallEstado, /<span class="fonte-unica fonte-unica-baixa">fonte única<\/span>/);
+  assert.equal(smallEstado.includes('confiança baixa · fonte única'), false);
 });
 
 test('JSON de dados e a derivação do mapa-múndi não mudaram', () => {
