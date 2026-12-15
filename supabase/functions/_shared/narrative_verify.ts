@@ -1,12 +1,18 @@
 // Verificador por elo. Roda sobre o texto e o contexto efetivamente enviado.
 // Frase declarativa com sujeito nomeado e verbo é fato: precisa de elo ou fonte.
 // Erro: fato sem âncora, âncora fora do contexto, crime como fato sem documento que o sustente,
-// anúncio dito como posse, Fazenda dita como Economia, encontro de terceiro dito como
-// reunião exclusiva ou jantar de Esteves. Essas três valem para toda frase, qualquer tipo
-// e qualquer âncora (elo ou fonte). Entram o texto citado (título, localizador, evidência,
-// afirmação, limite) e o elo ou a fonte do contexto sobre o mesmo assunto, mesmo sem citação.
-// Âncora só de fonte que sustenta a afirmação não reprova. HIPÓTESE:, atribuição
-// («segundo ...», «a PF diz») e negação («não foi ...») também não.
+// anúncio dito como posse, Fazenda dita como Economia, jantar de Lula dito como encontro de Esteves.
+// Essas três valem para toda frase, qualquer tipo e qualquer âncora (elo ou fonte). Entram o
+// texto citado (título, localizador, evidência, afirmação, limite) e o elo ou a fonte do
+// contexto sobre o mesmo assunto, mesmo sem citação. A autoria só bloqueia quando a frase
+// atribui o jantar ou a reunião a Esteves (organizou o jantar, jantar exclusivo de ou
+// organizado por Esteves, Esteves convocou uma reunião exclusiva, reunião de portas fechadas
+// de Esteves, Esteves reuniu ou fez a reunião a portas fechadas) e algum elo ou fonte do
+// contexto enviado — qualquer um, citado ou não, com ou sem token em comum com a frase —
+// menciona o jantar ou a reunião de empresários ou banqueiros organizado por Lula, em 31/8,
+// ou com Lula anfitrião. «Portas fechadas» e «convocou uma reunião» sem essa atribuição não
+// entram. Elo ou fonte citado que diz que Esteves organizou o encontro não reprova.
+// HIPÓTESE:, atribuição («segundo ...», «a PF diz») e negação («não foi ...») também não.
 // Aviso: hipótese sem rótulo, rótulo sem âncora, e o resto da âncora que não sustenta
 // (histórico como atual, indireta como controle, fundo como direto, período, direção).
 // Hipótese dita como certeza no fechamento é erro.
@@ -305,8 +311,6 @@ const CERTEZA = /\b(decide quem manda|vai expulsar|queda e iminente|o sistema va
 
 const RE_POSSE = /\b(tomou posse|empossad|ja e ministro|ja assumiu|assumiu o ministerio|posse consumada)\b/
 const RE_ECONOMIA = /\b(ministerio da economia|ministro da economia)\b/
-const RE_AUTORIA_FORTE = /\b(reuniao exclusiva|jantar exclusivo|organizou o jantar)\b/
-const RE_AUTORIA_FRACA = /\b(convocou uma reuniao|portas fechadas)\b/
 
 // Não ligam dois assuntos diferentes. Fazenda, nome de pessoa e órgão específico ficam de fora.
 const PALAVRA_FRACA = new Set([
@@ -468,6 +472,37 @@ function sustentaAutoria(texto: string, frase: string, nomes: Set<string>): bool
   return daFrase.some((nome) => orgs.has(nome))
 }
 
+// A frase põe Esteves como quem fez o jantar ou a reunião. Gatilho genérico não basta.
+function atribuiEncontroAEsteves(frase: string): boolean {
+  const f = fold(frase)
+  if (!/\besteves\b/.test(f)) return false
+  if (/\besteves\s+organiz\w+\s+(?:o\s+|um\s+|uma\s+)?jantar\b/.test(f)) return true
+  if (/\bjantar(?:\s+exclusiv\w+)?\s+(?:de|do|da|organizad\w+\s+por)\s+(?:andre\s+)?esteves\b/.test(f)) return true
+  if (/\besteves\s+(?:convoc\w+|organiz\w+)\s+(?:uma\s+|a\s+)?reuniao\s+exclusiva\b/.test(f)) return true
+  if (/\breuniao\s+exclusiva\s+(?:de|do|da|organizad\w+\s+por|convocad\w+\s+por)\s+(?:andre\s+)?esteves\b/.test(f)) return true
+  if (/\breuniao\s+de\s+portas\s+fechadas\s+(?:de|do)\s+(?:andre\s+)?esteves\b/.test(f)) return true
+  if (/\besteves\s+(?:reuniu|reune|reunem|fez|faz|organiz\w+|convoc\w+)\b(?:\s+\S+){0,10}\s+portas\s+fechadas\b/.test(f)) return true
+  return false
+}
+
+// Elo ou fonte do jantar de Lula em 31/8: empresários ou banqueiros, Lula organizador ou anfitrião.
+function pecaEhJantarDeLula(texto: string): boolean {
+  for (const match of texto.matchAll(/\b(jantar|reuniao)\b/g)) {
+    const indice = match.index ?? 0
+    const janela = texto.slice(Math.max(0, indice - 100), Math.min(texto.length, indice + 100))
+    const data = /\b31\s*\/\s*0?8\b|\b31\s+de\s+agosto\b/.test(janela)
+    const setor = /\b(empresari\w*|banqueir\w*)\b/.test(janela)
+    const lula = /\blula\b/.test(janela)
+    const anfitriao = lula && /\banfitri\w*\b/.test(janela)
+    const organiza = lula && /\b(organiz\w*|convoc\w*|promov\w*|oferec\w*)\b/.test(janela)
+    if (anfitriao) return true
+    if (organiza && (/\bjantar\b/.test(janela) || setor)) return true
+    if (data && (lula || setor)) return true
+    if (setor && lula) return true
+  }
+  return false
+}
+
 function soFonte(citados: PecaIntegridade[]): boolean {
   return citados.length > 0 && citados.every((peca) => peca.kind === 'fonte')
 }
@@ -510,19 +545,11 @@ function pastaBloqueia(frase: string, pecas: PecaIntegridade[], ids: ReadonlySet
 }
 
 function autoriaBloqueia(frase: string, pecas: PecaIntegridade[], ids: ReadonlySet<string>, nomes: Set<string>): boolean {
-  const f = fold(frase)
-  const forte = RE_AUTORIA_FORTE.test(f)
-  const fraca = !forte && RE_AUTORIA_FRACA.test(f)
-  if (!forte && !fraca) return false
+  if (!atribuiEncontroAEsteves(frase)) return false
   const citados = pecasCitadas(pecas, ids)
-  const elos = citados.filter((peca) => peca.kind === 'elo')
-  if (elos.some((peca) => sustentaAutoria(peca.texto, frase, nomes))) return false
-  if (soFonte(citados) && citados.some((peca) => sustentaAutoria(peca.texto, frase, nomes))) return false
-  const citadoContradiz = elos.some((peca) => /\b(jantar|reuniao)\b/.test(peca.texto) && !sustentaAutoria(peca.texto, frase, nomes))
-  if (citadoContradiz) return true
-  if (pecas.some((peca) => sustentaAutoria(peca.texto, frase, nomes))) return false
-  if (forte) return true
-  return pecas.some((peca) => /\b(jantar|reuniao exclusiva)\b/.test(peca.texto))
+  if (citados.some((peca) => sustentaAutoria(peca.texto, frase, nomes))) return false
+  // O jantar de Lula pode estar noutro elo, sem token em comum com a frase.
+  return pecas.some((peca) => pecaEhJantarDeLula(peca.texto))
 }
 
 function motivosIntegridade(
