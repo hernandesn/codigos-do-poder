@@ -1335,8 +1335,11 @@ class FormaRealTest(unittest.TestCase):
 
     def test_paragrafo_unico_dos_textos_reais_parte_sem_mudar_palavras(self):
         import re as _re
+        raiz = Path(__file__).resolve().parents[2]
+        if not (raiz / 'out' / 'dbg-redigir.log').exists() or not (raiz / 'in' / 'traduzido-1209-p.json').exists():
+            self.skipTest('dados reais fora do repositório ausentes (out/dbg-redigir.log, in/traduzido-1209-p.json)')
         textos = _textos_dbg()
-        doc = json.loads((Path(__file__).resolve().parents[2] / 'in' / 'traduzido-1209-p.json').read_text(encoding='utf-8'))
+        doc = json.loads((raiz / 'in' / 'traduzido-1209-p.json').read_text(encoding='utf-8'))
         por_id = {it['id']: it for it in doc['itens']}
         for ident in ('n0126', 'n0511', 'n0102', 'x_master_pf_stf_1209'):
             cru = textos[ident]
