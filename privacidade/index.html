@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; font-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Privacidade — Códigos do Poder</title>
+  <meta name="description" content="O que o código do site guarda no navegador e no banco, e com quem esses dados passam.">
+  <meta property="og:title" content="Privacidade — Códigos do Poder">
+  <meta property="og:description" content="O que o código do site guarda no navegador e no banco, e com quem esses dados passam.">
+  <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="icon" href="/favicon-16.png" type="image/png" sizes="16x16">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180">
+  <link rel="manifest" href="/site.webmanifest">
+  <meta name="theme-color" content="#0a0706">
+  <link rel="stylesheet" href="/landing.css">
+</head>
+<body class="pagina-texto">
+  <div class="atmos" aria-hidden="true"></div>
+  <header class="topo">
+    <a class="marca" href="/">
+      <img class="marca-selo" src="/img/selo-cp-96.png" width="44" height="44" alt="">
+      <span>Códigos do Poder<small>atlas documental</small></span>
+    </a>
+    <div class="topo-acoes">
+      <a class="btn btn-sangue btn-pq" href="/mapa/">Abrir o mural</a>
+    </div>
+  </header>
+  <main class="texto">
+    <p class="rubrica">Atualizado em <time datetime="2026-12-14">14/12/2026</time></p>
+    <h1>Privacidade</h1>
+    <p class="nota">Descrição feita a partir do código publicado do site e da função do chat, em 14/12/2026.</p>
+
+    <h2>Quem responde</h2>
+    <p>Hernandes Nogueira, autor do atlas, responde por este site. Ainda não há um canal público de contato. Ele será indicado nesta página quando existir.</p>
+
+    <h2>Sem conta</h2>
+    <p>As páginas estáticas saem do domínio deste site. O CNAME é aion.hernandesnogueira.com.br e o código aceita também a origem https://hernandesn.github.io. O repositório não nomeia o hospedeiro. Quem entrega essas páginas vê os dados técnicos da conexão, como o IP. As tabelas daqui não gravam IP. As fontes tipográficas e as imagens saem do próprio site.</p>
+    <p>Os HTML e JS públicos não chamam document.cookie e não carregam script de análise. O script do Turnstile, nas páginas em que entra, é de terceiro. Este repositório não mostra se ele grava cookie.</p>
+
+    <h2>No seu navegador</h2>
+    <p>O mural guarda alguns dados só neste navegador, em localStorage. Limpar os dados do site apaga o que está abaixo.</p>
+    <ul>
+      <li>A sessão de login, na chave codigos-do-poder:auth:v1.</li>
+      <li>O aviso de dica já visto, na chave aion.dica-toque, e o tutorial já visto, na chave aion.tutorial.</li>
+      <li>As edições que você faz no mural, na chave codigos-do-poder:mural:v26. O salvamento escreve só nesse armazenamento. O código não envia essas edições ao servidor.</li>
+      <li>O rascunho da pergunta que você está digitando, na chave codigos-do-poder:chat-draft:v1.</li>
+    </ul>
+    <p>Chaves antigas do mural, da v2 à v11 e da v16 à v25, podem continuar neste navegador. O código lê a mais nova e não as apaga.</p>
+
+    <h2>Conta</h2>
+    <p>E-mail e senha são enviados ao serviço de autenticação do Supabase (/auth/v1). O navegador guarda, na chave citada, o access token, o refresh token e o instante de expiração. As migrations deste repositório não criam coluna de e-mail nem de senha. Quem guarda a conta e a sessão do servidor é o serviço de autenticação. Quando o cadastro pede confirmação, o código pede que o link volte para este site. Sair da conta, no código, é logout local. Apagar a conta não está no código.</p>
+    <p>Cadastro e login no <a href="/mapa/">mural</a> e na <a href="/vincular.html">página de vínculo</a> carregam o script de challenges.cloudflare.com e enviam o token do desafio ao Supabase. O código daqui não descreve o que esse script lê no navegador.</p>
+
+    <h2>Perguntas ao AION</h2>
+    <p>A função do chat recebe a mensagem atual e não recebe o texto das perguntas anteriores. No mesmo pedido seguem o modo escolhido, até 3 ids de ficha, a vista e, se já houver, o id da conversa. O pedido ao OpenRouter leva a mensagem atual e o recorte, para o modelo de linguagem.</p>
+    <p>O insert do log não tem coluna para o texto da pergunta. A migração 002 registra isso: «Não há coluna para o texto da pergunta.» Sem ficha no pedido, o texto normalizado segue como argumento de busca de chat_context e essa função não o insere.</p>
+    <p>O log grava identificador da conta, identificador da conversa, slug do modelo, tokens, custo (o do provedor, se vier número; senão o estimado), latência, até 3 ids de ficha vindos no pedido, estado e data. Sem ficha no pedido, essa lista vai vazia. O recorte lido para montar o contexto não entra nessa coluna. Também ficam a cota diária de 20 perguntas no Básico, o saldo, o livro de movimentos desse saldo e uma linha por tentativa com a conta e o instante (teto de 10 no minuto e 200 no dia).</p>
+    <p>Não digite dados pessoais sensíveis na pergunta.</p>
+
+    <h2>Telegram</h2>
+    <p>O vínculo é opcional. Se você ligar a conta, guardamos o id numérico do Telegram, o id da conta, um id do vínculo e a data. O código em claro não fica: guardamos o hash, aceito por 10 minutos. Também ficam o instante em que os códigos pendentes são revogados, o número do update (sem o texto), hashes de sessão contra repetição, e os instantes do limite de uso. O texto da mensagem não entra nessas tabelas. Ele segue o caminho do chat e a política do Telegram.</p>
+
+    <h2>Com quem os dados passam</h2>
+    <ul>
+      <li>Quem entrega as páginas (a hospedagem do domínio).</li>
+      <li>Supabase, no login e no banco.</li>
+      <li>Cloudflare, no Turnstile.</li>
+      <li>OpenRouter, no modelo.</li>
+      <li>Telegram, se você usar o vínculo.</li>
+    </ul>
+
+    <h2>Seus direitos</h2>
+    <p>A LGPD assegura acesso, correção, exclusão e revogação. O prazo definido para guardar os registros de uso é de 90 dias. A rotina que os apaga ainda não está no código publicado. A exclusão de conta está prevista, mas ainda não existe. O site continua sem canal público de contato, que será indicado nesta página quando existir.</p>
+    <p>Desvincular o Telegram está no código. Apagar a conta, não.</p>
+
+    <h2>Mudanças</h2>
+    <p>Esta página muda quando o código mudar. A data está no topo.</p>
+    <p>Veja a <a href="/">capa</a> e a página de <a href="/metodo/">método</a>.</p>
+  </main>
+  <footer class="rodape">
+    <div class="marca marca-pq"><img class="marca-selo" src="/img/selo-cp-96.png" width="28" height="28" alt=""><span>Códigos do Poder</span></div>
+    <nav aria-label="Rodapé"><a href="/#exemplos">Exemplos</a><a href="/metodo/">Método</a><a href="/privacidade/">Privacidade</a></nav>
+    <p>Atlas documental de <a href="https://hernandesnogueira.com.br/" rel="noreferrer">Hernandes Nogueira</a></p>
+  </footer>
+</body>
+</html>

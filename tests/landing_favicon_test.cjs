@@ -20,7 +20,7 @@ const FAVICON_FILES = [
   'site.webmanifest',
 ];
 
-const PAGES = ['index.html', '404.html', 'inicio/index.html', 'mapa/index.html'];
+const PAGES = ['index.html', '404.html', 'inicio/index.html', 'mapa/index.html', 'metodo/index.html', 'privacidade/index.html'];
 
 const LINKS = [
   ['icon', '/favicon.ico'],
