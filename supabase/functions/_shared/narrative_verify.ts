@@ -5,14 +5,22 @@
 // Essas três valem para toda frase, qualquer tipo e qualquer âncora (elo ou fonte). Entram o
 // texto citado (título, localizador, evidência, afirmação, limite) e o elo ou a fonte do
 // contexto sobre o mesmo assunto, mesmo sem citação. A autoria só bloqueia quando a frase
-// atribui o jantar ou a reunião a Esteves (organizou o jantar, jantar exclusivo de ou
-// organizado por Esteves, Esteves convocou uma reunião exclusiva, reunião de portas fechadas
-// de Esteves, Esteves reuniu ou fez a reunião a portas fechadas) e algum elo ou fonte do
-// contexto enviado — qualquer um, citado ou não, com ou sem token em comum com a frase —
-// menciona o jantar ou a reunião de empresários ou banqueiros organizado por Lula, em 31/8,
-// ou com Lula anfitrião. «Portas fechadas» e «convocou uma reunião» sem essa atribuição não
-// entram. Elo ou fonte citado que diz que Esteves organizou o encontro não reprova.
-// HIPÓTESE:, atribuição («segundo ...», «a PF diz») e negação («não foi ...») também não.
+// atribui o jantar ou a reunião a Esteves (organizou o jantar, jantar de ou organizado por
+// Esteves, o jantar foi organizado por Esteves, Esteves convocou uma reunião exclusiva,
+// reunião exclusiva ou reunião organizada ou convocada por Esteves, reunião de portas
+// fechadas de Esteves, Esteves reuniu a portas fechadas, Esteves fez, organizou ou convocou
+// um jantar, reunião ou encontro a portas fechadas) e algum elo ou fonte do contexto
+// enviado — qualquer um, citado ou não, com ou sem token em comum com a frase — tem Lula
+// na janela do jantar ou da reunião e (31/8 ou 31 de agosto, ou Lula organizador, anfitrião,
+// convocador ou promotor). Empresários com Lula, sem data e sem esse papel, não arma.
+// 31/8 com empresários sem Lula não arma. «Portas fechadas» e «convocou uma reunião» sem
+// essa atribuição não entram. «Esteves fez um comentário sobre as portas fechadas» não entra.
+// Elo ou fonte citado só deixa de reprovar se o organizador extraído for Esteves. Lula ou
+// outro nome no texto citado não sustenta a frase que põe Esteves como autor.
+// HIPÓTESE:, atribuição («segundo ...», «a PF diz») e negação do próprio enunciado
+// («não tomou posse», «ainda não foi empossado», «não assumiu», «não é ministro da
+// Economia», «não organizou», «não convocou», «não foi reunião exclusiva») também não.
+// «Não» em outro trecho («não em 2025», «não interino», «não um almoço») não isenta.
 // Aviso: hipótese sem rótulo, rótulo sem âncora, e o resto da âncora que não sustenta
 // (histórico como atual, indireta como controle, fundo como direto, período, direção).
 // Hipótese dita como certeza no fechamento é erro.
@@ -435,16 +443,6 @@ function sustentaEconomia(texto: string): boolean {
   return RE_ECONOMIA.test(texto) && !/\bfazenda\b/.test(texto)
 }
 
-function nomesNaFrase(frase: string, nomes: Set<string>): string[] {
-  const saida = new Set<string>()
-  for (const token of tokensDaFrase(frase)) {
-    if (!tokenNomeado(token, nomes)) continue
-    const f = fold(token)
-    if (f.length >= 3) saida.add(f)
-  }
-  return [...saida]
-}
-
 function ultimoNomeUtil(trecho: string): string | null {
   const palavras = trecho.trim().split(/\s+/).filter((parte) => parte.length >= 3 && !FUNCAO.has(parte))
   return palavras.length ? palavras[palavras.length - 1] : null
@@ -463,13 +461,12 @@ function organizadoresNoTexto(texto: string): Set<string> {
   return achados
 }
 
-function sustentaAutoria(texto: string, frase: string, nomes: Set<string>): boolean {
+// Só Esteves, como organizador extraído do texto citado, sustenta a autoria.
+// «Lula organizou» não isenta a frase que atribui o jantar a Esteves, mesmo com «Lula» na frase.
+function sustentaAutoria(texto: string): boolean {
   if (!/\b(jantar|reuniao)\b/.test(texto)) return false
   if (!/\b(exclusiv\w*|convoc\w*|organiz\w*)\b/.test(texto)) return false
-  const orgs = organizadoresNoTexto(texto)
-  const daFrase = nomesNaFrase(frase, nomes)
-  if (!daFrase.length) return orgs.size === 0
-  return daFrase.some((nome) => orgs.has(nome))
+  return organizadoresNoTexto(texto).has('esteves')
 }
 
 // A frase põe Esteves como quem fez o jantar ou a reunião. Gatilho genérico não basta.
@@ -481,25 +478,43 @@ function atribuiEncontroAEsteves(frase: string): boolean {
   if (/\besteves\s+(?:convoc\w+|organiz\w+)\s+(?:uma\s+|a\s+)?reuniao\s+exclusiva\b/.test(f)) return true
   if (/\breuniao\s+exclusiva\s+(?:de|do|da|organizad\w+\s+por|convocad\w+\s+por)\s+(?:andre\s+)?esteves\b/.test(f)) return true
   if (/\breuniao\s+de\s+portas\s+fechadas\s+(?:de|do)\s+(?:andre\s+)?esteves\b/.test(f)) return true
-  if (/\besteves\s+(?:reuniu|reune|reunem|fez|faz|organiz\w+|convoc\w+)\b(?:\s+\S+){0,10}\s+portas\s+fechadas\b/.test(f)) return true
+  if (/\besteves\s+(?:reuniu|reune|reunem)\b(?:\s+\S+){0,10}\s+portas\s+fechadas\b/.test(f)) return true
+  // O verbo precisa trazer jantar, reunião ou encontro. «Fez um comentário sobre as portas fechadas» fica de fora.
+  if (/\besteves\s+(?:fez|faz|organiz\w+|convoc\w+)\s+(?:(?:um|uma|o|a|os|as|de|do|da|hoje|ontem|agora)\s+)*(?:jantar|reuniao|encontro)\b(?:\s+\S+){0,10}\s+portas\s+fechadas\b/.test(f)) return true
+  // «o jantar [exclusivo] foi organizado por Esteves», «a reunião foi organizada/convocada por Esteves».
+  if (/\bjantar\b(?:\s+\S+){0,8}\s+organizad\w+\s+por\s+(?:andre\s+)?esteves\b/.test(f)) return true
+  if (/\breuniao\b(?:\s+\S+){0,8}\s+(?:organizad\w+|convocad\w+)\s+por\s+(?:andre\s+)?esteves\b/.test(f)) return true
   return false
 }
 
-// Elo ou fonte do jantar de Lula em 31/8: empresários ou banqueiros, Lula organizador ou anfitrião.
+// Lula na janela do jantar ou da reunião, e data ou papel de Lula. Coocorrência solta não arma.
+function lulaComPapelNoEncontro(janela: string): boolean {
+  if (/\blula\s+(?:(?:e|foi|era)\s+)?(?:(?:o|a)\s+)?(?:organiz\w*|convoc\w*|promov\w*|oferec\w*|anfitri\w*)\b/.test(janela)) return true
+  if (/\b(?:organizad\w*|convocad\w*|promovid\w*|oferecid\w*)\s+por\s+(?:(?:o|a)\s+)?lula\b/.test(janela)) return true
+  if (/\banfitri\w*\s+lula\b/.test(janela)) return true
+  return false
+}
+
 function pecaEhJantarDeLula(texto: string): boolean {
   for (const match of texto.matchAll(/\b(jantar|reuniao)\b/g)) {
     const indice = match.index ?? 0
     const janela = texto.slice(Math.max(0, indice - 100), Math.min(texto.length, indice + 100))
+    if (!/\blula\b/.test(janela)) continue
     const data = /\b31\s*\/\s*0?8\b|\b31\s+de\s+agosto\b/.test(janela)
-    const setor = /\b(empresari\w*|banqueir\w*)\b/.test(janela)
-    const lula = /\blula\b/.test(janela)
-    const anfitriao = lula && /\banfitri\w*\b/.test(janela)
-    const organiza = lula && /\b(organiz\w*|convoc\w*|promov\w*|oferec\w*)\b/.test(janela)
-    if (anfitriao) return true
-    if (organiza && (/\bjantar\b/.test(janela) || setor)) return true
-    if (data && (lula || setor)) return true
-    if (setor && lula) return true
+    if (data || lulaComPapelNoEncontro(janela)) return true
   }
+  return false
+}
+
+// «Não» só isenta quando nega posse, pasta ou autoria. «Não em 2025» e «não interino» não negam.
+function negaEnunciadoIntegridade(frase: string): boolean {
+  const f = fold(frase)
+  if (/\b(?:ainda\s+)?nao\s+tomou\s+posse\b/.test(f)) return true
+  if (/\b(?:ainda\s+)?nao\s+(?:foi\s+)?empossad\w*/.test(f)) return true
+  if (/\b(?:ainda\s+)?nao\s+assumiu\b/.test(f)) return true
+  if (/\b(?:ainda\s+)?nao\s+(?:e|era|seria)\s+(?:(?:o|a|um|uma)\s+)?ministro\s+da\s+economia\b/.test(f)) return true
+  if (/\b(?:ainda\s+)?nao\s+(?:organiz\w*|convoc\w*)\b/.test(f)) return true
+  if (/\b(?:ainda\s+)?nao\s+foi\s+(?:(?:uma|um|a|o)\s+)?(?:reuniao|jantar)\b/.test(f)) return true
   return false
 }
 
@@ -544,10 +559,10 @@ function pastaBloqueia(frase: string, pecas: PecaIntegridade[], ids: ReadonlySet
   return false
 }
 
-function autoriaBloqueia(frase: string, pecas: PecaIntegridade[], ids: ReadonlySet<string>, nomes: Set<string>): boolean {
+function autoriaBloqueia(frase: string, pecas: PecaIntegridade[], ids: ReadonlySet<string>): boolean {
   if (!atribuiEncontroAEsteves(frase)) return false
   const citados = pecasCitadas(pecas, ids)
-  if (citados.some((peca) => sustentaAutoria(peca.texto, frase, nomes))) return false
+  if (citados.some((peca) => sustentaAutoria(peca.texto))) return false
   // O jantar de Lula pode estar noutro elo, sem token em comum com a frase.
   return pecas.some((peca) => pecaEhJantarDeLula(peca.texto))
 }
@@ -562,7 +577,7 @@ function motivosIntegridade(
   const saida: string[] = []
   if (RE_POSSE.test(f) && posseBloqueia(frase, pecas, ids)) saida.push('anunciado_como_posse')
   if (RE_ECONOMIA.test(f) && pastaBloqueia(frase, pecas, ids, nomes)) saida.push('pasta_incompativel')
-  if (autoriaBloqueia(frase, pecas, ids, nomes)) saida.push('autoria_encontro_nao_sustentada')
+  if (autoriaBloqueia(frase, pecas, ids)) saida.push('autoria_encontro_nao_sustentada')
   return saida
 }
 
@@ -779,12 +794,12 @@ export function verificarNarrativa(entrada: EntradaVerificacao): ResultadoVerifi
         severidade = pior(severidade, 'aviso')
         motivos.push(falha)
       }
-    } else if (/\b(reuniao exclusiva|organizou o jantar|ministro da economia|tomou posse)\b/.test(fold(frase)) && tipo === 'fato' && !rotulo && !imprensa && !atribuida && !/\bnao\b/.test(fold(frase))) {
+    } else if (/\b(reuniao exclusiva|organizou o jantar|ministro da economia|tomou posse)\b/.test(fold(frase)) && tipo === 'fato' && !rotulo && !imprensa && !atribuida && !negaEnunciadoIntegridade(frase)) {
       severidade = 'erro'
       if (!motivos.includes('fato_sem_ancora')) motivos.push('fato_sem_ancora')
     }
-    // Rótulo, atribuição («segundo a Folha», «a PF diz») e negação não reprovam estas três.
-    const isentaBloqueio = rotulo || imprensa || atribuida || /\bnao\b/.test(fold(frase))
+    // Rótulo, atribuição («segundo a Folha», «a PF diz») e negação do enunciado não reprovam estas três.
+    const isentaBloqueio = rotulo || imprensa || atribuida || negaEnunciadoIntegridade(frase)
     if (!isentaBloqueio) {
       for (const motivo of motivosIntegridade(frase, pecas, new Set(ancorasDeFato), nomesSujeito)) {
         severidade = 'erro'
