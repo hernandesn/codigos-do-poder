@@ -1219,6 +1219,63 @@ function raizConfirmadaPorNome(raiz: { nome?: string }, nomeNorm: string): boole
   return raizNomeadaPor(raiz, nomeNorm)
 }
 
+function tokensDistintivos(texto: string): string[] {
+  return foldName(texto).split(' ').filter((palavra) => palavra.length >= 4)
+}
+
+function equivalentesDeToken(token: string): string[] {
+  if (token === 'foundation' || token === 'fundacao') return ['foundation', 'fundacao']
+  return [token]
+}
+
+function tokensDaRaiz(raiz: { nome?: string }): Set<string> {
+  const tokens = new Set<string>()
+  for (const parte of [raiz.nome || '', ...segmentosDe(raiz.nome || '')]) {
+    for (const token of tokensDistintivos(parte)) tokens.add(token)
+  }
+  return tokens
+}
+
+function tokensDoPedido(nome: { norm: string; original?: string }): Set<string> {
+  const tokens = new Set<string>([
+    ...tokensDistintivos(foldName(nome.original || nome.norm)),
+    ...tokensDistintivos(nome.norm),
+  ])
+  return tokens
+}
+
+function tokenNaLista(token: string, lista: Set<string>): boolean {
+  return equivalentesDeToken(token).some((item) => lista.has(item))
+}
+
+/** Todo token de `preciso` aparece em `tenho`. Conjunto vazio não cobre. */
+function tokensCobertos(preciso: Set<string>, tenho: Set<string>): boolean {
+  if (!preciso.size) return false
+  for (const token of preciso) if (!tokenNaLista(token, tenho)) return false
+  return true
+}
+
+/**
+ * Homônimo: há token em comum e cada lado tem um token que o outro não tem
+ * (Alexandre de Moraes × Alexandre de Rothschild, ou × Marcos Augusto de Moraes).
+ * Não é homônimo quando o canônico confirma o nome, quando um nome é só a forma
+ * curta do outro (Mauá dentro de Barão de Mauá; Sul América Vida na razão social)
+ * nem quando o alias não repete token (OSF → Open Society Foundations).
+ */
+function raizHomonima(raiz: { nome?: string }, nomes: readonly { norm: string; original?: string }[]): boolean {
+  if (!nomes.length || !foldName(raiz.nome || '')) return false
+  if (nomes.some((nome) => raizConfirmadaPorNome(raiz, nome.norm))) return false
+  const tokensRaiz = tokensDaRaiz(raiz)
+  for (const nome of nomes) {
+    const pedido = tokensDoPedido(nome)
+    const compartilha = [...pedido].some((token) => tokenNaLista(token, tokensRaiz))
+    if (!compartilha) continue
+    if (tokensCobertos(pedido, tokensRaiz) || tokensCobertos(tokensRaiz, pedido)) continue
+    return true
+  }
+  return false
+}
+
 /** Sufixos contíguos de um nome próprio colado. Não gera prefixo solto ("banco do"). */
 function sufixosContiguosDeNome(norm: string): string[] {
   const words = norm.split(' ').filter(Boolean)
@@ -1862,19 +1919,24 @@ export async function recuperarContexto(
       }
       buscasNome += 1
       const achado = await call([], consulta)
-      if (contextIsEmpty(achado)) {
-        if (i === 0) principalVazio = true
-        continue
-      }
       let confirmou = false
-      for (const raiz of achado.raizes ?? []) {
-        if (!raiz?.id || !raizConfirmadaPorNome(raiz, consulta)) continue
-        confirmou = true
-        if (!idPorNome.has(nome.norm)) idPorNome.set(nome.norm, raiz.id)
-        if (!idPorNome.has(consulta)) idPorNome.set(consulta, raiz.id)
-        cobertos.add(consulta)
-        if (raizesDe(context).some((item) => item.id === raiz.id)) continue
-        if (!acertosNovos.includes(raiz.id)) acertosNovos.push(raiz.id)
+      if (!contextIsEmpty(achado)) {
+        for (const raiz of achado.raizes ?? []) {
+          if (!raiz?.id || !raizConfirmadaPorNome(raiz, consulta)) continue
+          confirmou = true
+          if (!idPorNome.has(nome.norm)) idPorNome.set(nome.norm, raiz.id)
+          if (!idPorNome.has(consulta)) idPorNome.set(consulta, raiz.id)
+          cobertos.add(consulta)
+          if (raizesDe(context).some((item) => item.id === raiz.id)) continue
+          if (!acertosNovos.includes(raiz.id)) acertosNovos.push(raiz.id)
+        }
+      }
+      // Nome inteiro não confirmou. Só homônimo (token dos dois lados) vira ausência.
+      // Forma curta, razão social mais longa e alias sem token em comum ficam.
+      if (i === 0 && !confirmou) {
+        const raizes = (achado.raizes ?? []).filter((raiz) => raiz?.id && foldName(raiz.nome || ''))
+        const aproveitavel = raizes.some((raiz) => !raizHomonima(raiz, [nome]))
+        if (!aproveitavel) principalVazio = true
       }
       if (confirmou) {
         confirmouAlgum = true
@@ -1915,7 +1977,7 @@ export async function recuperarContexto(
   const porNomeAll: string[] = []
   const porAnoAll: string[] = []
   for (const raiz of raizesDe(context)) {
-    if (!raiz.id) continue
+    if (!raiz.id || raizHomonima(raiz, nomes)) continue
     if (confirmadosIniciais.has(raiz.id) || nomes.some((nome) => raizNomeadaPor(raiz, nome.norm))) {
       if (!porNomeAll.includes(raiz.id)) porNomeAll.push(raiz.id)
     } else if (raizNomeadaPorAno(raiz.nome || '', mensagem)) {
@@ -1948,23 +2010,32 @@ export async function recuperarContexto(
     }
   }
 
+  // Seleção explícita do mural fica. No texto, homônimo parcial sai do recorte e do grafo.
+  let idsHomonimos = new Set<string>()
+  if (origem !== 'selecao') {
+    const limpo = separarHomonimos(context, nomes)
+    context = limpo.context
+    idsHomonimos = limpo.cair
+  }
+
   const nomeados: string[] = []
+  const cabeNomeado = (id: string | undefined): id is string => !!id && !idsHomonimos.has(id)
   for (const nome of nomes) {
     const id = idPorNome.get(nome.norm)
-    if (id && !nomeados.includes(id)) nomeados.push(id)
+    if (cabeNomeado(id) && !nomeados.includes(id)) nomeados.push(id)
   }
   for (const id of idPorNome.values()) {
-    if (id && !nomeados.includes(id)) nomeados.push(id)
+    if (cabeNomeado(id) && !nomeados.includes(id)) nomeados.push(id)
   }
   for (const id of acertosNovos) {
-    if (id && !nomeados.includes(id)) nomeados.push(id)
+    if (cabeNomeado(id) && !nomeados.includes(id)) nomeados.push(id)
   }
   const raizesResolvidas: string[] = []
   if (origem === 'selecao' && entityIds.length > 0) {
     for (const id of entityIds) if (id && !raizesResolvidas.includes(id)) raizesResolvidas.push(id)
   } else {
     for (const id of [...finaisAll, ...raizesDe(context).map((r) => r.id), ...nomeados]) {
-      if (id && !raizesResolvidas.includes(id)) raizesResolvidas.push(id)
+      if (id && !idsHomonimos.has(id) && !raizesResolvidas.includes(id)) raizesResolvidas.push(id)
     }
   }
   const raizesResolvidasCap = raizesResolvidas.slice(0, CHAT_ENTITY_MAX)
@@ -2026,6 +2097,36 @@ export async function recuperarContexto(
   }
 
   return { context, query, origem, ausentes: faltam, chamadas, nomeados, raizesResolvidas: raizesResolvidasCap, textoVazio }
+}
+
+function separarHomonimos(
+  ctx: ChatContextPayload,
+  nomes: readonly { norm: string }[],
+): { context: ChatContextPayload; cair: Set<string> } {
+  const cair = new Set<string>()
+  if (!nomes.length) return { context: ctx, cair }
+  const raizes = (ctx.raizes ?? []).filter((raiz) => raiz?.id)
+  for (const raiz of raizes) {
+    if (raiz.id && raizHomonima(raiz, nomes)) cair.add(raiz.id)
+  }
+  if (!cair.size) return { context: ctx, cair }
+  const ficar = raizes.filter((raiz) => raiz.id && !cair.has(raiz.id))
+  if (!ficar.length) return { context: vazioContexto(), cair }
+  const relacoes = (ctx.relacoes ?? []).filter((rel) => !cair.has(rel.origem || '') && !cair.has(rel.destino || ''))
+  const usados = new Set(ficar.map((raiz) => raiz.id as string))
+  for (const rel of relacoes) {
+    if (rel.origem) usados.add(rel.origem)
+    if (rel.destino) usados.add(rel.destino)
+  }
+  const entidades = (ctx.entidades ?? []).filter((ent) => ent?.id && usados.has(ent.id))
+  const fonteIds = new Set<string>()
+  for (const rel of relacoes) for (const id of rel.fontes ?? []) if (id) fonteIds.add(id)
+  const fontes = (ctx.fontes ?? []).filter((fonte) => fonte?.id && fonteIds.has(fonte.id))
+  const next: ChatContextPayload = { ...ctx, raizes: ficar, entidades, relacoes, fontes }
+  if (ctx.ligacoes_entre_raizes) {
+    next.ligacoes_entre_raizes = ctx.ligacoes_entre_raizes.filter((item) => !cair.has(item.de) && !cair.has(item.para))
+  }
+  return { context: next, cair }
 }
 
 function nomeCurto(nome: string): string {
@@ -6369,6 +6470,11 @@ function soLigacaoComAusente(mensagem: string, ausentes: readonly string[], ctx:
   })
 }
 
+/** Nome pedido sem nenhuma ponta na base. Recusa antes do crédito, mesmo sem ser pergunta de ligação. */
+function recorteVazioComAusente(ausentes: readonly string[], ctx: ChatContextPayload): boolean {
+  return ausentes.length > 0 && contextIsEmpty(ctx)
+}
+
 /** Imperativo que só cita ausente e não achou raiz. Recusa antes do crédito, como a ligação. */
 function imperativoSoComAusente(mensagem: string, ausentes: readonly string[], ctx: ChatContextPayload): boolean {
   if (!ausentes.length || !contextIsEmpty(ctx)) return false
@@ -7232,9 +7338,12 @@ export async function prepareChat(input: {
       pautaPlan = expanded.plan
     }
     context = sanitizePublicContext(context)
-    const ausenteEncerra = entityIds.length === 0
-      && (soLigacaoComAusente(request.mensagem, recovered.ausentes, context)
-        || imperativoSoComAusente(request.mensagem, recovered.ausentes, context))
+    // Contexto vazio com nome ausente: nem a seleção que não resolveu puxa grafo ou ficha.
+    const ausenteEncerra = recorteVazioComAusente(recovered.ausentes, context)
+      || (entityIds.length === 0 && (
+        soLigacaoComAusente(request.mensagem, recovered.ausentes, context)
+        || imperativoSoComAusente(request.mensagem, recovered.ausentes, context)
+      ))
     if (
       !pautaPlan
       && !ausenteEncerra
@@ -7257,10 +7366,10 @@ export async function prepareChat(input: {
     return fail('rede', 'Falha ao consultar a base.')
   }
   // Sem recorte aproveitável (contexto vazio com ausente) ou seleção fora da pergunta: fora_da_base antes de reserveCredits.
-  if (entityIds.length === 0 && soLigacaoComAusente(request.mensagem, recovered.ausentes, context)) {
-    return fail('fora_da_base', mensagemForaDaBase(recovered.ausentes))
-  }
-  if (entityIds.length === 0 && imperativoSoComAusente(request.mensagem, recovered.ausentes, context)) {
+  // A seleção que não devolveu raiz não segura a reserva: o nome pedido continua ausente.
+  if (recorteVazioComAusente(recovered.ausentes, context)
+    || (entityIds.length === 0 && soLigacaoComAusente(request.mensagem, recovered.ausentes, context))
+    || (entityIds.length === 0 && imperativoSoComAusente(request.mensagem, recovered.ausentes, context))) {
     return fail('fora_da_base', mensagemForaDaBase(recovered.ausentes))
   }
   if (selecaoForaDaPergunta(request.mensagem, context, recovered.textoVazio, entityIds)) {
