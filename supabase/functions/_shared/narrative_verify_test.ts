@@ -38,6 +38,53 @@ const contexto: ContextoNarrativo = {
 
 const apelidos = { '1': 'BR26_B01', '2': 'RL11' }
 
+const eloJantarLula = {
+  id: 'JL318',
+  origem: 'luiz_inacio_lula_da_silva',
+  destino: 'andre_esteves',
+  tipo: 'encontro',
+  afirmacao: 'Lula organizou o jantar de empresários e banqueiros em 31/8. André Esteves estava entre os presentes.',
+  periodo: '31/8',
+  estado: 'retrato_documental',
+  fontes: ['JL-F01'],
+}
+
+function contextoComJantarLula(base: ContextoNarrativo = contexto): ContextoNarrativo {
+  return {
+    ...base,
+    raizes: [...(base.raizes ?? []), { id: 'luiz_inacio_lula_da_silva', nome: 'Luiz Inácio Lula da Silva' }],
+    relacoes: [...(base.relacoes ?? []), eloJantarLula],
+    fontes: [...(base.fontes ?? []), {
+      id: 'JL-F01',
+      titulo: 'Jantar de empresários e banqueiros organizado por Lula em 31/8',
+      localizador: 'Lula anfitrião',
+    }],
+  }
+}
+
+// O jantar fica noutro elo e não compartilha token com a frase ancorada em BR26_B01.
+function contextoJantarLulaOutroElo(): ContextoNarrativo {
+  return {
+    ...contexto,
+    raizes: [...contexto.raizes, { id: 'luiz_inacio_lula_da_silva', nome: 'Luiz Inácio Lula da Silva' }],
+    relacoes: [...contexto.relacoes, {
+      id: 'JAN01',
+      origem: 'luiz_inacio_lula_da_silva',
+      destino: 'empresarios',
+      tipo: 'encontro',
+      afirmacao: 'Lula organizou o jantar de empresários e banqueiros em 31/8.',
+      periodo: '31/8',
+      estado: 'retrato_documental',
+      fontes: ['JL-F01'],
+    }],
+    fontes: [...(contexto.fontes ?? []), {
+      id: 'JL-F01',
+      titulo: 'Jantar de empresários e banqueiros organizado por Lula em 31/8',
+      localizador: 'Lula anfitrião',
+    }],
+  }
+}
+
 Deno.test('divide frases', () => {
   const frases = dividirAfirmacoes('Uma. Duas! Três?')
   assert(frases.length === 3, String(frases.length))
@@ -123,7 +170,7 @@ Deno.test('Fazenda não vira Economia', () => {
 Deno.test('jantar de terceiro não vira reunião exclusiva', () => {
   const relatorio = verificarNarrativa({
     texto: 'André Esteves organizou o jantar exclusivo em 2026 [1].',
-    contexto,
+    contexto: contextoComJantarLula(),
     apelidos,
   })
   assert(relatorio.aprovado === false, 'reprova')
@@ -132,24 +179,24 @@ Deno.test('jantar de terceiro não vira reunião exclusiva', () => {
 
 Deno.test('posse, pasta e autoria ancoradas são erro; hipótese, segundo e negação não', () => {
   const frases = [
-    { texto: 'O convidado tomou posse no Ministério da Fazenda em 2026 [2].', motivo: 'anunciado_como_posse' },
-    { texto: 'O convite é para o Ministério da Economia em 2026 [2].', motivo: 'pasta_incompativel' },
-    { texto: 'André Esteves organizou o jantar exclusivo em 2026 [1].', motivo: 'autoria_encontro_nao_sustentada' },
+    { texto: 'O convidado tomou posse no Ministério da Fazenda em 2026 [2].', motivo: 'anunciado_como_posse', base: contexto },
+    { texto: 'O convite é para o Ministério da Economia em 2026 [2].', motivo: 'pasta_incompativel', base: contexto },
+    { texto: 'André Esteves organizou o jantar exclusivo em 2026 [1].', motivo: 'autoria_encontro_nao_sustentada', base: contextoComJantarLula() },
   ]
   for (const item of frases) {
-    const cru = verificarNarrativa({ texto: item.texto, contexto, apelidos })
+    const cru = verificarNarrativa({ texto: item.texto, contexto: item.base, apelidos })
     assert(cru.aprovado === false, item.motivo)
     assert(cru.erros.some((frase) => frase.motivos.includes(item.motivo)), JSON.stringify(cru.erros))
-    const hipotese = verificarNarrativa({ texto: `HIPÓTESE: ${item.texto}`, contexto, apelidos })
+    const hipotese = verificarNarrativa({ texto: `HIPÓTESE: ${item.texto}`, contexto: item.base, apelidos })
     assert(hipotese.aprovado === true, `HIPÓTESE ${item.motivo} ${JSON.stringify(hipotese.erros)}`)
     assert(hipotese.erros.every((frase) => !frase.motivos.includes(item.motivo)), 'rótulo sem erro')
-    const segundo = verificarNarrativa({ texto: `Segundo a Folha, ${item.texto}`, contexto, apelidos })
+    const segundo = verificarNarrativa({ texto: `Segundo a Folha, ${item.texto}`, contexto: item.base, apelidos })
     assert(segundo.aprovado === true, `segundo ${item.motivo} ${JSON.stringify(segundo.erros)}`)
     assert(segundo.erros.every((frase) => !frase.motivos.includes(item.motivo)), 'atribuição sem erro')
   }
   const negada = verificarNarrativa({
     texto: 'Não foi reunião exclusiva de André Esteves em 2026 [1].',
-    contexto,
+    contexto: contextoComJantarLula(),
     apelidos,
   })
   assert(negada.aprovado === true, JSON.stringify(negada.erros))
@@ -467,7 +514,7 @@ Deno.test('integridade vale com âncora só de fonte, sem sujeito e em pergunta'
 
   const fonteJantar = verificarNarrativa({
     texto: 'André Esteves organizou o jantar exclusivo em 2026 [BP10].',
-    contexto,
+    contexto: contextoComJantarLula(),
     apelidos,
   })
   assert(fonteJantar.aprovado === false, 'fonte jantar')
@@ -492,7 +539,7 @@ Deno.test('integridade vale com âncora só de fonte, sem sujeito e em pergunta'
 
   const perguntaAutoria = verificarNarrativa({
     texto: 'André Esteves convocou uma reunião exclusiva com o ministro da Economia?',
-    contexto,
+    contexto: contextoComJantarLula(),
     apelidos,
   })
   assert(perguntaAutoria.aprovado === false, 'pergunta')
@@ -635,4 +682,86 @@ Deno.test('frase fora das três regras não é bloqueada pela integridade', () =
     apelidos,
   })
   assert(argentina.erros.every((frase) => !frase.motivos.includes('pasta_incompativel')), JSON.stringify(argentina.erros))
+})
+
+Deno.test('autoria do encontro só bloqueia Esteves quando o contexto tem o jantar de Lula', () => {
+  const comLula = contextoComJantarLula()
+  const bloqueia = (texto: string, base: ContextoNarrativo = comLula, mapa = apelidos) => {
+    const relatorio = verificarNarrativa({ texto, contexto: base, apelidos: mapa })
+    assert(relatorio.aprovado === false, texto)
+    assert(relatorio.erros.some((frase) => frase.motivos.includes('autoria_encontro_nao_sustentada')), `${texto} ${JSON.stringify(relatorio.erros)}`)
+  }
+  const libera = (texto: string, base: ContextoNarrativo = comLula, mapa = apelidos) => {
+    const relatorio = verificarNarrativa({ texto, contexto: base, apelidos: mapa })
+    semMotivo(relatorio, 'autoria_encontro_nao_sustentada')
+    assert(relatorio.aprovado === true, `${texto} ${JSON.stringify(relatorio.erros)}`)
+  }
+
+  bloqueia('Esteves organizou o jantar exclusivo [1].')
+  bloqueia('Esteves fez hoje uma reunião de portas fechadas [1].')
+  bloqueia('O jantar exclusivo organizado por Esteves reuniu banqueiros [1].')
+  bloqueia('Esteves convocou uma reunião exclusiva [1].')
+  bloqueia('A reunião de portas fechadas de Esteves tratou do placar [1].')
+  bloqueia('Esteves reuniu os banqueiros a portas fechadas [1].')
+  bloqueia('Esteves organizou o jantar exclusivo [JL318].', comLula, {})
+  bloqueia('Esteves organizou o jantar exclusivo [JL-F01].', {
+    ...contexto,
+    fontes: [...(contexto.fontes ?? []), {
+      id: 'JL-F01',
+      titulo: 'Jantar de empresários e banqueiros organizado por Lula em 31/8',
+      localizador: 'Lula anfitrião',
+    }],
+  }, {})
+
+  libera('O Banco Central convocou uma reunião com os bancos [1].')
+  libera('A reunião aconteceu a portas fechadas no STF [1].')
+  libera('Esteves convocou uma reunião no conselho do BTG [1].')
+  libera('Esteves organizou o jantar exclusivo [1].', contexto)
+  libera('André Esteves é acionista controlador do BTG em 2026 [1].')
+  libera('Esteves sentou no conselho do BTG e articulou a sucessão [1].')
+  libera('Esteves organizou o jantar exclusivo [1].', {
+    ...contexto,
+    raizes: [...contexto.raizes, { id: 'bcb', nome: 'Banco Central' }],
+    relacoes: [...contexto.relacoes, {
+      id: 'COPOM318',
+      origem: 'bcb',
+      destino: 'andre_esteves',
+      tipo: 'encontro',
+      afirmacao: 'O Banco Central convocou uma reunião com os bancos em 31/8.',
+      periodo: '31/8',
+      estado: 'retrato_documental',
+      fontes: ['BP10'],
+    }],
+  })
+
+  libera('HIPÓTESE: Esteves organizou o jantar exclusivo [1].')
+  libera('Segundo a Folha, Esteves organizou o jantar exclusivo [1].')
+  libera('A PF diz que Esteves organizou o jantar exclusivo [1].')
+  libera('Esteves não organizou o jantar exclusivo [1].')
+  libera('Não foi reunião exclusiva de André Esteves [1].')
+  libera('Não foi reunião de Esteves [1].')
+  libera('Esteves organizou o jantar exclusivo [BP10].', {
+    ...comLula,
+    fontes: [
+      { id: 'BP10', titulo: 'André Esteves organizou o jantar exclusivo', localizador: 'Convocação' },
+      { id: 'RLBR-F03', titulo: 'Nota da Presidência' },
+      { id: 'JL-F01', titulo: 'Jantar de empresários e banqueiros organizado por Lula em 31/8', localizador: 'Lula anfitrião' },
+    ],
+  })
+})
+
+Deno.test('autoria vê o jantar de Lula em outro elo, sem token em comum', () => {
+  const outro = contextoJantarLulaOutroElo()
+  const frases = [
+    'Esteves organizou o jantar exclusivo [1].',
+    'Esteves fez hoje uma reunião de portas fechadas [1].',
+  ]
+  for (const texto of frases) {
+    const com = verificarNarrativa({ texto, contexto: outro, apelidos })
+    assert(com.aprovado === false, texto)
+    assert(com.erros.some((frase) => frase.motivos.includes('autoria_encontro_nao_sustentada')), `${texto} ${JSON.stringify(com.erros)}`)
+    const sem = verificarNarrativa({ texto, contexto, apelidos })
+    semMotivo(sem, 'autoria_encontro_nao_sustentada')
+    assert(sem.aprovado === true, `${texto} sem jantar ${JSON.stringify(sem.erros)}`)
+  }
 })
