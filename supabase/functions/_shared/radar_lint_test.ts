@@ -1,4 +1,4 @@
-import { impactoVago, lintRadarPartes, lintRadarProsa, lintRadarTexto, nomesDaLacuna, nomesPropriosR5, segundaFraseMeta, violacoesEnchimento, violacoesLacuna, violacoesLimiteNaoUsado, violacoesIngles, violacoesInglesManchete, type ContextoProsa } from './radar_lint.ts'
+import { contarPalavras, impactoVago, lintRadarPartes, lintRadarProsa, lintRadarTexto, nomesDaLacuna, nomesPropriosR5, segundaFraseMeta, sentencaCincoIsenta, violacoesAnalise, violacoesCincoPerguntas, violacoesEnchimento, violacoesFidelidade, violacoesLacuna, violacoesLimiteNaoUsado, violacoesIngles, violacoesInglesManchete, type ContextoProsa } from './radar_lint.ts'
 
 function codigos(texto: string): string[] {
   return lintRadarTexto(texto).map((v) => `${v.regra}:${v.codigo}`)
@@ -363,4 +363,44 @@ Deno.test('R3 v5.2: «supostas» com PF e [n] sem atribuição explícita reprov
   if (r3('Segundo a Folha, há supostas fraudes no banco [1].')) throw new Error('«Segundo a Folha» é atribuição explícita')
   const master = 'O STF noticiou que, em 04/03/2026, André Mendonça determinou a prisão de Daniel Vorcaro na fase 3, a pedido da PF, por supostas fraudes [6]. A PF diz ver indícios de crimes de Alexandre de Moraes [1].'
   if (r3(master)) throw new Error('texto do Master deve continuar passando')
+})
+
+Deno.test('cinco perguntas aceitam âncora, hipótese, leitura e lacuna', () => {
+  const ok = 'Por que agora: o registro entrou na coleta [1]. Quem ganha: A hipótese, não comprovada, é que o ganho fica com a Entidade Alfa [2]. Quem perde: Leitura: a perda recai sobre a Entidade Alfa [1]. Alianças: lacuna. Próximo movimento: sem registro no insumo.'
+  const cod = violacoesCincoPerguntas(ok, 2).map((v) => v.codigo)
+  assert(cod.length === 0, JSON.stringify(cod))
+  assert(sentencaCincoIsenta('Alianças: lacuna.'))
+  assert(sentencaCincoIsenta('Quem ganha: A hipótese, não comprovada, é que o banco ganha [1].'))
+  assert(sentencaCincoIsenta('Quem perde: Leitura: a perda recai sobre o banco [1].'))
+  assert(!sentencaCincoIsenta('Quem ganha: o banco lucra [1].'))
+  assert(!sentencaCincoIsenta('Alianças: lacuna. registro extra.'))
+  assert(violacoesCincoPerguntas(ok.replace('Alianças: lacuna. ', ''), 2).some((v) => v.codigo === 'cinco_ausente' && v.trecho === 'cinco_ausente'))
+  const solta = ok.replace(
+    'Quem ganha: A hipótese, não comprovada, é que o ganho fica com a Entidade Alfa [2].',
+    'Quem ganha: o banco lucra.',
+  )
+  assert(violacoesCincoPerguntas(solta, 2).some((v) => v.codigo === 'cinco_sem_ancora'))
+  const n = contarPalavras(ok)
+  const cheio = `${'palavra '.repeat(450 - n)}${ok}`
+  const estoura = `${'palavra '.repeat(451 - n)}${ok}`
+  assert(contarPalavras(cheio) === 450)
+  assert(!violacoesCincoPerguntas(cheio, 2).some((v) => v.codigo === 'palavras'))
+  assert(violacoesCincoPerguntas(estoura, 2).some((v) => v.codigo === 'palavras' && v.trecho === '450'))
+  const leitura = 'Por que agora: o registro entrou [1]. Quem ganha: Leitura: o ganho fica com a Entidade Alfa [2]. Quem perde: lacuna. Alianças: lacuna. Próximo movimento: lacuna.'
+  assert(lintRadarProsa(leitura, ctxProsa()).some((v) => v.regra === 'R7'))
+  const hipotese = 'Por que agora: o registro entrou [1]. Quem ganha: A hipótese, não comprovada, é que o ganho fica com a Entidade Alfa [2]. Quem perde: lacuna. Alianças: lacuna. Próximo movimento: lacuna.'
+  const ctx = ctxProsa()
+  assert(!lintRadarProsa(hipotese, ctx).some((v) => v.regra === 'R7'), JSON.stringify(lintRadarProsa(hipotese, ctx)))
+  assert(!violacoesFidelidade(hipotese, ctx.corpus).some((v) => v.trecho === 'A' || v.trecho === 'Leitura'))
+  assert(!violacoesFidelidade(leitura, ctx.corpus).some((v) => v.trecho === 'Leitura' || v.trecho === 'A'))
+  const analise = 'Folha informou o fato [1].\n\nO banco mudou a posição em 2020 [1]. Alianças: lacuna.'
+  assert(!violacoesAnalise(analise).some((v) => v.codigo === 'analise_sem_fonte'))
+  assert(violacoesAnalise('Folha informou o fato [1].\n\nO banco mudou a posição em 2020 [1]. Quem ganha: o banco lucra.').some((v) => v.codigo === 'analise_sem_fonte'))
+  const corpus = 'Motta também anunciou o deputado Claudio Cajado…'
+  const resumo = 'O BNDES obteve R$ 200 milhões para a QI Tech. O Cade aprovou a venda da CSN Cimentos à Huaxin.'
+  const cinco = 'Por que agora: o registro entrou na coleta [1]. Quem ganha: lacuna. Quem perde: lacuna. Alianças: lacuna. Próximo movimento: lacuna.'
+  const boa = `${resumo}\n\nEm 31/03/2026, a IUPAR detinha 51,71% das ações ordinárias [1]. O deslocamento altera a posição de controle no capital votante [1]. ${cinco}`
+  assert(violacoesEnchimento(boa, corpus, true).length === 0, JSON.stringify(violacoesEnchimento(boa, corpus, true)))
+  const soCinco = `${resumo}\n\n${cinco}`
+  assert(violacoesEnchimento(soCinco, corpus, true).some((v) => v.codigo === 'analise_frases'))
 })
