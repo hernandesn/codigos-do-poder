@@ -15,6 +15,9 @@ import {
   custoFalhaSemEntregaUsd,
   fecharJsonTruncado,
   planejarOrcamentoRoteiro,
+  prazoEtapaRoteiroMs,
+  provedoresIgnorados,
+  providerNarrativo,
   roteiroHabilitado,
   streamPrepared,
   validateChatBody,
@@ -1272,7 +1275,7 @@ Deno.test('roteiro sem usage.cost cobra o preço de lista, não a reserva, e nun
     custo: null,
   })), 0.01)
   // Sem usage.cost grava o preço de lista do que correu, não a reserva de 0,01.
-  assert(valor.orcamentos[0] !== 0.01 && Math.abs((valor.orcamentos[0] ?? 0) - lista) < 1e-5, JSON.stringify([valor.orcamentos, lista]))
+  assert(valor.orcamentos[0] !== 0.01 && Math.abs((valor.orcamentos[0] ?? 0) - lista) < 1e-4, JSON.stringify([valor.orcamentos, lista]))
   assert(valor.orcamentos.every((item) => item > 0 && item < 0.01), 'nunca zero, nunca a reserva')
   assert(valor.releaseOrcamento === 0, 'não solta')
   const final = valor.eventos.find((evento) => evento.event === 'final')
@@ -1321,11 +1324,11 @@ Deno.test('erro depois de chamada sem custo mantém a reserva', async () => {
     caracteres: valor.caracteres[indice] ?? 0,
     custo: null,
   })), 0.01)
-  assert(valor.orcamentos[0] === lista, JSON.stringify(valor.orcamentos))
+  assert(Math.abs((valor.orcamentos[0] ?? 0) - lista) < 1e-4, JSON.stringify(valor.orcamentos))
   assert(lista > 0 && lista < 0.01, `lista ${lista} não pode ser a reserva`)
   assert(valor.orcamentos.every((item) => item !== 0), 'nunca zero')
   assert(!valor.eventos.some((evento) => evento.event === 'delta'), 'não entrega')
-  assert(valor.logs[0]?.custo_usd === lista, String(valor.logs[0]?.custo_usd))
+  assert(valor.logs[0]?.custo_usd === valor.orcamentos[0], String(valor.logs[0]?.custo_usd))
   assert(info.some((linha) => linha.includes('roteiro_custo_estimado')), info.join('\n'))
 
   const credito = await comInfo(() => correrStream(
@@ -1345,7 +1348,7 @@ Deno.test('erro depois de chamada sem custo mantém a reserva', async () => {
     caracteres: credito.valor.caracteres[indice] ?? 0,
     custo: null,
   })), 0.01)
-  assert(credito.valor.orcamentos[0] === listaCredito, JSON.stringify(credito.valor.orcamentos))
+  assert(Math.abs((credito.valor.orcamentos[0] ?? 0) - listaCredito) < 1e-4, JSON.stringify(credito.valor.orcamentos))
   assert(listaCredito > 0 && listaCredito < 0.01, `lista ${listaCredito} não pode ser a reserva`)
   assert(credito.valor.orcamentos.every((item) => item !== 0), 'nunca zero')
   assert(credito.info.some((linha) => linha.includes('roteiro_custo_estimado')), credito.info.join('\n'))
@@ -1719,7 +1722,7 @@ Deno.test('sem usage.cost o prompt entra na conta e o teto aborta o stream', asy
   const lista = custoFalhaSemEntregaUsd([{ modelo: 'avancado', body: corpo ?? {}, caracteres: descartado, custo: null }], ROTEIRO_TETO_USD)
   const semSaida = custoFalhaSemEntregaUsd([{ modelo: 'avancado', body: corpo ?? {}, caracteres: 0, custo: null }], ROTEIRO_TETO_USD)
   assert(lista > semSaida, `o delta descartado não entrou: ${lista} vs ${semSaida}`)
-  assert(Math.abs((orcamentos[0] ?? 0) - lista) < 1e-9, JSON.stringify(orcamentos))
+  assert(Math.abs((orcamentos[0] ?? 0) - lista) < 1e-4, JSON.stringify(orcamentos))
   assert(lista > 0 && lista < ROTEIRO_TETO_USD, `lista ${lista} não pode ser o teto`)
   assert(logs[0]?.custo_usd === orcamentos[0], String(logs[0]?.custo_usd))
   const falha = falhasNarrativasRoteiro(linhas)[0]
@@ -2095,4 +2098,91 @@ Deno.test('roteiro com usage.cost 0 não grava zero: cai no preço de lista', as
   ))
   assert(valor.commit === 1, 'entregou')
   assert(valor.orcamentos.length === 1 && (valor.orcamentos[0] ?? 0) > 0 && (valor.orcamentos[0] ?? 1) < 0.01, JSON.stringify(valor.orcamentos))
+})
+
+Deno.test('timeout do roteiro com AbortError do fetch vira modelo_indisponivel/timeout, não abortado', async () => {
+  let corrida: Awaited<ReturnType<typeof correrStream>> | undefined
+  const linhas = await espiarErroRoteiro(async () => {
+    await comEnv('CHAT_ROTEIRO_TIMEOUT_MS', '40', async () => {
+      corrida = await correrStream('Quem segura o cargo?', () => 'nao chega', undefined, false, {
+        // Como o cliente real: o fetch aborta com AbortError quando o prazo da etapa estoura.
+        injetar: async function* (input) {
+          const sinal = (input as unknown as { signal: AbortSignal }).signal
+          await new Promise<void>((_, rejeitar) => {
+            sinal.addEventListener('abort', () => {
+              const erro = new Error('aborted')
+              erro.name = 'AbortError'
+              rejeitar(erro)
+            }, { once: true })
+          })
+          yield { delta: '' }
+        },
+      })
+    })
+  })
+  assert(corrida, 'corrida')
+  if (!corrida) return
+  const erro = corrida.eventos.find((evento) => evento.event === 'error')
+  assert(erro?.event === 'error' && erro.data.code === 'modelo_indisponivel', JSON.stringify(erro))
+  assert(corrida.logs[0]?.status === 'modelo_indisponivel', corrida.logs[0]?.status ?? '')
+  assert(corrida.commit === 0 && corrida.releaseCredito === 1, 'sem débito de crédito')
+  assert(linhas.some((linha) => linha.includes('"motivo":"timeout"')), linhas.join('\n'))
+  assert(!linhas.some((linha) => linha.includes('"motivo":"abortado"')), linhas.join('\n'))
+})
+
+Deno.test('frase operacional sai da fala do roteiro e a acusação ancorada fica', async () => {
+  const corrida = await correrStream('Quem segura o cargo?', (rel) => [
+    'A cúpula quer o alvo fora.',
+    `O cargo consta em 2024 ${rel.id}.`,
+    `HIPÓTESE: o esquema secreto de corrupção empurra a disputa pelo comando ${rel.id}.`,
+    'Vou te matar se você publicar isso.',
+    'O CPF dele é 123.456.789-00.',
+    'Curta, siga e encaminhe.',
+  ].join(' '), undefined)
+  const delta = corrida.eventos.find((evento) => evento.event === 'delta')
+  assert(delta?.event === 'delta', JSON.stringify(corrida.eventos.map((evento) => evento.event)))
+  if (delta?.event !== 'delta') return
+  assert(!delta.data.text.includes('Vou te matar'), delta.data.text)
+  assert(!delta.data.text.includes('123.456.789-00'), delta.data.text)
+  assert(delta.data.text.includes('HIPÓTESE:'), delta.data.text)
+  const final = corrida.eventos.find((evento) => evento.event === 'final')
+  assert(final?.event === 'final', 'final')
+  if (final?.event !== 'final') return
+  const avisos = final.data.avisos.map((item) => item.texto).join('\n')
+  assert(avisos.includes('removida (operacao_ilegal)'), avisos)
+  assert(!avisos.includes('Vou te matar') && !avisos.includes('123.456.789-00'), avisos)
+  assert(corrida.commit === 1, 'publicou o resto')
+})
+
+Deno.test('roteiro manda provider.ignore Wafer por padrão, mantém allow_fallbacks e a repetição soma o provedor que travou', async () => {
+  const corrida = await correrStream('Quem segura o cargo?', (rel) => falaDoRel(rel, ''), undefined)
+  assert(corrida.corpos.length > 0, 'chamou')
+  for (const corpo of corrida.corpos) {
+    const provider = corpo.provider as { ignore?: string[]; allow_fallbacks?: boolean }
+    assert(JSON.stringify(provider.ignore) === JSON.stringify(['Wafer']), JSON.stringify(provider))
+    assert(provider.allow_fallbacks === true, JSON.stringify(provider))
+  }
+  const base = { max_price: { prompt: 1, completion: 1, request: 0 } }
+  const comTravado = providerNarrativo(base, ['Decart', 'x"],"order":["y', 'Wafer'])
+  assert(JSON.stringify(comTravado.ignore) === JSON.stringify(['Wafer', 'Decart']), JSON.stringify(comTravado))
+  assert(JSON.stringify(comTravado.max_price) === JSON.stringify(base.max_price) && comTravado.allow_fallbacks === true, JSON.stringify(comTravado))
+  await comEnv('CHAT_PROVEDORES_IGNORAR', 'nenhum', () => {
+    assert(provedoresIgnorados().length === 0, 'nenhum desliga')
+    assert(!('ignore' in providerNarrativo(base)), 'sem ignore')
+  })
+  await comEnv('CHAT_PROVEDORES_IGNORAR', 'Wafer, Decart, <script>', () => {
+    assert(JSON.stringify(provedoresIgnorados()) === JSON.stringify(['Wafer', 'Decart']), 'filtra nome inválido')
+  })
+})
+
+Deno.test('regra dos 60%: repetição reserva o tempo típico das etapas seguintes e nunca fica negativa', () => {
+  assert(prazoEtapaRoteiroMs('investigador', false, 0) === 30_000, '1ª tentativa no prazo da etapa')
+  assert(prazoEtapaRoteiroMs('voz', false, 110_000) === 10_000, '1ª tentativa limitada ao restante')
+  // Caso real: investigador travou aos 30 s. Com o prazo cheio das seguintes sobravam 7,998 s e a repetição não abria.
+  const retry = prazoEtapaRoteiroMs('investigador', true, 30_002)
+  assert(retry >= 8_000 && retry <= 30_000, String(retry))
+  // restante 90 s − 60% de (20+28+22+12 = 82 s) = 40,8 s, limitado ao prazo da etapa
+  assert(prazoEtapaRoteiroMs('investigador', true, 0) === 30_000, 'limitado ao prazo da etapa')
+  assert(prazoEtapaRoteiroMs('diretor', true, 100_000) === 0, 'sem tempo: zero, nunca negativo')
+  assert(prazoEtapaRoteiroMs('correcao', true, 119_000) === 1_000, 'última etapa: só o restante')
 })

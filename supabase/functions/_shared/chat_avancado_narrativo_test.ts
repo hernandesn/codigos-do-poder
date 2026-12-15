@@ -808,7 +808,7 @@ Deno.test('timeout no avançado loga timeout e grava o custo sem débito', async
     eq(corrida.corpos[1]?.model, MODEL_SLUGS.avancado, 'a repetição não é o básico')
     eq(corrida.corpos[1]?.max_tokens, corrida.corpos[0]?.max_tokens, 'mesmo teto, não é a curta de JSON')
     const troca = corrida.corpos[1]?.provider as { ignore?: string[]; allow_fallbacks?: boolean; max_price?: unknown }
-    eq(troca.ignore?.[0], AVANCADO_PROVEDOR_CONHECIDO, JSON.stringify(troca))
+    assert(troca.ignore?.includes(AVANCADO_PROVEDOR_CONHECIDO) === true, JSON.stringify(troca))
     eq(troca.allow_fallbacks, true, 'fallback')
     eq(JSON.stringify(troca.max_price), JSON.stringify((corrida.corpos[0]?.provider as { max_price?: unknown }).max_price), 'mesmo max_price')
     eq(JSON.stringify(corrida.corpos[1]?.reasoning), JSON.stringify(CHAT_REASONING.avancado), 'mesmo reasoning')
@@ -840,7 +840,7 @@ Deno.test('http 429 no avançado troca o provedor uma vez e o json ruim dessa tr
     eq(corrida.corpos[1]?.max_tokens, AVANCADO_NARRATIVO_MAX_TOKENS_INVESTIGACAO, 'troca no teto cheio, não nos 800')
     eq(corrida.corpos.filter((corpo) => corpo.max_tokens === AVANCADO_NARRATIVO_RETRY_MAX_TOKENS).length, 0, 'sem repetição curta')
     const troca = corrida.corpos[1]?.provider as { ignore?: string[]; allow_fallbacks?: boolean }
-    eq(troca.ignore?.[0], AVANCADO_PROVEDOR_CONHECIDO, JSON.stringify(troca))
+    assert(troca.ignore?.includes(AVANCADO_PROVEDOR_CONHECIDO) === true, JSON.stringify(troca))
     eq(troca.allow_fallbacks, true, 'fallback')
     eq(corrida.corpos[1]?.model, MODEL_SLUGS.avancado, 'não cai no básico')
     assertFalhaAvancado(corrida, linhas, 'parse_json', 'investigacao', [PERGUNTA])
@@ -1780,7 +1780,7 @@ Deno.test('voz travada aborta aos 45s, ignora o provedor e entrega sem abortar o
     eq(corpos[1]?.model, MODEL_SLUGS.avancado, 'não cai no básico')
     eq(corpos[2]?.max_tokens, corpos[1]?.max_tokens, 'mesmo teto da voz')
     const troca = corpos[2]?.provider as { ignore?: string[]; allow_fallbacks?: boolean; order?: string[]; max_price?: unknown }
-    eq(troca.ignore?.[0], 'DeepInfra', JSON.stringify(troca))
+    assert(troca.ignore?.includes('DeepInfra') === true, JSON.stringify(troca))
     eq(troca.allow_fallbacks, true, 'fallback')
     assert(!(troca.order ?? []).includes('DeepInfra'), JSON.stringify(troca.order))
     eq(JSON.stringify(troca.max_price), JSON.stringify((corpos[0]?.provider as { max_price?: unknown }).max_price), 'mesmo max_price')
@@ -1829,7 +1829,7 @@ Deno.test('voz que trava de novo grava o custo estimado, não debita e solta o l
     eq(corpos.length, 3, 'investigação e duas vozes; a segunda trava encerra')
     eq(corpos.filter((corpo) => corpo.max_tokens === AVANCADO_NARRATIVO_RETRY_MAX_TOKENS).length, 0, 'não é a repetição curta')
     const troca = corpos[2]?.provider as { ignore?: string[] }
-    eq(troca.ignore?.[0], 'DeepInfra', JSON.stringify(troca))
+    assert(troca.ignore?.includes('DeepInfra') === true, JSON.stringify(troca))
     eq(box.commit, 0, 'não debita')
     eq(box.releaseCredito, 1, 'devolve o crédito')
     eq(box.releaseLease, 1, 'lease no finally')
@@ -1886,8 +1886,8 @@ Deno.test('sem tempo restante a voz travada não troca de provedor', async () =>
     eq(corpos.length, 2, 'não repete: restam 30s e a voz pede 45s')
     assert(corpos.every((corpo) => {
       const provider = corpo.provider as { ignore?: unknown } | undefined
-      return !provider?.ignore
-    }), 'nenhuma chamada manda ignore')
+      return JSON.stringify(provider?.ignore) === JSON.stringify(['Wafer'])
+    }), 'nenhuma chamada manda ignore além do padrão Wafer')
     eq(box.commit, 0, 'não debita')
     eq(box.releaseLease, 1, 'lease no finally')
     eq(falhasNarrativas(linhas)[0]?.motivo, 'timeout', linhas.join('\n'))
