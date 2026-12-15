@@ -75,6 +75,10 @@ function arquivoDeHref(href) {
   return file;
 }
 
+function textoVisivel(html) {
+  return html.replace(/<!--[\s\S]*?-->/g, '');
+}
+
 function contrato(nome, html) {
   assert.equal(cspDe(html), cspDe(capa), nome);
   assert.equal(cspDe(html), CSP, nome);
@@ -82,7 +86,10 @@ function contrato(nome, html) {
   assert.equal(/<style\b/i.test(html), false, nome);
   assert.equal(/\sstyle\s*=/i.test(html), false, nome);
   assert.equal(/\son[a-z]+\s*=/i.test(html), false, nome);
-  assert.equal(html.includes('['), false, nome);
+  const visivel = textoVisivel(html);
+  assert.equal(visivel.includes('['), false, nome);
+  assert.equal(visivel.includes(']'), false, nome);
+  assert.equal(visivel.toLowerCase().includes('aguardando'), false, nome);
   assert.equal(html.includes('href="#"'), false, nome);
   assert.equal(/mailto:/i.test(html), false, nome);
   assert.equal(EMAIL.test(html), false, nome);
@@ -210,6 +217,11 @@ test('/metodo/ usa os números da base mesclada e o histórico cita ligações r
   for (const id of diretas) {
     for (const fid of ligacao.get(id).fontes) assert.equal(fonte.get(fid).tipo, 'imprensa', fid);
   }
+  const quemFaz = metodo.slice(metodo.indexOf('<h2>Quem faz</h2>'), metodo.indexOf('<h2>O que é a base hoje</h2>'));
+  assert.match(quemFaz, /<p>A pesquisa que alimenta a base usa inteligência artificial como apoio, com revisão humana antes da publicação\.<\/p>/);
+  const comentarioFinanciamento = '<!-- Financiamento do projeto: [aguardando texto do Hernandes] -->';
+  assert.equal(metodo.split(comentarioFinanciamento).length - 1, 1);
+  assert.equal(textoVisivel(metodo).toLowerCase().includes('financiamento'), false);
   assert.match(metodo, /Ainda não há um canal público de contato\. Ele será indicado nesta página quando existir\./);
   assert.match(metodo, /<a href="\/">capa<\/a>/);
   assert.match(metodo, /<a href="\/privacidade\/">privacidade<\/a>/);
