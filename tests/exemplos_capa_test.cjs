@@ -223,9 +223,12 @@ test('Rockefeller/Itaú: o bloco de 1972 fica em confiança baixa', () => {
   assert.match(pr2.afirmacao, /Deltec \(20%\)/);
   assert.match(pr2.limite, /1968/);
   assert.deepEqual(pr2.fontes, ['PR2-NF06', 'PR2-NF16']);
-  assert.ok(itensFonte(artigo).some(linha => partirFonte(linha).id === 'PR2-NF16'));
+  const nf16 = fonte.get('PR2-NF16');
+  const linha16 = itensFonte(artigo).map(partirFonte).find(item => item.id === 'PR2-NF16');
+  assert.ok(linha16, 'PR2-NF16 na lista visível');
+  assert.equal(linha16.titulo, nf16.titulo);
   assert.equal(decode(artigo).includes('de 1947 a 1972'), false);
-  assert.equal(fonte.get('PR2-NF16').editor, 'Instituto Moreira Salles');
+  assert.equal(nf16.editor, 'Instituto Moreira Salles');
 });
 
 test('percurso do Brasil e a seção #base usam os totais publicados', () => {

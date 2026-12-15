@@ -56,9 +56,9 @@
     <p>Cadastro e login no <a href="/mapa/">mural</a> e na <a href="/vincular.html">página de vínculo</a> carregam o script de challenges.cloudflare.com e enviam o token do desafio ao Supabase. O código daqui não descreve o que esse script lê no navegador.</p>
 
     <h2>Perguntas ao AION</h2>
-    <p>A função do chat recebe a mensagem atual e não recebe o texto das perguntas anteriores. No mesmo pedido seguem o modo escolhido, até 3 ids de ficha, a vista e, se já houver, o id da conversa. O pedido ao OpenRouter leva a mensagem atual e o recorte, para o modelo de linguagem.</p>
+    <p>A função do chat recebe a mensagem atual e não recebe o texto das perguntas anteriores. No mesmo pedido seguem o nível de resposta (hoje sempre o Básico), até 3 ids de ficha, a vista e, se já houver, o id da conversa. O pedido ao OpenRouter leva a mensagem atual e o recorte, para o modelo de linguagem.</p>
     <p>O insert do log não tem coluna para o texto da pergunta. A migração 002 registra isso: «Não há coluna para o texto da pergunta.» Sem ficha no pedido, o texto normalizado segue como argumento de busca de chat_context e essa função não o insere.</p>
-    <p>O log grava identificador da conta, identificador da conversa, slug do modelo, tokens, custo (o do provedor, se vier número; senão o estimado), latência, até 3 ids de ficha vindos no pedido, estado e data. Sem ficha no pedido, essa lista vai vazia. O recorte lido para montar o contexto não entra nessa coluna. Também ficam a cota diária de 20 perguntas no Básico, o saldo, o livro de movimentos desse saldo e uma linha por tentativa com a conta e o instante (teto de 10 no minuto e 200 no dia).</p>
+    <p>O log grava identificador da conta, identificador da conversa, slug do modelo, tokens, custo (o do provedor, se vier número; senão o estimado), latência, até 3 ids de ficha vindos no pedido, estado e data. Sem ficha no pedido, essa lista vai vazia. O recorte lido para montar o contexto não entra nessa coluna. Também ficam a cota diária de 20 perguntas no Básico, os registros de crédito da conta e o livro dos seus movimentos, e uma linha por tentativa com a conta e o instante (teto de 10 no minuto e 200 no dia).</p>
     <p>Não digite dados pessoais sensíveis na pergunta.</p>
 
     <h2>Telegram</h2>
