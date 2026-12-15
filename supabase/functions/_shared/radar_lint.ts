@@ -1010,11 +1010,25 @@ function tokenDaFormulaCinco(frase: string, indice: number, palavra: string): bo
 }
 
 /**
- * Verbo, gerúndio ou «há» na cauda. «está»/«são» entram: na dúvida a frase exige [n].
- * O acento já saiu. «estão»/«têm» caem em «estao»/«tem».
+ * Verbo, gerúndio, «há» ou cópula na cauda. «está»/«são» entram: na dúvida a frase exige [n].
+ * O acento já saiu. «estão»/«têm» caem em «estao»/«tem». «é» vira «e» e não entra nesta lista:
+ * a cópula «e» só vale com predicativo atrás. Cópulas fechadas daqui: seja, sejam, seria,
+ * seriam, era, eram, foi, foram, vira, viram, herda, recebe, leva, fica.
  */
 const VERBO_ORACAO =
-  /\b(?:esta|sao|ha|houve|havia|ficando|estando|sendo|havendo|ganhando|perdendo|levando|tendo|favorecendo|recebendo|confirmando|deixando|gerando|mantendo|ocupando|assumindo|apontando|indicando|seguindo|continuando|permanecendo|fica|ficam|ficou|ficar|ganha|ganham|ganhou|ganhar|perde|perdem|perdeu|perder|confirma|confirmam|confirmou|confirmar|recebe|recebem|recebeu|receber|leva|levam|levou|levar|lucra|lucram|lucrou|obtem|obteve|obtiveram|tem|tinha|tinham|estao|estava|estavam|sera|serao|vai|vao|foi|foram|pode|podem|podia|podera|poderia|deve|devem|deveria|faz|fazem|fez|diz|dizem|disse|afirma|afirmam|afirmou|mostra|mostram|mostrou|indica|indicam|indicou|aponta|apontam|apontou|segue|seguem|seguiu|continua|continuam|mantem|detem|controla|controlam|entra|entram|entrou|sai|saem|saiu|passa|passam|passou|cabe|cabem|resta|restam|fecha|fecham|fechou|abre|abrem|abriu|gera|geram|gerou|atinge|atingem|reduz|reduzem|aumenta|aumentam|muda|mudam|mudou|altera|alteram|define|definem|determina|determinam|decide|decidem|aprova|aprovam|vence|vencem|ocupa|ocupam|assume|assumem|deixa|deixam|deixou|toma|tomam|tomou|chega|chegam|chegou|parece|parecem|permite|permitem|impede|impedem|exige|exigem|beneficia|beneficiam|prejudica|prejudicam|favorece|favorecem|permanece|permanecem|resulta|resultam|decorre|decorrem|depende|dependem|compra|compram|comprou|vende|vendem|vendeu|paga|pagam|pagou|repassa|repassam|arrecada|arrecadam|sobe|sobem|cai|caem|cresce|crescem|opera|operam|atua|atuam|participa|participam|inclui|incluem|envolve|envolvem|representa|representam|constitui|constituem|garante|garantem|assegura|asseguram|consolida|consolidam|trata|tratam|significa|significam|importa|importam|basta|bastam|pesa|pesam|vem|vieram)\b/u
+  /\b(?:esta|sao|ha|houve|havia|ficando|estando|sendo|havendo|ganhando|perdendo|levando|tendo|favorecendo|recebendo|confirmando|deixando|gerando|mantendo|ocupando|assumindo|apontando|indicando|seguindo|continuando|permanecendo|fica|ficam|ficou|ficar|ganha|ganham|ganhou|ganhar|perde|perdem|perdeu|perder|confirma|confirmam|confirmou|confirmar|recebe|recebem|recebeu|receber|leva|levam|levou|levar|lucra|lucram|lucrou|obtem|obteve|obtiveram|tem|tinha|tinham|estao|estava|estavam|sera|serao|seja|sejam|seria|seriam|era|eram|vira|viram|herda|vai|vao|foi|foram|pode|podem|podia|podera|poderia|deve|devem|deveria|faz|fazem|fez|diz|dizem|disse|afirma|afirmam|afirmou|mostra|mostram|mostrou|indica|indicam|indicou|aponta|apontam|apontou|segue|seguem|seguiu|continua|continuam|mantem|detem|controla|controlam|entra|entram|entrou|sai|saem|saiu|passa|passam|passou|cabe|cabem|resta|restam|fecha|fecham|fechou|abre|abrem|abriu|gera|geram|gerou|atinge|atingem|reduz|reduzem|aumenta|aumentam|muda|mudam|mudou|altera|alteram|define|definem|determina|determinam|decide|decidem|aprova|aprovam|vence|vencem|ocupa|ocupam|assume|assumem|deixa|deixam|deixou|toma|tomam|tomou|chega|chegam|chegou|parece|parecem|permite|permitem|impede|impedem|exige|exigem|beneficia|beneficiam|prejudica|prejudicam|favorece|favorecem|permanece|permanecem|resulta|resultam|decorre|decorrem|depende|dependem|compra|compram|comprou|vende|vendem|vendeu|paga|pagam|pagou|repassa|repassam|arrecada|arrecadam|sobe|sobem|cai|caem|cresce|crescem|opera|operam|atua|atuam|participa|participam|inclui|incluem|envolve|envolvem|representa|representam|constitui|constituem|garante|garantem|assegura|asseguram|consolida|consolidam|trata|tratam|significa|significam|importa|importam|basta|bastam|pesa|pesam|vem|vieram)\b/u
+
+/** Particípio ou predicativo de ganho, perda ou favorecimento. Na cauda, exige [n]. */
+const PREDICATIVO_CAUDA =
+  /\b(?:favorecid|ganhador|perdedor|beneficiad|prejudicad)\p{L}*/u
+
+/**
+ * «é» perde o acento e vira «e». Só é cópula com predicativo: particípio ou adjetivo
+ * («é favorecido», «é ganhador») ou artigo + substantivo + particípio («é o banco favorecido»).
+ * O adjetivo predicativo entra pela terminação de particípio (-ado/-ido) ou pelo radical acima.
+ */
+const E_COPULA =
+  /\be\s+(?:(?:o|a|os|as|um|uma)\s+\p{L}+\s+)?(?:favorecid\p{L}*|ganhador\p{L}*|perdedor\p{L}*|beneficiad\p{L}*|prejudicad\p{L}*|\p{L}*(?:ad[oa]s?|id[oa]s?))\b/u
 
 /** Até ~10 palavras depois do prefixo. A fórmula do Master cabe em 10. */
 const LIMITE_CAUDA_AUSENCIA = 10
@@ -1032,20 +1046,21 @@ function caudaAusencia(t: string): string | null {
   return null
 }
 
-/** SN curto: sem verbo, sem fronteira de oração. Vazio não conta. */
+/** SN curto, sem predicado e sem fronteira de oração. Vazio não conta. */
 function trechoNominal(trecho: string): boolean {
   const p = trecho.trim()
   if (!p || /[;:.]/u.test(p)) return false
-  if (VERBO_ORACAO.test(p)) return false
+  if (VERBO_ORACAO.test(p) || PREDICATIVO_CAUDA.test(p) || E_COPULA.test(p)) return false
   if (/\b(?:que|porque|pois|quando|embora|enquanto)\b/u.test(p)) return false
   const n = palavrasCauda(p).length
   return n >= 1 && n <= LIMITE_CAUDA_AUSENCIA
 }
 
 /**
+ * A cauda só é lacuna se for sintagma nominal, sem predicado. Na dúvida, exige [n].
  * Vírgula só liga outro nome ou adjunto («de Daniel…»). Oração depois da vírgula não.
- * «nem» da fórmula («nem dos ministros citados», «nem Huaxin») fica. «nem» + predicado não.
- * «e o/a» cobre «é o/a»: o acento some, e a fórmula não junta nomes com «e o».
+ * «nem» + predicado não: o pedaço passa pelo mesmo teste. «nem dos ministros citados» fica.
+ * «e o/a» não é coordenação da fórmula. «é o/a» cai aqui porque o acento some.
  */
 function caudaNominal(cauda: string): boolean {
   const c = cauda.trim()
