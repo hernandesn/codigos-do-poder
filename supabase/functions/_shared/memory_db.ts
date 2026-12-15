@@ -4,10 +4,13 @@
 import {
   CHAT_CREDITS,
   CHAT_FREE_DAILY_BASICO,
+  CHAT_RATE_LIMIT_PER_MINUTE,
+  CHAT_RATE_LIMIT_PER_DAY,
   exceedsBudget,
   type ChatContextPayload,
   type ChatDb,
   type ChatLogInsert,
+  type CreditBalances,
   type Modelo,
   type Reservation,
   type ReserveDenied,
@@ -88,8 +91,10 @@ export const MAUA_CONTEXT: ChatContextPayload = {
   limites: { relacoes: 1, fontes: 1, truncado: false },
 }
 
-export function createMemoryDb(opts?: { clock?: () => Date }): MemoryChatDb {
-  return new MemoryChatDb(opts?.clock ?? (() => new Date()))
+export function createMemoryDb(opts?: { clock?: () => Date; releaseRefuse?: boolean }): MemoryChatDb {
+  const db = new MemoryChatDb(opts?.clock ?? (() => new Date()))
+  db.releaseRefuse = opts?.releaseRefuse ?? false
+  return db
 }
 
 export class MemoryChatDb implements ChatDb {
@@ -98,10 +103,13 @@ export class MemoryChatDb implements ChatDb {
   reserveCalls = 0
   commitCalls = 0
   releaseCalls = 0
+  /** Simula `{ok:false}` de chat_release_reserve: lança sem mexer em cota, saldo ou ledger. */
+  releaseRefuse = false
   private readonly quotas = new Map<string, Quota>()
   private readonly paid = new Map<string, number>()
   private readonly ledger: LedgerRow[] = []
   private readonly events: { userId: string; at: Date }[] = []
+  private readonly unlimitedUsers = new Set<string>()
   private readonly budgets = new Map<string, BudgetRow>()
   private readonly budgetHolds = new Map<string, BudgetHold>()
   private readonly creditHolds = new Map<string, CreditHold>()
@@ -113,6 +121,14 @@ export class MemoryChatDb implements ChatDb {
 
   seedRate(userId: string, count: number, at: Date): void {
     for (let i = 0; i < count; i++) this.events.push({ userId, at })
+  }
+
+  setUnlimited(userId: string): void {
+    this.unlimitedUsers.add(userId)
+  }
+
+  rateEventCount(userId: string): number {
+    return this.events.filter(event => event.userId === userId).length
   }
 
   setPaid(userId: string, credits: number): void {
@@ -173,6 +189,7 @@ export class MemoryChatDb implements ChatDb {
       used: quota?.used ?? 0,
       reserved: quota?.reserved ?? 0,
       paid: this.paid.get(userId) ?? 0,
+      ledger: this.ledger.filter((row) => row.userId === userId),
       logs: this.logs.filter((row) => row.user_key === userId),
       reserveCalls: this.reserveCalls,
       commitCalls: this.commitCalls,
@@ -181,15 +198,18 @@ export class MemoryChatDb implements ChatDb {
   }
 
   async rateTouch(userId: string, now: Date) {
-    this.events.push({ userId, at: now })
     const minute = this.events.filter((event) => event.userId === userId && now.getTime() - event.at.getTime() <= 60_000)
     const day = saoPauloDay(now)
     const dayCount = this.events.filter((event) => event.userId === userId && saoPauloDay(event.at) === day).length
     const oldest = minute.reduce<Date | null>((min, event) => !min || event.at < min ? event.at : min, null)
+    const unlimited = this.unlimitedUsers.has(userId)
+    if (unlimited || (minute.length < CHAT_RATE_LIMIT_PER_MINUTE && dayCount < CHAT_RATE_LIMIT_PER_DAY)) {
+      this.events.push({ userId, at: now })
+    }
     return {
-      minuteCount: minute.length,
-      dayCount,
-      oldestMinute: oldest ? oldest.toISOString() : null,
+      minuteCount: unlimited ? 0 : minute.length + 1,
+      dayCount: unlimited ? 0 : dayCount + 1,
+      oldestMinute: (oldest ?? now).toISOString(),
     }
   }
 
@@ -311,11 +331,12 @@ export class MemoryChatDb implements ChatDb {
     })
   }
 
-  async releaseReserve(reservation: Reservation): Promise<void> {
-    await this.enqueue(() => {
+  async releaseReserve(reservation: Reservation): Promise<CreditBalances | null> {
+    return this.enqueue(() => {
       this.releaseCalls += 1
+      if (this.releaseRefuse) throw new Error('release recusado')
       const hold = this.creditHolds.get(reservation.pedidoId)
-      if (!hold || hold.estado !== 'reservado') return
+      if (!hold || hold.estado !== 'reservado') return null
       if (hold.kind === 'free') {
         const quota = this.quota(hold.userId, dayDate(hold.day))
         quota.reserved = Math.max(0, quota.reserved - hold.cost)
@@ -331,6 +352,7 @@ export class MemoryChatDb implements ChatDb {
         })
       }
       hold.estado = 'liberado'
+      return { gratis_restantes: this.gratisOn(hold.userId, hold.day), pago: this.paid.get(hold.userId) ?? 0 }
     })
   }
 

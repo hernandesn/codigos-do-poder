@@ -1,0 +1,192 @@
+{
+  "video": "cabeca-moraes",
+  "base": "base-publicada-2.2",
+  "verificado_em": "2026-12-14",
+  "metodo": "Leitura de nos, conexoes e fontes em base-publicada-2.2.json. Status presente só com id encontrado. Homônimo não conta como o personagem do vídeo.",
+  "itens": [
+    {
+      "item": "André Esteves e BTG Pactual",
+      "status": "presente",
+      "nos": ["andre_esteves", "btg_pactual"],
+      "elos": ["BR26_B01", "PR2-E025", "BR26_G04", "OP43_R01", "OP45_R01"],
+      "fontes": ["BP10", "PR2-NF12", "BP16", "BP11", "BP12", "BP13", "BP14", "BP15"],
+      "nota": "BR26_B01 é retrato_documental de controle e cargo, fonte BP10. PR2-E025 também é retrato_documental, período 2012, prospecto PR2-NF12, não é estado histórico."
+    },
+    {
+      "item": "Luiz Carlos Trabuco Cappi e Banco Bradesco",
+      "status": "presente",
+      "nos": ["luiz_carlos_trabuco_cappi", "banco_bradesco"],
+      "elos": ["RL01", "RL02", "RL03", "RL04"],
+      "fontes": ["RLBR-F01", "RLBR-F02", "RLBR-F05"],
+      "nota": "RL01 é presidência do conselho, retrato_documental, mandato com posse em 11/05/2026 até a assembleia de 2028. RL02 aponta cidade_de_deus_participacoes. RL03 aponta fundacao_bradesco. RL04 aponta ncf_participacoes."
+    },
+    {
+      "item": "Trabuco anunciado para o Ministério da Fazenda",
+      "status": "presente",
+      "nos": ["luiz_carlos_trabuco_cappi", "fazenda_br"],
+      "elos": ["RL11"],
+      "fontes": ["RLBR-F03", "RLBR-F02"],
+      "nota": "RL11 está em estado anunciado, pasta Fazenda, a partir de 2027. Não é posse. RLBR-F03 é a nota da Presidência. RLBR-F02 é o fato relevante da CVM."
+    },
+    {
+      "item": "André Mendonça no STF",
+      "status": "presente",
+      "nos": ["andre_mendonca", "stf"],
+      "elos": ["RL36"],
+      "fontes": ["RLBR-F43"],
+      "nota": "RL36 é cargo_publico, retrato_documental, desde 16/12/2021. Não confundir com outros homônimos de Mendonça na base."
+    },
+    {
+      "item": "Roberto Setubal no Itaú",
+      "status": "presente",
+      "nos": ["roberto_setubal", "itau_unibanco"],
+      "elos": ["E169", "OP08_R01", "PR3-E052"],
+      "fontes": ["B08", "I17", "PR3-NF37"],
+      "nota": "E169 é cargo de copresidente não executivo, retrato_documental, fonte B08. Não há elo de jantar."
+    },
+    {
+      "item": "Donald Trump",
+      "status": "presente",
+      "nos": ["donald_trump"],
+      "elos": ["RLM01", "RLM02"],
+      "fontes": ["RL-F17", "RL-F19", "RL-F18", "RL-F23"],
+      "nota": "Há nós e elos de Trump com DOGE e USAID. Não há elo Trump–Esteves."
+    },
+    {
+      "item": "Lula",
+      "status": "presente",
+      "nos": ["luiz_inacio_lula_da_silva"],
+      "elos": ["SL01", "SL03", "SL04", "SL05", "SL14", "SL15"],
+      "fontes": ["SL-F13"],
+      "nota": "Elos históricos com a rede Soros. RL11 cita o convite de Lula na afirmação, mas a aresta é Trabuco para Fazenda, não um jantar."
+    },
+    {
+      "item": "Polícia Federal como instituição",
+      "status": "presente",
+      "nos": ["dpf_br"],
+      "elos": ["UB18", "UB2-E04"],
+      "fontes": ["UB-F10", "UB2-F10"],
+      "nota": "Só história institucional antiga (USAID 1964–1972 e sucessão do DFSP). Não é apuração atual enviada ao STF."
+    },
+    {
+      "item": "Alexandre de Moraes",
+      "status": "ausente",
+      "nos": [],
+      "elos": [],
+      "fontes": [],
+      "nota": "Não há nó dessa pessoa. O único sobrenome parecido é marcos_moraes (Marcos Augusto de Moraes), outra pessoa, elo PR3-E050."
+    },
+    {
+      "item": "Paulo Gonet e PGR",
+      "status": "ausente",
+      "nos": [],
+      "elos": [],
+      "fontes": [],
+      "nota": "Sem nó, elo ou fonte."
+    },
+    {
+      "item": "Relatórios da PF ao STF sobre ministros",
+      "status": "ausente",
+      "nos": [],
+      "elos": [],
+      "fontes": [],
+      "nota": "Sem aresta entre a PF e o STF sobre ministros."
+    },
+    {
+      "item": "Encontro Esteves e Trump",
+      "status": "ausente",
+      "nos": [],
+      "elos": [],
+      "fontes": [],
+      "nota": "Os dois nós existem separados. Não há aresta entre eles."
+    },
+    {
+      "item": "Jantar de empresários organizado por Lula em 31 de agosto",
+      "status": "ausente",
+      "nos": [],
+      "elos": [],
+      "fontes": [],
+      "nota": "Outros jantares da base são PR3-E036, PR11a-E030 e SL01. Nenhum é esse encontro."
+    },
+    {
+      "item": "Joesley",
+      "status": "ausente",
+      "nos": [],
+      "elos": [],
+      "fontes": [],
+      "nota": "Sem nó, elo ou fonte."
+    },
+    {
+      "item": "Decisão de Mendonça sobre sigilo",
+      "status": "ausente",
+      "nos": [],
+      "elos": [],
+      "fontes": [],
+      "nota": "A ocorrência de sigilo achada é PR19-E060, outro assunto. Não há decisão de Mendonça."
+    },
+    {
+      "item": "Sanções contra Moraes",
+      "status": "ausente",
+      "nos": [],
+      "elos": [],
+      "fontes": [],
+      "nota": "SL14 é Alex Soros falando de sanções de Trump ao Brasil em 24/8/2025. Não é sanção a Moraes."
+    },
+    {
+      "item": "Gilmar Mendes",
+      "status": "ausente",
+      "nos": [],
+      "elos": [],
+      "fontes": [],
+      "nota": "Sem nó, elo ou fonte."
+    },
+    {
+      "item": "Salomão",
+      "status": "ausente",
+      "nos": [],
+      "elos": [],
+      "fontes": [],
+      "nota": "Sem nó desse ministro. Menções a Bellagio/Serbelloni não são essa pessoa."
+    },
+    {
+      "item": "Ney Bello",
+      "status": "ausente",
+      "nos": [],
+      "elos": [],
+      "fontes": [],
+      "nota": "Sem nó, elo ou fonte."
+    },
+    {
+      "item": "Davi Alcolumbre",
+      "status": "ausente",
+      "nos": [],
+      "elos": [],
+      "fontes": [],
+      "nota": "Sem nó, elo ou fonte."
+    },
+    {
+      "item": "PL 2720/2023 e nota da Febraban",
+      "status": "ausente",
+      "nos": [],
+      "elos": [],
+      "fontes": [],
+      "nota": "Não há PL 2720/2023 nem Febraban. O projeto presente é outro: PL 4675/2025, elo RL29, fontes RLBR-F20, RLBR-F21 e RLBR-F22."
+    },
+    {
+      "item": "Daniel Vorcaro e Banco Master",
+      "status": "ausente",
+      "nos": [],
+      "elos": [],
+      "fontes": [],
+      "nota": "Sem nó, elo ou fonte."
+    },
+    {
+      "item": "Minoria e correlação de forças no STF",
+      "status": "ausente",
+      "nos": [],
+      "elos": [],
+      "fontes": [],
+      "nota": "Não há fato documental com esse enunciado. Entra só como hipótese, se ancorada nos elos que existem."
+    }
+  ]
+}

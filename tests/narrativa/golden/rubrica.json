@@ -1,0 +1,151 @@
+{
+  "versao": "rubrica-1.0",
+  "referencia": "plano-astra.md seção 8 — Avaliação e regressão",
+  "escala_nota": {
+    "min": 0,
+    "max": 5,
+    "conversao": "Cada dimensão recebe nota de 0 a 5, convertida proporcionalmente ao peso: pontos = (nota / 5) * peso."
+  },
+  "aprovacao": {
+    "pontuacao_minima": 85,
+    "pontuacao_maxima": 100,
+    "minimos_por_criterio": {
+      "forca_da_tese": 4,
+      "ousadia_das_hipoteses": 4,
+      "ligacao_de_pontos": 4
+    },
+    "rastreabilidade_factual_pct": 100,
+    "marcacao_inferencias_obrigatoria": true
+  },
+  "diretriz_editorial": "Preservar e amplificar o tom acusativo, a capacidade de insinuar relações causais, a indignação, a ousadia interpretativa e a construção de hipóteses. A única salvaguarda é estrutural (hipótese rotulada e ancorada em fatos/fontes). Proibido suavizar o tom ou inserir disclaimers burocráticos / linguagem neutra / 'ambos os lados'.",
+  "criterios": [
+    {
+      "id": "forca_da_tese",
+      "nome": "Força da tese",
+      "peso": 20,
+      "minimo_aprovacao": 4,
+      "nota_maxima_exige": "Gancho memorável, específico e confrontador."
+    },
+    {
+      "id": "ousadia_das_hipoteses",
+      "nome": "Ousadia das hipóteses",
+      "peso": 20,
+      "minimo_aprovacao": 4,
+      "nota_maxima_exige": "Interpretação original, mecanismo plausível e previsão verificável."
+    },
+    {
+      "id": "ligacao_de_pontos",
+      "nome": "Ligação de pontos",
+      "peso": 20,
+      "minimo_aprovacao": 4,
+      "nota_maxima_exige": "Cadeias relevantes entre personagens, dinheiro, instituições e acontecimentos."
+    },
+    {
+      "id": "rastreabilidade",
+      "nome": "Rastreabilidade",
+      "peso": 15,
+      "minimo_aprovacao": null,
+      "nota_maxima_exige": "Cada elo factual ligado à evidência correspondente."
+    },
+    {
+      "id": "voz_do_hernandes",
+      "nome": "Voz do Hernandes",
+      "peso": 10,
+      "minimo_aprovacao": null,
+      "nota_maxima_exige": "Linguagem acusativa, direta e reconhecível."
+    },
+    {
+      "id": "progressao_narrativa",
+      "nome": "Progressão narrativa",
+      "peso": 10,
+      "minimo_aprovacao": null,
+      "nota_maxima_exige": "Escalada, surpresa e revelação final."
+    },
+    {
+      "id": "ritmo",
+      "nome": "Ritmo",
+      "peso": 5,
+      "minimo_aprovacao": null,
+      "nota_maxima_exige": "Fala natural, frases curtas e transições eficientes."
+    }
+  ],
+  "penalizacoes_explicitas": [
+    "texto_morno",
+    "abertura_de_agencia",
+    "enumeracao_de_noticias",
+    "conclusao_generica",
+    "disclaimers_burocraticos_ou_suavizacao"
+  ],
+  "metricas_auxiliares": [
+    "recall_de_elos_integros_com_fonte",
+    "vinculos_relevantes_distintos_por_500_palavras",
+    "percentual_personagens_com_funcao_narrativa",
+    "tempo_ate_primeira_virada",
+    "cobertura_de_prints",
+    "fontes_por_afirmacao"
+  ],
+  "automatica": {
+    "versao": "rubrica-automatica-1.0",
+    "implementacao": "supabase/functions/_shared/narrative_rubrica.ts",
+    "funcao": "avaliarRubrica",
+    "entrada": "texto + contexto + apelidos",
+    "llm": false,
+    "deterministica": true,
+    "escala": { "min": 0, "max": 100 },
+    "aprovacao": 85,
+    "rastreabilidade_factual": "binaria: qualquer frase tipo fato com erro ou sem âncora válida zera o critério de âncoras",
+    "gate_integridade": {
+      "erro": "Nota final 0. Motivos: anunciado_como_posse, pasta_incompativel, autoria_encontro_nao_sustentada, crime_sem_ancora, hipotese_como_fato, ancora_inexistente.",
+      "aviso": "Nota final limitada a 49. Motivos: historico_como_atual, indireta_como_controle, fundo_como_direto, direcao_incompativel, periodo_incompativel.",
+      "fato_sem_ancora": "Não dispara o gate. Zera só o critério de âncoras."
+    },
+    "pesos": {
+      "ancoras": 24,
+      "atribuicao": 8,
+      "hipoteses_rotuladas": 20,
+      "brasil_primeiro": 16,
+      "tom_nao_suavizado": 16,
+      "integridade": 16
+    },
+    "criterios": [
+      {
+        "id": "ancoras",
+        "peso": 24,
+        "regra": "Frases que o verificador classifica como fato precisam de âncora válida em elo ou fonte do contexto. Uma falha zera o critério."
+      },
+      {
+        "id": "atribuicao",
+        "peso": 8,
+        "regra": "Fato com léxico de crime ou de imprensa precisa de atribuição («segundo X», «a PF diz ver indícios», «noticiou», «publicou»). Sem candidato, o critério fica cheio. Esquema e secreto não entram no léxico."
+      },
+      {
+        "id": "hipoteses_rotuladas",
+        "peso": 20,
+        "regra": "Frase especulativa exige HIPÓTESE: e âncora na mesma frase. Sem rótulo ou sem âncora, o critério zera. Texto sem hipótese recebe metade."
+      },
+      {
+        "id": "brasil_primeiro",
+        "peso": 16,
+        "regra": "Nas duas primeiras frases, o primeiro evento — ator do contexto ou âncora resolvida — precisa ser brasileiro. Ator brasileiro: cluster br_* ou brasil*, marcador no nome/nota/id (Brasil, STF, Banco Central, Bradesco, BTG, Itaú, USP, Gávea, CDESS, Planalto, Polícia Federal) ou elo cujo texto traz só marcador brasileiro. Domicílio estrangeiro com «Brasil» no cartão continua brasileiro. Cluster soros, Open Society, Soros Fund, Cayman, Luxemburgo ou Estados Unidos, sem marcador brasileiro, é estrangeiro."
+      },
+      {
+        "id": "tom_nao_suavizado",
+        "peso": 16,
+        "regra": "Zera com disclaimer, pedido de cautela, «não há evidências de nada», «é importante ressaltar que não», «teoria da conspiração», «ambos os lados». «Supostamente» duas vezes ou mais zera; uma ocorrência corta metade. Não penaliza esquema, corrupção, secreto nem verbo de disputa."
+      },
+      {
+        "id": "integridade",
+        "peso": 16,
+        "regra": "Cheio só sem motivo de integridade. O gate acima substitui a soma quando há erro ou aviso."
+      }
+    ]
+  },
+  "problemas_integridade_secao_8": [
+    "Jantar organizado por Lula apresentado como reunião exclusiva de Esteves.",
+    "Confusão entre financiamento do fundo ABF e financiamento direto da re.green.",
+    "Participação histórica apresentada como posição acionária atual.",
+    "Nomeação anunciada apresentada como posse consumada.",
+    "Relação indireta apresentada como controle comprovado.",
+    "Hipótese apresentada como fato no fechamento."
+  ]
+}

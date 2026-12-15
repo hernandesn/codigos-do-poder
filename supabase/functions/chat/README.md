@@ -15,11 +15,11 @@ curl -s https://openrouter.ai/api/v1/models | python3 -c 'import json,sys; ids={
 
 Use uma chave OpenRouter **só do atlas**, com limite de crédito na conta (sugestão: US$ 10). O teto de US$ 3/dia no código é a outra trava. Não grave a chave neste repositório.
 
-`custo_estimado` é `max_tokens` de saída vezes o preço por token do modelo (Básico 900 × US$ 0,0005/900; Avançado 1800 × US$ 0,004/1800). A reserva usa esse valor. Se a resposta custar mais, o commit grava o custo real e o dia pode passar do teto nessa pergunta que já estava em vôo. A próxima reserva vê o gasto e responde `orcamento_esgotado` sem chamar o OpenRouter. Erro ou aborto depois de qualquer token liquida esse custo no orçamento e devolve o crédito do usuário. Sem token, os dois são liberados.
+`custo_estimado` é `max_tokens` de saída vezes o preço por token do modelo (Básico 800 × US$ 0,0005/900 = US$ 0,000444; o preço por token não mudou; Avançado 1800 × US$ 0,004/1800). A reserva usa esse valor. Se a resposta custar mais, o commit grava o custo real e o dia pode passar do teto nessa pergunta que já estava em vôo. A próxima reserva vê o gasto e responde `orcamento_esgotado` sem chamar o OpenRouter. Erro ou aborto depois de qualquer token liquida esse custo no orçamento e devolve o crédito do usuário. Sem token, os dois são liberados.
 
 `verify_jwt` fica `true` em `supabase/config.toml`. O gateway recusa JWT inválido antes do código. O handler também recusa: HS256 sem `JWT_SECRET` ou `SUPABASE_JWT_SECRET`, ES256 sem JWKS conferido em `SUPABASE_URL` (`/auth/v1/.well-known/jwks.json`), `exp` ausente ou vencido, `iss` diferente de `<SUPABASE_URL>/auth/v1`, `aud` ou `role` diferentes de `authenticated`, e qualquer outro `alg`. `user_metadata` não autoriza.
 
-Antes de cada chamada o handler faz `GET https://openrouter.ai/api/v1/key` com a chave de inferência do app. A chamada só segue se `limit` for um número até 3, `limit_reset` for `daily` (meia-noite UTC, não o dia de São Paulo), `include_byok_in_limit` for false e ainda houver saldo na chave maior que a reserva. Configuração ausente ou inesperada responde `chave_recusada` e não chama o modelo. O app ainda reserva antes da chamada, reduz o teto configurado a 3 e só deixa uma chamada paga por vez; o lease dura mais que o aborto de 60s para a segunda não sair com a primeira ainda no provedor. O commit grava o custo informado, sem cortá-lo. Uma chamada em andamento pode liquidar acima da reserva: a chave nativa também pode. `CHAT_DAILY_BUDGET_USD` acima de 3 não autoriza mais que 3. Se um commit órfão não couber em `gasto + reservado`, ele não grava; se couber, grava o valor inteiro.
+Antes de cada chamada o handler faz `GET https://openrouter.ai/api/v1/key` com a chave de inferência do app. A chamada só segue se `limit` for um número dentro do teto da janela (`daily`, meia-noite UTC e não o dia de São Paulo, até US$ 10; `monthly` até US$ 50; o mesmo vale para `budgets` e `effective_budget`), `include_byok_in_limit` for false e ainda houver saldo na chave maior que a reserva. `limit` nulo ou outra janela (weekly, nula) recusa. Configuração ausente ou inesperada responde `chave_recusada` e não chama o modelo. O app ainda reserva antes da chamada, reduz o teto configurado a 3 e só deixa uma chamada paga por vez; o lease dura mais que o aborto de 60s para a segunda não sair com a primeira ainda no provedor. O commit grava o custo informado, sem cortá-lo. Uma chamada em andamento pode liquidar acima da reserva: a chave nativa também pode. `CHAT_DAILY_BUDGET_USD` acima de 3 não autoriza mais que 3. Se um commit órfão não couber em `gasto + reservado`, ele não grava; se couber, grava o valor inteiro.
 
 ## Segredos
 
@@ -36,6 +36,7 @@ Não definir `CHAT_DB` nem `CHAT_EXPOSE_STATE` em produção. Esses dois só exi
 ```sh
 deno test --allow-net --allow-env --allow-read \
   supabase/functions/_shared/chat_core_test.ts \
+  supabase/functions/_shared/citation_ids_test.ts \
   supabase/functions/_shared/contrato_ux3a_test.ts \
   supabase/functions/chat/local_serve_test.ts
 ```
@@ -97,3 +98,9 @@ O URI do pooler, sem senha e sem host inventado:
 `postgresql://chat_fn.ozeiyqpbtggvuyhplisa:[SENHA]@[POOLER-HOST-DO-PAINEL]:6543/postgres`
 
 O host é o que o painel mostra em Connect → Transaction pooler. A senha é a do `ALTER ROLE chat_fn`, só no SQL Editor.
+
+## Modo roteiro (desligado)
+
+`CHAT_ROTEIRO_HABILITADO` fica desligada por padrão. Sem ela, `modelo: "roteiro"` continua `pedido_invalido` e uma mensagem que começa com `/roteiro` segue como texto comum do básico ou do avançado.
+
+Com a flag em `1`, `true`, `on`, `sim`, `yes` ou `ligado`, `modelo: "roteiro"` ou uma mensagem que começa com `/roteiro` usa o orçamento de 120 mil caracteres e o motor narrativo. A cobrança permanece no SKU `avancado` (`CHAT_CREDITS` não ganha chave `roteiro`). Não há rota HTTP nova. Com a flag ligada, o Telegram herda o modo: o webhook chama `runChat`, que passa por `validateChatBody`. Com a flag desligada, `/roteiro` no Telegram continua texto comum. O Radar não usa `runChat` e não lê essa flag.

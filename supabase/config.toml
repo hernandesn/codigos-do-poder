@@ -5,3 +5,7 @@ verify_jwt = false
 
 [functions.telegram-link]
 verify_jwt = true
+
+# Token próprio (x-radar-token). O gateway não exige JWT.
+[functions.radar-telegram]
+verify_jwt = false

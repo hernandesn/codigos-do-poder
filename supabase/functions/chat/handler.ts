@@ -6,11 +6,12 @@ import {
   OPENROUTER_KEY_URL,
   OPENROUTER_URL,
   chatErrorMessage,
+  createFetchWebSearch,
+  isWebFallbackEnabled,
   loadInferenceKeyAssessment,
   corsHeaders,
   formatSse,
   prepareChat,
-  redactSecrets,
   resolveDailyBudgetUsd,
   streamPrepared,
   supabaseIssuer,
@@ -21,6 +22,7 @@ import {
 } from '../_shared/chat_core.ts'
 import { createMemoryDb } from '../_shared/memory_db.ts'
 import { createFetchOpenRouter } from '../_shared/openrouter_stream.ts'
+import { JsonBodyReadError, readJsonWithByteLimit } from '../_shared/read_json.ts'
 
 let memory: ReturnType<typeof createMemoryDb> | null = null
 let pgDb: ChatDb | null = null
@@ -132,26 +134,23 @@ export async function handleChatRequest(req: Request): Promise<Response> {
     return sse([{ event: 'error', data: { code: 'orcamento_esgotado', message: chatErrorMessage('orcamento_esgotado') } }], 503, headers)
   }
 
-  const declared = Number(req.headers.get('content-length') ?? 0)
-  if (declared > 65_536) {
-    return sse([{ event: 'error', data: { code: 'pedido_invalido', message: chatErrorMessage('pedido_invalido') } }], 400, headers)
-  }
-
   let body: unknown
   try {
-    body = await req.json()
-  } catch {
-    return sse([{ event: 'error', data: { code: 'pedido_invalido', message: chatErrorMessage('pedido_invalido') } }], 400, headers)
+    body = await readJsonWithByteLimit(req)
+  } catch (err) {
+    return sse([{ event: 'error', data: { code: 'pedido_invalido', message: chatErrorMessage('pedido_invalido') } }], err instanceof JsonBodyReadError ? err.status : 400, headers)
   }
 
   let db: ChatDb
   try {
     db = await chatDb()
   } catch (err) {
-    console.error(redactSecrets(err instanceof Error ? err.message : 'db indisponível'))
+    console.error(JSON.stringify({ evento: 'chat_db_failed' }))
     return sse([{ event: 'error', data: { code: 'rede', message: 'Serviço indisponível.' } }], 502, headers)
   }
 
+  // /roteiro não é rota nova nem SKU. A flag CHAT_ROTEIRO_HABILITADO (padrão desligada)
+  // é lida em validateChatBody. Sem ela, modelo roteiro continua pedido inválido.
   let prepared: Awaited<ReturnType<typeof prepareChat>>
   try {
     prepared = await prepareChat({
@@ -165,7 +164,7 @@ export async function handleChatRequest(req: Request): Promise<Response> {
       }),
     })
   } catch (err) {
-    console.error(redactSecrets(err instanceof Error ? err.message : 'falha interna'))
+    console.error(JSON.stringify({ evento: 'chat_prepare_failed' }))
     return sse([{ event: 'error', data: { code: 'rede', message: 'Falha interna.' } }], 502, headers)
   }
   if (!prepared.ok) return sse([prepared.event], prepared.httpStatus, headers)
@@ -189,6 +188,18 @@ export async function handleChatRequest(req: Request): Promise<Response> {
     resolveGate = resolve
   })
 
+  const webAtivo = isWebFallbackEnabled(readEnv('CHAT_WEB_FALLBACK'))
+  const webProviderRaw = (readEnv('CHAT_WEB_PROVIDER') ?? '').trim().toLowerCase()
+  const webProvider: 'tavily' | 'brave' | 'openrouter_search' = webProviderRaw === 'brave'
+    ? 'brave'
+    : webProviderRaw === 'openrouter_search'
+      ? 'openrouter_search'
+      : 'tavily'
+  const webApiKey = webProvider === 'brave'
+    ? readEnv('BRAVE_SEARCH_API_KEY') ?? ''
+    : webProvider === 'tavily'
+      ? readEnv('TAVILY_API_KEY') ?? ''
+      : readEnv('OPENROUTER_API_KEY') ?? ''
   const finished = streamPrepared({
     prepared,
     db,
@@ -196,6 +207,14 @@ export async function handleChatRequest(req: Request): Promise<Response> {
       apiKey: readEnv('OPENROUTER_API_KEY') ?? '',
       url: readEnv('OPENROUTER_URL') || OPENROUTER_URL,
     }),
+    webFallback: webAtivo,
+    ...(webAtivo ? {
+      webSearch: createFetchWebSearch({
+        provider: webProvider,
+        apiKey: webApiKey,
+        url: readEnv('CHAT_WEB_SEARCH_URL'),
+      }),
+    } : {}),
     signal: localAbort.signal,
     isUserAbort: () => req.signal.aborted || localAbort.signal.reason === 'client',
     emit(event) {
@@ -215,7 +234,7 @@ export async function handleChatRequest(req: Request): Promise<Response> {
       return status
     },
     (err) => {
-      console.error(redactSecrets(err instanceof Error ? err.message : 'stream'))
+      console.error(JSON.stringify({ evento: 'chat_stream_failed' }))
       const hasTerminal = buffered.some((event) => event.event === 'final' || event.event === 'error')
       if (!hasTerminal) {
         const terminal: ChatSseEvent = { event: 'error', data: { code: 'rede', message: chatErrorMessage('rede') } }

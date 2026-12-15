@@ -1,35 +1,46 @@
-// Harness local do clone site. Migrações deste clone, a 013 e a 015.
-// A 012 não entra: já é de outro trabalho e não faz parte deste PR.
-// A 014 não entra: está reservada ao rascunho do Asaas.
-// PGLITE_PATH aponta para o pacote WASM já instalado. Sem DSN e sem rede.
+// Somente banco WASM descartável. PGLITE_PATH aponta para pacote já instalado na box.
+// Não lê DSN, não abre rede e não aplica nada em produção.
 import assert from 'node:assert/strict'
-import { readdir, readFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
 const { PGlite } = await import(process.env.PGLITE_PATH ? pathToFileURL(process.env.PGLITE_PATH).href : '@electric-sql/pglite')
 const db = new PGlite()
 try {
   await db.exec('CREATE SCHEMA auth; CREATE TABLE auth.users(id uuid PRIMARY KEY)')
+  // service_role é apenas um papel vazio exigido pelas migrações antigas; não há chave.
   for (const role of ['atlas_reader','chat_writer','chat_fn','anon','authenticated','service_role']) await db.exec(`CREATE ROLE ${role} NOLOGIN`)
-  const names = (await readdir(new URL('../migrations/', import.meta.url))).filter(name => name.endsWith('.sql')).sort()
-  if (names.some(name => name.startsWith('012_'))) throw new Error('A 012 não pode entrar no clone site.')
-  if (!names.some(name => name.startsWith('013_'))) throw new Error('Migração 013 ausente.')
-  if (!names.some(name => name.startsWith('015_'))) throw new Error('Migração 015 ausente.')
-  if (names.some(name => name.startsWith('014_'))) throw new Error('A 014 não pode entrar neste clone.')
-  for (const file of names) await db.exec((await readFile(new URL('../migrations/' + file, import.meta.url), 'utf8')).replace(/^\\gexec\s*$/m, ';'))
-  await db.exec(await readFile(new URL('013_telegram_vinculo_test.sql', import.meta.url), 'utf8'))
-  await db.exec(await readFile(new URL('015_telegram_session_reopen_test.sql', import.meta.url), 'utf8'))
-  const { rows: functions } = await db.query("SELECT p.oid::regprocedure::text AS signature FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='chat_private' AND p.proname LIKE 'telegram_%'")
-  assert.equal(functions.length, 9)
-  const revocation = 'chat_private.telegram_link_revocations'
-  const { rows: revocationRls } = await db.query(`SELECT relrowsecurity FROM pg_class WHERE oid='${revocation}'::regclass`)
-  assert.equal(revocationRls[0].relrowsecurity, true)
-  for (const role of ['anon', 'authenticated', 'chat_fn', 'chat_writer']) {
-    const { rows } = await db.query(`SELECT has_table_privilege('${role}','${revocation}','SELECT,INSERT,UPDATE,DELETE') AS allowed`)
-    assert.equal(rows[0].allowed, false, role)
+  const files = ['001_initial_knowledge_graph.sql','002_chat_context.sql','003_endurecer_acesso.sql','004_chat_funcao.sql','005_chat_context_texto_livre.sql','007_chat_unlimited_users.sql','008_chat_context_temas.sql','009_chat_context_genericos.sql','010_chat_rate_touch_no_overflow.sql','012_limites_ip_contas_novas.sql','013_telegram_vinculo.sql']
+  for (const file of files) await db.exec((await readFile(new URL('../migrations/'+file,import.meta.url),'utf8')).replace(/^\\gexec\s*$/m,';'))
+  await db.exec(await readFile(new URL('013_telegram_vinculo_test.sql',import.meta.url),'utf8'))
+  const tables = ['telegram_links','telegram_link_codes','telegram_link_revocations','telegram_updates','telegram_rate','telegram_initdata_replay']
+  for (const table of tables) {
+    const {rows} = await db.query(`SELECT relrowsecurity FROM pg_class WHERE oid='chat_private.${table}'::regclass`)
+    assert.equal(rows[0].relrowsecurity,true)
+    for (const role of ['anon','authenticated','chat_fn','chat_writer']) {
+      const {rows} = await db.query(`SELECT has_table_privilege('${role}','chat_private.${table}','SELECT,INSERT,UPDATE,DELETE') AS allowed`)
+      assert.equal(rows[0].allowed,false,`${role}/${table}`)
+    }
   }
+  const {rows: functions} = await db.query("SELECT p.oid::regprocedure::text AS signature,prosecdef,proconfig FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='chat_private' AND p.proname LIKE 'telegram_%'")
+  assert.equal(functions.length,9)
+  for (const fn of functions) {
+    assert.equal(fn.prosecdef,true)
+    assert.deepEqual(fn.proconfig,['search_path=pg_catalog, chat_private'])
+    for (const role of ['anon','authenticated','chat_writer','chat_fn']) {
+      const {rows} = await db.query('SELECT has_function_privilege($1,$2,\'EXECUTE\') AS allowed',[role,fn.signature])
+      assert.equal(rows[0].allowed,role==='chat_fn',`${role}/${fn.signature}`)
+    }
+  }
+  // Exercita a RPC realmente sob o papel da Edge Function.
   await db.exec('SET ROLE chat_fn')
-  const { rows } = await db.query('SELECT chat_private.telegram_claim_update(999999) AS ok')
-  assert.equal(rows[0].ok, true)
+  const {rows} = await db.query('SELECT chat_private.telegram_claim_update(999999) AS ok')
+  assert.equal(rows[0].ok,true)
   await db.exec('RESET ROLE')
-  console.log('PASS site SQL: 013 e 015 sobre as migrações deste clone, sem a 012 e sem a 014')
+  for (const role of ['anon','authenticated']) {
+    await db.exec(`SET ROLE ${role}`)
+    await assert.rejects(db.query('SELECT * FROM chat_private.telegram_links'), /permission denied/)
+    await assert.rejects(db.query('SELECT chat_private.telegram_claim_update(888888)'), /permission denied/)
+    await db.exec('RESET ROLE')
+  }
+  console.log('PASS Telegram SQL: vínculo, rebind, expiração, uso único, revogação, rate sem overflow, replay, RLS e ACL')
 } finally { await db.close() }

@@ -1,0 +1,421 @@
+diff -ruN base/_shared/pg_radar_db.ts radar/_shared/pg_radar_db.ts
+--- base/_shared/pg_radar_db.ts	1969-12-31 20:00:00.000000000 -0400
++++ radar/_shared/pg_radar_db.ts	2026-12-08 20:43:31.943930540 -0400
+@@ -0,0 +1,67 @@
++// Mesma URL/papel chat_fn da chat; somente RPCs parametrizadas da 015.
++import postgres from 'npm:postgres@3.4.9'
++import type { RadarDb, EstadoEnvioFim, EstadoStore } from './radar_db.ts'
++
++const ESTADOS = new Set<EstadoStore>(['inserido', 'igual', 'atualizado', 'bloqueado'])
++
++function lista(v: unknown): string[] {
++  if (Array.isArray(v)) return v.map((x) => String(x))
++  if (typeof v === 'string' && v.startsWith('{') && v.endsWith('}')) {
++    const miolo = v.slice(1, -1)
++    return miolo ? miolo.split(',') : []
++  }
++  return []
++}
++
++export function createPgRadarDb(url: string): RadarDb {
++  const sql = postgres(url, {
++    max: 1,
++    prepare: false,
++    ssl: 'require',
++    connect_timeout: 10,
++    idle_timeout: 20,
++    connection: { application_name: 'atlas_radar_fn' },
++  })
++  const value = async (q: PromiseLike<{ v?: unknown }[]>) => (await q)[0]?.v
++  const texto = (ids: readonly string[]) => sql.array([...ids], 25)
++  return {
++    async subscribe(chatId, userId) {
++      return await value(sql`select chat_private.radar_subscribe(${chatId}::bigint, ${userId}::bigint) as v`) === true
++    },
++    async unsubscribe(chatId, userId) {
++      return await value(sql`select chat_private.radar_unsubscribe(${chatId}::bigint, ${userId}::bigint) as v`) === true
++    },
++    async store(dia, payload, sha) {
++      const v = await value(sql`select chat_private.radar_store(${dia}::date, ${sql.json(payload as never)}, ${sha}) as v`)
++      if (typeof v !== 'string' || !ESTADOS.has(v as EstadoStore)) throw new Error('radar_store_falhou')
++      return v as EstadoStore
++    },
++    async get(dia) {
++      return await value(sql`select chat_private.radar_get(${dia}::date) as v`) ?? null
++    },
++    async telegramIdsDeUsuarios(users) {
++      const v = await value(sql`select chat_private.radar_telegram_ids_de_usuarios(${texto(users)}::text[]::uuid[]) as v`)
++      return lista(v)
++    },
++    async recusas(chats) {
++      const v = await value(sql`select chat_private.radar_recusas(${texto(chats)}::text[]::bigint[]) as v`)
++      return lista(v)
++    },
++    async assinantesAtivos(limite) {
++      const v = await value(sql`select chat_private.radar_assinantes_ativos(${limite}::integer) as v`)
++      return lista(v)
++    },
++    async claim(dia, chatId) {
++      const v = await value(sql`select chat_private.radar_envio_claim(${dia}::date, ${chatId}::bigint) as v`)
++      const n = typeof v === 'number' ? v : typeof v === 'string' ? Number(v) : NaN
++      if (!Number.isInteger(n)) throw new Error('radar_claim_falhou')
++      return n
++    },
++    async progresso(dia, chatId, partes) {
++      await sql`select chat_private.radar_envio_progresso(${dia}::date, ${chatId}::bigint, ${partes}::integer)`
++    },
++    async fim(dia, chatId, estado: EstadoEnvioFim, partes) {
++      await sql`select chat_private.radar_envio_fim(${dia}::date, ${chatId}::bigint, ${estado}, ${partes}::integer)`
++    },
++  }
++}
+diff -ruN base/_shared/radar_commands.ts radar/_shared/radar_commands.ts
+--- base/_shared/radar_commands.ts	1969-12-31 20:00:00.000000000 -0400
++++ radar/_shared/radar_commands.ts	2026-12-08 20:43:31.943930540 -0400
+@@ -0,0 +1,35 @@
++// Comandos de inscrição no Radar. Não chamam o modelo e não enviam o boletim.
++export const TEXTO_RADAR_ON = 'Inscrição no Radar diário registrada. O Radar do Códigos do Poder chegará por aqui por volta das 7h30 (Cuiabá) assim que o envio for aberto aos assinantes. Use /radar_off para cancelar quando quiser.'
++export const TEXTO_RADAR_OFF = 'Inscrição no Radar diário cancelada. Use /radar_on para voltar.'
++
++export interface RadarSubsDb {
++  subscribe(chatId: number, userId: number): Promise<boolean>
++  unsubscribe(chatId: number, userId: number): Promise<boolean>
++}
++
++const COMANDO = /^\/(radar_on|radar_off)(?:@aion_codigosdopoder_bot)?$/i
++
++/** Só /radar_on ou /radar_off, com o @ do bot opcional. Argumento extra não é comando. */
++export function parseRadarCommand(text: string): 'on' | 'off' | null {
++  const m = COMANDO.exec(text.trim())
++  if (!m) return null
++  return m[1].toLowerCase() === 'radar_on' ? 'on' : 'off'
++}
++
++export async function handleRadarCommand(input: {
++  cmd: 'on' | 'off'
++  chatType: string
++  chatId: number
++  fromId: number
++  fromIsBot: boolean
++  db: RadarSubsDb
++}): Promise<string | null> {
++  if (input.chatType !== 'private' || input.chatId !== input.fromId || input.fromIsBot) return null
++  if (!Number.isSafeInteger(input.chatId) || input.chatId <= 0) return null
++  if (input.cmd === 'on') {
++    if (!await input.db.subscribe(input.chatId, input.fromId)) return null
++    return TEXTO_RADAR_ON
++  }
++  if (!await input.db.unsubscribe(input.chatId, input.fromId)) return null
++  return TEXTO_RADAR_OFF
++}
+diff -ruN base/_shared/radar_db.ts radar/_shared/radar_db.ts
+--- base/_shared/radar_db.ts	1969-12-31 20:00:00.000000000 -0400
++++ radar/_shared/radar_db.ts	2026-12-08 20:43:31.943930540 -0400
+@@ -0,0 +1,16 @@
++// Contrato do banco do Radar. A implementação PG só chama RPCs da 015.
++import type { RadarSubsDb } from './radar_commands.ts'
++
++export type EstadoStore = 'inserido' | 'igual' | 'atualizado' | 'bloqueado'
++export type EstadoEnvioFim = 'enviado' | 'falha'
++
++export interface RadarDb extends RadarSubsDb {
++  store(dia: string, payload: unknown, sha: string): Promise<EstadoStore>
++  get(dia: string): Promise<unknown>
++  telegramIdsDeUsuarios(users: string[]): Promise<string[]>
++  recusas(chats: string[]): Promise<string[]>
++  assinantesAtivos(limite: number): Promise<string[]>
++  claim(dia: string, chatId: string): Promise<number>
++  progresso(dia: string, chatId: string, partes: number): Promise<void>
++  fim(dia: string, chatId: string, estado: EstadoEnvioFim, partes: number): Promise<void>
++}
+diff -ruN base/_shared/telegram_runtime.ts radar/_shared/telegram_runtime.ts
+--- base/_shared/telegram_runtime.ts	2026-12-08 21:29:31.949768546 -0400
++++ radar/_shared/telegram_runtime.ts	2026-12-08 21:45:57.735430551 -0400
+@@ -5,6 +5,7 @@
+ import { createFetchOpenRouter } from './openrouter_stream.ts'
+ import { createTelegramClient } from './telegram_client.ts'
+ import { webhookSecretValue } from './telegram_auth.ts'
++import type { RadarSubsDb } from './radar_commands.ts'
+ import type { TelegramDb } from './telegram_db.ts'
+ import type { TelegramDeps } from '../telegram/handler.ts'
+ let telegramDb:TelegramDb|null=null
+@@ -29,9 +30,30 @@
+   jwtSecret:readEnv('JWT_SECRET')||readEnv('SUPABASE_JWT_SECRET'),loadJwks:loadProjectJwks,
+   issuer:supabaseIssuer(readEnv('SUPABASE_URL')),audience:'authenticated',
+ })
++function lazyRadar():RadarSubsDb {
++  let db:RadarSubsDb|null=null
++  let pending:Promise<RadarSubsDb>|null=null
++  const load=()=> {
++    if (db) return Promise.resolve(db)
++    if (!pending) {
++      pending=(async()=>{
++        const url=readEnv('ATLAS_CHAT_DB_URL')
++        if (!url) throw new Error('configuracao_ausente')
++        const {createPgRadarDb}=await import('./pg_radar_db.ts')
++        db=createPgRadarDb(url)
++        return db
++      })().catch(e=>{ pending=null; throw e })
++    }
++    return pending
++  }
++  return {
++    subscribe:(chatId,userId)=>load().then(radar=>radar.subscribe(chatId,userId)),
++    unsubscribe:(chatId,userId)=>load().then(radar=>radar.unsubscribe(chatId,userId)),
++  }
++}
+ export function productionTelegramDeps():TelegramDeps {
+   return {
+-    webhookSecret:()=>webhookSecretValue(readEnv('TELEGRAM_WEBHOOK_SECRET')),botToken:()=>readEnv('TELEGRAM_BOT_TOKEN'),linkPepper,db:getTelegramDb,log:structuredLog,
++    webhookSecret:()=>webhookSecretValue(readEnv('TELEGRAM_WEBHOOK_SECRET')),botToken:()=>readEnv('TELEGRAM_BOT_TOKEN'),linkPepper,db:getTelegramDb,log:structuredLog,radar:lazyRadar(),
+     async send(id,text) {
+       await botApi().sendMessage(id,text)
+     },
+diff -ruN base/telegram/handler.ts radar/telegram/handler.ts
+--- base/telegram/handler.ts	2026-12-08 21:29:31.941766837 -0400
++++ radar/telegram/handler.ts	2026-12-08 21:46:01.196169495 -0400
+@@ -4,6 +4,7 @@
+ import type { TelegramDb } from '../_shared/telegram_db.ts'
+ import { finalPlainText,type FinalResult } from '../_shared/chat_final.ts'
+ import { JsonBodyReadError,readJsonWithByteLimit } from '../_shared/read_json.ts'
++import { handleRadarCommand,type RadarSubsDb } from '../_shared/radar_commands.ts'
+ 
+ export const LINK_INSTRUCTIONS='Para vincular sua conta ao @aion_codigosdopoder_bot, abra https://aion.hernandesnogueira.com.br/vincular.html, entre na sua conta e gere um código. Depois envie aqui /start <código>. Não criamos contas pelo Telegram.'
+ export const TELEGRAM_TYPING_INTERVAL_MS=4_000
+@@ -25,6 +26,8 @@
+   clock?: TelegramClock
+   log?:(entry:{evento:string;classificacao:string;pedido_id:string})=>void
+   now?:()=>number
++  /** Ausente: /radar_on e /radar_off não são comandos e seguem como mensagem. */
++  radar?:RadarSubsDb
+ }
+ const object=(x:unknown):Record<string,unknown>|null=>x!==null&&typeof x==='object'&&!Array.isArray(x)?x as Record<string,unknown>:null
+ const id=(x:unknown):string|null=>typeof x==='number'&&Number.isSafeInteger(x)&&x>0?String(x):null
+@@ -207,20 +210,34 @@
+       const text=message.text.trim()
+       const languageCode=typeof from?.language_code==='string'?from.language_code:''
+       const handleClaimed=async (): Promise<string> => {
+-        const command=text.length<=2000?text.match(/^\/(start|desvincular)(?:@aion_codigosdopoder_bot)?(?:\s+([\s\S]*))?$/i):null
++        // /start e /desvincular mantêm o argumento opcional. Radar é comando exato: argumento extra não casa.
++        const command=text.length<=2000?text.match(/^\/(start|desvincular)(?:@aion_codigosdopoder_bot)?(?:\s+([\s\S]*))?$|^\/(radar_on|radar_off)(?:@aion_codigosdopoder_bot)?$/i):null
++        const radarName=command?.[3]?.toLowerCase()
++        // /radar_off segue com o rate esgotado. Não chama o modelo nem grava rate (nem overflow).
++        if (d.radar&&radarName==='radar_off') {
++          const reply=await handleRadarCommand({cmd:'off',chatType:'private',chatId:Number(telegramId),fromId:Number(telegramId),fromIsBot:false,db:d.radar})
++          if (reply) await d.send(telegramId,reply)
++          return 'processado'
++        }
+         // /desvincular segue com o rate esgotado. Não chama o modelo nem grava rate (nem overflow).
+-        if (command?.[1].toLowerCase()==='desvincular') {
++        if (command?.[1]?.toLowerCase()==='desvincular') {
+           await db.unlink(telegramId)
+           await d.send(telegramId,'Vínculo removido do @aion_codigosdopoder_bot. Para vincular novamente, gere outro código na página de vínculo.')
+           return 'processado'
+         }
+         // Bloqueios não gravam evento de rate nem geram nova resposta (evita amplificação).
+         if (!await db.rateTouch(telegramId)) return 'rate_limit'
++        // /radar_on só depois do rate. Sem a dep, o texto segue como pergunta.
++        if (d.radar&&radarName==='radar_on') {
++          const reply=await handleRadarCommand({cmd:'on',chatType:'private',chatId:Number(telegramId),fromId:Number(telegramId),fromIsBot:false,db:d.radar})
++          if (reply) await d.send(telegramId,reply)
++          return 'processado'
++        }
+         if (text.length>2000) {
+           await d.send(telegramId,'A mensagem ultrapassa 2000 caracteres. Envie uma pergunta de até 2000 caracteres para consultar a base.')
+           return 'processado'
+         }
+-        if (command?.[1].toLowerCase()==='start') {
++        if (command?.[1]?.toLowerCase()==='start') {
+           if (!command[2]) await d.send(telegramId,`Bem-vindo ao @aion_codigosdopoder_bot. ${LINK_INSTRUCTIONS}`)
+           else {
+             const hash=await hashLinkCode(command[2].trim(),d.linkPepper())
+diff -ruN base/telegram/radar_hook_test.ts radar/telegram/radar_hook_test.ts
+--- base/telegram/radar_hook_test.ts	1969-12-31 20:00:00.000000000 -0400
++++ radar/telegram/radar_hook_test.ts	2026-12-08 21:46:49.126403652 -0400
+@@ -0,0 +1,186 @@
++import { createTelegramHandler, LINK_INSTRUCTIONS } from './handler.ts'
++import { TEXTO_RADAR_OFF, TEXTO_RADAR_ON, type RadarSubsDb } from '../_shared/radar_commands.ts'
++
++function assert(v: unknown, msg = 'falhou'): asserts v {
++  if (!v) throw new Error(msg)
++}
++function equal(a: unknown, b: unknown) {
++  assert(JSON.stringify(a) === JSON.stringify(b), `${JSON.stringify(a)} !== ${JSON.stringify(b)}`)
++}
++
++const SECRET = 'segredo-de-teste'
++const REMOVIDO = 'Vínculo removido do @aion_codigosdopoder_bot. Para vincular novamente, gere outro código na página de vínculo.'
++const CODIGO_RUIM = 'Código inválido, expirado ou já usado. Gere outro em https://aion.hernandesnogueira.com.br/vincular.html e envie /start <código> ao @aion_codigosdopoder_bot.'
++const BEM_VINDO = `Bem-vindo ao @aion_codigosdopoder_bot. ${LINK_INSTRUCTIONS}`
++
++function radarMem() {
++  const calls: string[] = []
++  const db: RadarSubsDb = {
++    async subscribe(c, u) { calls.push(`on:${c}:${u}`); return true },
++    async unsubscribe(c, u) { calls.push(`off:${c}:${u}`); return true },
++  }
++  return { calls, db }
++}
++
++function fixture(radar?: RadarSubsDb) {
++  const calls: string[] = []
++  const sent: { id: string, text: string }[] = []
++  const asked: { user: string, body: unknown }[] = []
++  const logs: string[] = []
++  const claimed = new Set<number>()
++  let rateOk = true
++  let linked: string | null = 'user-1'
++  let dbCalls = 0
++  const db = {
++    async issueCode() { return false },
++    async revokeCodes() {},
++    async consumeCode(t: string) { calls.push(`consume:${t}`); return false },
++    async unlink(t: string) { calls.push(`unlink:${t}`) },
++    async linkedUser(t: string) { calls.push(`linked:${t}`); return linked },
++    async claimUpdate(i: number) {
++      calls.push(`claim:${i}`)
++      if (claimed.has(i)) return false
++      claimed.add(i)
++      return true
++    },
++    async rateTouch(t: string) { calls.push(`rate:${t}`); return rateOk },
++    async beginSession() { return false },
++    async sessionUser() { return { ok: false, userId: null } },
++  }
++  const handler = createTelegramHandler({
++    webhookSecret: () => SECRET,
++    botToken: () => 'token',
++    linkPepper: () => 'p'.repeat(32),
++    db: async () => { dbCalls++; return db },
++    send: async (id, text) => { sent.push({ id, text }) },
++    ask: async (user, body) => {
++      asked.push({ user, body })
++      return { status: 422, code: 'fora_da_base', message: 'Não encontrei isso na base do atlas.' }
++    },
++    log: e => { logs.push(e.classificacao) },
++    ...(radar ? { radar } : {}),
++  })
++  const update = (text: string, n: number, message: Record<string, unknown> = {}) => ({
++    update_id: n,
++    message: { chat: { id: 101, type: 'private' }, from: { id: 101 }, text, ...message },
++  })
++  const webhook = (body: unknown) => handler(new Request('http://local/telegram', {
++    method: 'POST',
++    headers: { 'x-telegram-bot-api-secret-token': SECRET },
++    body: JSON.stringify(body),
++  }))
++  return {
++    calls, sent, asked, logs, update, webhook,
++    dbCalls: () => dbCalls,
++    rates: () => calls.filter(c => c.startsWith('rate:')),
++    setRateOk(v: boolean) { rateOk = v },
++    setLinked(v: string | null) { linked = v },
++  }
++}
++
++Deno.test('radar privado liga e desliga sem modelo', async () => {
++  const mem = radarMem()
++  const f = fixture(mem.db)
++  equal((await f.webhook(f.update('/radar_on', 1))).status, 200)
++  equal(f.sent.map(s => s.text), [TEXTO_RADAR_ON])
++  equal(f.sent[0].id, '101')
++  equal(mem.calls, ['on:101:101'])
++  equal(f.asked, [])
++  equal(f.rates(), ['rate:101'])
++  equal(f.logs, ['processado'])
++  await f.webhook(f.update('/RADAR_OFF', 2))
++  equal(f.sent[1].text, TEXTO_RADAR_OFF)
++  equal(mem.calls[1], 'off:101:101')
++  equal(f.rates(), ['rate:101'])
++  equal(f.asked, [])
++  await f.webhook(f.update('/radar_on@aion_codigosdopoder_bot', 3))
++  equal(mem.calls[2], 'on:101:101')
++  equal(f.asked, [])
++  await f.webhook(f.update('/radar_on agora', 4))
++  equal(mem.calls.length, 3)
++  equal(f.asked.length, 1)
++  equal(f.asked[0].body, { mensagem: '/radar_on agora', modelo: 'basico', contexto: { entidades: [] } })
++})
++
++Deno.test('grupo e bot são ignorados sem db, radar ou modelo', async () => {
++  const mem = radarMem()
++  const f = fixture(mem.db)
++  const grupo = await f.webhook({ update_id: 1, message: { chat: { id: 101, type: 'group' }, from: { id: 101 }, text: '/radar_on' } })
++  const bot = await f.webhook({ update_id: 2, message: { chat: { id: 101, type: 'private' }, from: { id: 101, is_bot: true }, text: '/radar_off' } })
++  equal(grupo.status, 200)
++  equal(bot.status, 200)
++  equal(f.dbCalls(), 0)
++  equal(f.sent, [])
++  equal(f.asked, [])
++  equal(mem.calls, [])
++  equal(f.logs, [])
++})
++
++Deno.test('update duplicado não reinscreve', async () => {
++  const mem = radarMem()
++  const f = fixture(mem.db)
++  await f.webhook(f.update('/radar_on', 9))
++  equal((await f.webhook(f.update('/radar_on', 9))).status, 200)
++  equal(f.sent.length, 1)
++  equal(mem.calls, ['on:101:101'])
++  equal(f.asked, [])
++  equal(f.logs, ['processado', 'duplicado'])
++  equal(f.rates(), ['rate:101'])
++})
++
++Deno.test('radar_off com rate esgotado cancela sem gastar rate; radar_on não passa', async () => {
++  const mem = radarMem()
++  const f = fixture(mem.db)
++  f.setRateOk(false)
++  equal((await f.webhook(f.update('/radar_off', 1))).status, 200)
++  equal(f.sent.map(s => s.text), [TEXTO_RADAR_OFF])
++  equal(mem.calls, ['off:101:101'])
++  equal(f.rates(), [])
++  equal(f.asked, [])
++  equal((await f.webhook(f.update('/radar_on', 2))).status, 200)
++  equal(mem.calls, ['off:101:101'])
++  equal(f.sent.length, 1)
++  equal(f.asked, [])
++  equal(f.rates(), ['rate:101'])
++  equal(f.logs.at(-1), 'rate_limit')
++})
++
++Deno.test('sem dependência de radar, /radar_on e /radar_off seguem como mensagem', async () => {
++  const f = fixture()
++  await f.webhook(f.update('/radar_on', 1))
++  await f.webhook(f.update('/radar_off', 2))
++  equal(f.asked.map(a => a.user), ['user-1', 'user-1'])
++  equal(f.asked.map(a => (a.body as { mensagem: string }).mensagem), ['/radar_on', '/radar_off'])
++  equal(f.sent.map(s => s.text), ['Não encontrei isso na base do atlas.', 'Não encontrei isso na base do atlas.'])
++  equal(f.rates(), ['rate:101', 'rate:101'])
++  f.setLinked(null)
++  await f.webhook(f.update('/radar_on', 3))
++  equal(f.asked.length, 2)
++  equal(f.sent[2].text, LINK_INSTRUCTIONS)
++})
++
++Deno.test('/start e /desvincular continuam com e sem a dep de radar', async () => {
++  for (const mem of [null, radarMem()]) {
++    const f = fixture(mem?.db)
++    f.setRateOk(false)
++    equal((await f.webhook(f.update('/desvincular', 1))).status, 200)
++    equal(f.sent[0].text, REMOVIDO)
++    equal(f.calls.includes('unlink:101'), true)
++    equal(f.rates(), [])
++    equal(f.asked, [])
++    await f.webhook(f.update('/desvincular extra', 2))
++    equal(f.calls.filter(c => c.startsWith('unlink:')), ['unlink:101', 'unlink:101'])
++    equal(f.rates(), [])
++    f.setRateOk(true)
++    await f.webhook(f.update('/start', 3))
++    equal(f.sent[2].text, BEM_VINDO)
++    await f.webhook(f.update('/start@aion_codigosdopoder_bot', 4))
++    equal(f.sent[3].text, BEM_VINDO)
++    await f.webhook(f.update('/start ABCDE', 5))
++    equal(f.sent[4].text, CODIGO_RUIM)
++    equal(f.calls.includes('consume:101'), false)
++    equal(f.asked, [])
++    equal(f.rates().length, 3)
++    equal(mem?.calls ?? [], [])
++  }
++})

@@ -4,6 +4,7 @@ import { searchingLabel,splitTelegramText,type TelegramBotApi } from '../_shared
 import type { TelegramDb } from '../_shared/telegram_db.ts'
 import { finalPlainText,type FinalResult } from '../_shared/chat_final.ts'
 import { JsonBodyReadError,readJsonWithByteLimit } from '../_shared/read_json.ts'
+import { handleRadarCommand,type RadarSubsDb } from '../_shared/radar_commands.ts'
 
 export const LINK_INSTRUCTIONS='Para vincular sua conta ao @aion_codigosdopoder_bot, abra https://aion.hernandesnogueira.com.br/vincular.html, entre na sua conta e gere um código. Depois envie aqui /start <código>. Não criamos contas pelo Telegram.'
 export const TELEGRAM_TYPING_INTERVAL_MS=4_000
@@ -25,6 +26,8 @@ export interface TelegramDeps {
   clock?: TelegramClock
   log?:(entry:{evento:string;classificacao:string;pedido_id:string})=>void
   now?:()=>number
+  /** Ausente: /radar_on e /radar_off não são comandos e seguem como mensagem. */
+  radar?:RadarSubsDb
 }
 const object=(x:unknown):Record<string,unknown>|null=>x!==null&&typeof x==='object'&&!Array.isArray(x)?x as Record<string,unknown>:null
 const id=(x:unknown):string|null=>typeof x==='number'&&Number.isSafeInteger(x)&&x>0?String(x):null
@@ -207,20 +210,34 @@ export function createTelegramHandler(d:TelegramDeps) {
       const text=message.text.trim()
       const languageCode=typeof from?.language_code==='string'?from.language_code:''
       const handleClaimed=async (): Promise<string> => {
-        const command=text.length<=2000?text.match(/^\/(start|desvincular)(?:@aion_codigosdopoder_bot)?(?:\s+([\s\S]*))?$/i):null
+        // /start e /desvincular mantêm o argumento opcional. Radar é comando exato: argumento extra não casa.
+        const command=text.length<=2000?text.match(/^\/(start|desvincular)(?:@aion_codigosdopoder_bot)?(?:\s+([\s\S]*))?$|^\/(radar_on|radar_off)(?:@aion_codigosdopoder_bot)?$/i):null
+        const radarName=command?.[3]?.toLowerCase()
+        // /radar_off segue com o rate esgotado. Não chama o modelo nem grava rate (nem overflow).
+        if (d.radar&&radarName==='radar_off') {
+          const reply=await handleRadarCommand({cmd:'off',chatType:'private',chatId:Number(telegramId),fromId:Number(telegramId),fromIsBot:false,db:d.radar})
+          if (reply) await d.send(telegramId,reply)
+          return 'processado'
+        }
         // /desvincular segue com o rate esgotado. Não chama o modelo nem grava rate (nem overflow).
-        if (command?.[1].toLowerCase()==='desvincular') {
+        if (command?.[1]?.toLowerCase()==='desvincular') {
           await db.unlink(telegramId)
           await d.send(telegramId,'Vínculo removido do @aion_codigosdopoder_bot. Para vincular novamente, gere outro código na página de vínculo.')
           return 'processado'
         }
         // Bloqueios não gravam evento de rate nem geram nova resposta (evita amplificação).
         if (!await db.rateTouch(telegramId)) return 'rate_limit'
+        // /radar_on só depois do rate. Sem a dep, o texto segue como pergunta.
+        if (d.radar&&radarName==='radar_on') {
+          const reply=await handleRadarCommand({cmd:'on',chatType:'private',chatId:Number(telegramId),fromId:Number(telegramId),fromIsBot:false,db:d.radar})
+          if (reply) await d.send(telegramId,reply)
+          return 'processado'
+        }
         if (text.length>2000) {
           await d.send(telegramId,'A mensagem ultrapassa 2000 caracteres. Envie uma pergunta de até 2000 caracteres para consultar a base.')
           return 'processado'
         }
-        if (command?.[1].toLowerCase()==='start') {
+        if (command?.[1]?.toLowerCase()==='start') {
           if (!command[2]) await d.send(telegramId,`Bem-vindo ao @aion_codigosdopoder_bot. ${LINK_INSTRUCTIONS}`)
           else {
             const hash=await hashLinkCode(command[2].trim(),d.linkPepper())

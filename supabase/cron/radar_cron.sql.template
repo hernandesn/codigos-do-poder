@@ -1,0 +1,71 @@
+-- NÃO APLICAR sem ok do Hernandes.
+-- Este arquivo fica fora de supabase/migrations de propósito.
+-- Hoje o projeto NÃO tem as extensões abaixo. Não as instale neste passo.
+--   create extension if not exists pg_cron;
+--   create extension if not exists pg_net;
+-- Segredos no Vault, criados à parte (não estão neste arquivo):
+--   radar_function_url  → URL base da função, sem barra final
+--   radar_token         → mesmo valor de RADAR_TOKEN
+-- 07:30 America/Cuiaba = 11:30 UTC. Cuiabá é UTC−4 o ano inteiro.
+-- 11:35 e 11:40 repetem o POST. O claim não reenvia o que já saiu; só drena o lote.
+
+select cron.schedule(
+  'radar-telegram-0730',
+  '30 11 * * *',
+  $$
+  select net.http_post(
+    url := (select decrypted_secret from vault.decrypted_secrets where name = 'radar_function_url') || '/enviar',
+    headers := jsonb_build_object(
+      'Content-Type', 'application/json',
+      'x-radar-token', (select decrypted_secret from vault.decrypted_secrets where name = 'radar_token')
+    ),
+    body := '{}'::jsonb,
+    timeout_milliseconds := 20000
+  );
+  $$
+);
+
+select cron.schedule(
+  'radar-telegram-0735',
+  '35 11 * * *',
+  $$
+  select net.http_post(
+    url := (select decrypted_secret from vault.decrypted_secrets where name = 'radar_function_url') || '/enviar',
+    headers := jsonb_build_object(
+      'Content-Type', 'application/json',
+      'x-radar-token', (select decrypted_secret from vault.decrypted_secrets where name = 'radar_token')
+    ),
+    body := '{}'::jsonb,
+    timeout_milliseconds := 20000
+  );
+  $$
+);
+
+select cron.schedule(
+  'radar-telegram-0740',
+  '40 11 * * *',
+  $$
+  select net.http_post(
+    url := (select decrypted_secret from vault.decrypted_secrets where name = 'radar_function_url') || '/enviar',
+    headers := jsonb_build_object(
+      'Content-Type', 'application/json',
+      'x-radar-token', (select decrypted_secret from vault.decrypted_secrets where name = 'radar_token')
+    ),
+    body := '{}'::jsonb,
+    timeout_milliseconds := 20000
+  );
+  $$
+);
+
+-- Desligar, quando for a hora:
+-- select cron.unschedule('radar-telegram-0730');
+-- select cron.unschedule('radar-telegram-0735');
+-- select cron.unschedule('radar-telegram-0740');
+
+-- Alternativa sem extensão: o agendador da box chama /enviar.
+-- Não imprime o token. RADAR_URL é a base da função, sem barra final.
+--   30 11 * * *  curl --fail-with-body --max-time 20 -sS -X POST \
+--     -H "content-type: application/json" \
+--     -H "x-radar-token: ${RADAR_TOKEN}" \
+--     --data '{}' \
+--     "${RADAR_URL}/enviar" >/dev/null

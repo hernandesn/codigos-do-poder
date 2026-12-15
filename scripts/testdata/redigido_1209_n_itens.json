@@ -1,0 +1,489 @@
+{
+  "_notas_br": [
+    "redacao_deterministica:n0415:titulo_sem_resumo",
+    "redacao_deterministica:n1083:titulo_sem_resumo",
+    "redacao_deterministica:n1084:titulo_sem_resumo",
+    "redacao_deterministica:n1085:titulo_sem_resumo",
+    "redacao_deterministica:n1088:titulo_sem_resumo",
+    "redacao_deterministica:n1090:titulo_sem_resumo",
+    "redacao_deterministica:n1091:titulo_sem_resumo",
+    "redacao_deterministica:n1419:titulo_sem_resumo",
+    "redacao_deterministica:n1424:titulo_sem_resumo",
+    "fusao_usaid:n1019+n1064"
+  ],
+  "base": {
+    "entidades": 1784,
+    "fontes": 930,
+    "relacoes": 2650
+  },
+  "dia": "2026-12-09",
+  "gerado_em": "2026-12-09T06:22:40-04:00",
+  "itens": [
+    {
+      "brasileiro": true,
+      "contexto_base": {
+        "atores": [
+          {
+            "nome": "Meta",
+            "nos": [
+              "Meta"
+            ]
+          }
+        ],
+        "ligacoes": [],
+        "vazio": []
+      },
+      "data": "2026-12-08T01:00:00-04:00",
+      "fontes_item": [
+        {
+          "editor": "g1",
+          "titulo": "Governo Lula propõe imposto de 5% sobre a receita de big techs que atuam no Brasil",
+          "url": "https://g1.globo.com/politica/noticia/2026/12/08/governo-lula-propoe-imposto-de-5percent-sobre-a-receita-de-big-techs-que-atuam-no-brasil.ghtml"
+        },
+        {
+          "editor": "Folha de S.Paulo",
+          "titulo": "Câmara aprova votação acelerada de medidas de aumento de arrecadação em pacote do governo Lula",
+          "url": "https://redir.folha.com.br/redir/online/emcimadahora/rss091/*https://www1.folha.uol.com.br/mercado/2026/12/camara-aprova-urgencia-e-projeto-de-lei-de-ajuste-fiscal-do-governo-lula-fica-pronto-para-votacao.shtml"
+        }
+      ],
+      "hipoteses": [],
+      "id": "n0126",
+      "ligacoes": [],
+      "link": "https://g1.globo.com/politica/noticia/2026/12/08/governo-lula-propoe-imposto-de-5percent-sobre-a-receita-de-big-techs-que-atuam-no-brasil.ghtml",
+      "quem": [
+        {
+          "n_relacoes": 0,
+          "nome": "Governo Lula",
+          "tipo": "nao_informado"
+        }
+      ],
+      "redacao": "Paulo Pimenta (PT-RS), líder do governo na Câmara, apresentou na segunda-feira (7) projeto de imposto de 5% sobre a receita de grandes empresas de tecnologia que atuam no Brasil [1]. Na terça-feira (8), a Câmara aprovou a urgência do ajuste fiscal de Luiz Inácio Lula da Silva (PT), sem comissões, com votação de plenário possível na quarta-feira (9) [2].\n\nO rito de urgência desloca a votação do imposto de 5% das comissões para o plenário [2]. O limite do registro não fecha o alcance dessa mudança de posição sobre as empresas [2]. Por que agora: o registro do dia entrou na coleta [1]. Quem ganha: lacuna. Quem perde: lacuna. Alianças: lacuna. Próximo movimento: lacuna.",
+      "resumo": "Da esquerda para a direita: o líder do governo Lula na Câmara, Paulo Pimenta, o ministro do Planejamento, Bruno Moretti, e o ministro da Fazenda, Dario Durigan. Gabriela Pires/MPO O líder do governo na Câmara, Paulo Pimenta (PT-RS), apresentou nesta segunda-feira (7) o projeto para taxar big techs q… A Câmara aprovou nesta terça-feira (8) a urgência do projeto de lei de ajuste fiscal proposto pelo governo do presidente Luiz Inácio Lula da Silva (PT) . Dessa forma, a proposta não precisará passar por comissões e pode ser votada diretamente no plenário nesta quarta-feira (9). Leia mais (12/08/2026…",
+      "tambem": [
+        "Folha de S.Paulo"
+      ],
+      "titulo": "Governo Lula propõe imposto de 5% sobre a receita de big techs que atuam no Brasil",
+      "titulo_pt": "Governo Lula propõe imposto de 5% sobre a receita de big techs que atuam no Brasil",
+      "veiculo": "g1"
+    },
+    {
+      "brasileiro": true,
+      "contexto_base": {
+        "atores": [],
+        "ligacoes": [],
+        "vazio": [
+          "emendas parlamentares"
+        ]
+      },
+      "data": "2026-12-08T23:02:06-04:00",
+      "fontes_item": [
+        {
+          "editor": "g1",
+          "titulo": "Na mira do ajuste fiscal, emendas já somam R$ 40,2 bilhões até novembro; veja quem indicou as maiores e para onde foi o dinheiro",
+          "url": "https://g1.globo.com/politica/noticia/2026/12/09/emendas-parlamentares-2026-ajuste-fiscal.ghtml"
+        },
+        {
+          "editor": "Folha de S.Paulo",
+          "titulo": "Motta diz que ajuste pode ser votado na quarta na Câmara, aceita reduzir emendas e cobra demais Poderes",
+          "url": "https://redir.folha.com.br/redir/online/mercado/rss091/*https://www1.folha.uol.com.br/mercado/2026/12/motta-diz-que-ajuste-pode-ser-votado-na-quarta-na-camara-aceita-reduzir-emendas-e-cobra-demais-poderes.shtml"
+        }
+      ],
+      "hipoteses": [],
+      "id": "n0102",
+      "ligacoes": [],
+      "link": "https://g1.globo.com/politica/noticia/2026/12/09/emendas-parlamentares-2026-ajuste-fiscal.ghtml",
+      "quem": [
+        {
+          "n_relacoes": 0,
+          "nome": "g1",
+          "tipo": "nao_informado"
+        }
+      ],
+      "redacao": "O governo federal pagou R$ 40,2 bilhões em emendas parlamentares de janeiro a novembro de 2026, segundo o g1, com dados do Portal da Transparência e da Controladoria-Geral da União [1]. Segundo a Folha de S.Paulo, Hugo Motta, presidente da Câmara, afirmou na terça-feira (8) que o projeto do ajuste fiscal de Luiz Inácio Lula da Silva (PT) pode ser votado na quarta (9), concordou em reduzir as emendas e cobrou os outros Poderes [2].\n\nA redução das emendas desloca o fluxo de R$ 40,2 bilhões no ajuste que pode ir a voto na quarta [2]. O limite do registro não fecha quanto dessa posição o governo corta [2]. Por que agora: o registro do dia entrou na coleta [1]. Quem ganha: lacuna. Quem perde: lacuna. Alianças: lacuna. Próximo movimento: lacuna.",
+      "resumo": "Luiz Carlos Trabuco cumprimenta Luiz Inácio Lula da Silva em evento em Brasília. Ueslei Marcelino/Reuters O governo federal pagou R$ 40,2 bilhões em emendas parlamentares de janeiro a novembro de 2026, segundo levantamento do g1 com dados do Portal da Transparência, da Controladoria-Geral da União (… O presidente da Câmara, deputado Hugo Motta ( Republicanos -PB), afirmou nesta terça-feira (8) que o projeto de lei do novo ajuste fiscal enviado pelo governo do presidente Luiz Inácio Lula da Silva (PT) poderá ser votado pela Casa já na quarta (9). Ele anunciou que o deputado Claudio Cajado (PP-BA)…",
+      "tambem": [
+        "Folha de S.Paulo"
+      ],
+      "titulo": "Na mira do ajuste fiscal, emendas já somam R$ 40,2 bilhões até novembro; veja quem indicou as maiores e para onde foi o dinheiro",
+      "titulo_pt": "Na mira do ajuste fiscal, emendas já somam R$ 40,2 bilhões até novembro; veja quem indicou as maiores e para onde foi o dinheiro",
+      "veiculo": "g1"
+    },
+    {
+      "brasileiro": true,
+      "contexto_base": {
+        "atores": [
+          {
+            "nome": "Itaú",
+            "nos": [
+              "Itaú Unibanco Holding"
+            ]
+          },
+          {
+            "nome": "IUPAR",
+            "nos": [
+              "IUPAR"
+            ]
+          },
+          {
+            "nome": "Itaúsa",
+            "nos": [
+              "Itaúsa"
+            ]
+          }
+        ],
+        "ligacoes": [
+          {
+            "afirmacao": "IUPAR detinha 51,71% das ações ordinárias do Itaú Unibanco Holding.",
+            "de": "IUPAR",
+            "estado": "retrato_documental",
+            "fontes": [
+              {
+                "editor": "Itaú Unibanco",
+                "titulo": "Demonstrações contábeis — março de 2026",
+                "url": "https://www.itau.com.br/download-file/v2/d/42787847-4cf6-4461-94a5-40ed237dca33/f6407337-eafd-ee57-d6dc-1719caaaff71?origin=2"
+              }
+            ],
+            "grau": "documentado",
+            "limite": "ON é capital votante; o percentual não é do capital total.",
+            "para": "Itaú Unibanco Holding",
+            "periodo": "31/03/2026",
+            "peso": 5,
+            "tipo": "controle"
+          },
+          {
+            "afirmacao": "Itaúsa detinha diretamente 39,21% das ações ordinárias, além da posição por IUPAR.",
+            "de": "Itaúsa",
+            "estado": "retrato_documental",
+            "fontes": [
+              {
+                "editor": "Itaú Unibanco",
+                "titulo": "Demonstrações contábeis — março de 2026",
+                "url": "https://www.itau.com.br/download-file/v2/d/42787847-4cf6-4461-94a5-40ed237dca33/f6407337-eafd-ee57-d6dc-1719caaaff71?origin=2"
+              }
+            ],
+            "grau": "documentado",
+            "limite": "Cadeias direta e indireta são distintas; não somar votos ao capital econômico.",
+            "para": "Itaú Unibanco Holding",
+            "periodo": "31/03/2026",
+            "peso": 3,
+            "tipo": "participacao"
+          }
+        ],
+        "vazio": [
+          "Santander",
+          "Bradesco"
+        ]
+      },
+      "data": "2026-12-08T14:51:28-04:00",
+      "fontes_item": [
+        {
+          "editor": "Valor Econômico",
+          "titulo": "Aumento da CSLL poderia reduzir lucro do Itaú em até 4%, Santander em 2% e Bradesco em 1%, diz BTG",
+          "url": "https://valor.globo.com/financas/noticia/2026/12/08/aumento-da-csll-poderia-reduzir-lucro-do-ita-em-at-4-pontos-percentuais-santander-em-2-e-bradesco-em-1-diz-btg.ghtml"
+        },
+        {
+          "editor": "Itaú Unibanco",
+          "titulo": "Demonstrações contábeis — março de 2026",
+          "url": "https://www.itau.com.br/download-file/v2/d/42787847-4cf6-4461-94a5-40ed237dca33/f6407337-eafd-ee57-d6dc-1719caaaff71?origin=2"
+        }
+      ],
+      "hipoteses": [],
+      "id": "n0511",
+      "ligacoes": [
+        {
+          "afirmacao": "IUPAR detinha 51,71% das ações ordinárias do Itaú Unibanco Holding.",
+          "de": "IUPAR",
+          "estado": "retrato_documental",
+          "fontes": [
+            {
+              "editor": "Itaú Unibanco",
+              "titulo": "Demonstrações contábeis — março de 2026",
+              "url": "https://www.itau.com.br/download-file/v2/d/42787847-4cf6-4461-94a5-40ed237dca33/f6407337-eafd-ee57-d6dc-1719caaaff71?origin=2"
+            }
+          ],
+          "grau": "documentado",
+          "limite": "ON é capital votante; o percentual não é do capital total.",
+          "para": "Itaú Unibanco Holding",
+          "periodo": "31/03/2026",
+          "peso": 5,
+          "tipo": "controle"
+        },
+        {
+          "afirmacao": "Itaúsa detinha diretamente 39,21% das ações ordinárias, além da posição por IUPAR.",
+          "de": "Itaúsa",
+          "estado": "retrato_documental",
+          "fontes": [
+            {
+              "editor": "Itaú Unibanco",
+              "titulo": "Demonstrações contábeis — março de 2026",
+              "url": "https://www.itau.com.br/download-file/v2/d/42787847-4cf6-4461-94a5-40ed237dca33/f6407337-eafd-ee57-d6dc-1719caaaff71?origin=2"
+            }
+          ],
+          "grau": "documentado",
+          "limite": "Cadeias direta e indireta são distintas; não somar votos ao capital econômico.",
+          "para": "Itaú Unibanco Holding",
+          "periodo": "31/03/2026",
+          "peso": 3,
+          "tipo": "participacao"
+        }
+      ],
+      "link": "https://valor.globo.com/financas/noticia/2026/12/08/aumento-da-csll-poderia-reduzir-lucro-do-ita-em-at-4-pontos-percentuais-santander-em-2-e-bradesco-em-1-diz-btg.ghtml",
+      "quem": [
+        {
+          "n_relacoes": 1,
+          "nome": "BTG Pactual",
+          "tipo": "nao_informado"
+        },
+        {
+          "n_relacoes": 1,
+          "nome": "Itaú Unibanco Holding",
+          "tipo": "nao_informado"
+        }
+      ],
+      "redacao": "Segundo o Valor Econômico, avaliação preliminar do BTG aponta que elevar a contribuição social sobre o lucro líquido (CSLL) de 20% para 25% poderia cortar o lucro do Itaú em até 4%, do Santander Brasil em 2% e do Bradesco em 1% [1]. A projeção compara três bancos privados diante da mesma alta de alíquota [1].\n\nEm 31/03/2026, a IUPAR detinha 51,71% das ações ordinárias do Itaú Unibanco Holding [2]. Na mesma data, a Itaúsa detinha diretamente 39,21% das ações ordinárias, além da posição via IUPAR [2]. Pelo BTG, a maior redução estimada recai sobre o Itaú [1]. As duas posições ordinárias, direta e via IUPAR, estão no capital votante do banco [2]. Por que agora: o registro do dia entrou na coleta [1]. Quem ganha: lacuna. Quem perde: lacuna. Alianças: lacuna. Próximo movimento: lacuna.",
+      "resumo": "O aumento da alíquota da contribuição social sobre lucro líquido (CSLL) de 20% para 25% pode afetar os lucros dos bancos. Segundo avaliação preliminar do BTG, isso poderia reduzir o lucro do Itaú em até 4%, do Santander Brasil em 2% e do Bradesco em 1%. No caso do Banco do Brasil, o resultado poderi…",
+      "tambem": [],
+      "titulo": "Aumento da CSLL poderia reduzir lucro do Itaú em até 4%, Santander em 2% e Bradesco em 1%, diz BTG",
+      "titulo_pt": "Aumento da CSLL poderia reduzir lucro do Itaú em até 4%, Santander em 2% e Bradesco em 1%, diz BTG",
+      "veiculo": "Valor Econômico"
+    },
+    {
+      "brasileiro": true,
+      "contexto_base": {
+        "atores": [
+          {
+            "nome": "BNDES",
+            "nos": [
+              "Banco Nacional de Desenvolvimento Econômico e Social (BNDES)"
+            ]
+          },
+          {
+            "nome": "BNDESPAR",
+            "nos": [
+              "BNDES Participações S.A. — BNDESPAR"
+            ]
+          }
+        ],
+        "ligacoes": [
+          {
+            "afirmacao": "O edital apresenta a BNDES Participações S.A.–BNDESPAR como sociedade por ações constituída como subsidiária integral do Banco Nacional de Desenvolvimento Econômico e Social–BNDES.",
+            "de": "Banco Nacional de Desenvolvimento Econômico e Social (BNDES)",
+            "estado": "retrato_documental",
+            "fontes": [
+              {
+                "editor": "BNDES / BNDESPAR",
+                "titulo": "BNDESPAR — Edital de Chamada Pública para a Seleção de Fundos de Investimento de Impacto,08/07/2021",
+                "url": "https://www.bndes.gov.br/wps/wcm/connect/site/b67c5c20-b768-42f2-a378-49fb195ec204/Edital+Chamada+de+Impacto.pdf?MOD=AJPERES&CVID=nG6cPzQ"
+              }
+            ],
+            "grau": "documentado",
+            "limite": "Controle societário formal explicitado por subsidiária integral, intensidade 5. Não prova controle de qualquer fundo ainda não contratado, autonomia absoluta da subsidiária, imposição de pauta ou estado atual 2026. CNPJ documental, sem cadastro revalidado; sem data de início nem de fim.",
+            "para": "BNDES Participações S.A. — BNDESPAR",
+            "periodo": "Retrato no edital de08/07/2021; início/fim do controle não datados",
+            "peso": 5,
+            "tipo": "controle"
+          }
+        ],
+        "vazio": [
+          "QI Tech"
+        ]
+      },
+      "data": "2026-12-08T10:24:00-04:00",
+      "fontes_item": [
+        {
+          "editor": "Folha de S.Paulo",
+          "titulo": "QI Tech vai captar R$ 200 mi junto ao BNDES para ampliar uso da IA na infraestrutura financeira",
+          "url": "https://redir.folha.com.br/redir/online/mercado/rss091/*https://www1.folha.uol.com.br/colunas/painelsa/2026/12/qi-tech-vai-captar-r-200-mi-junto-ao-bndes-para-ampliar-uso-da-ia-na-infraestrutura-financeira.shtml"
+        },
+        {
+          "editor": "BNDES / BNDESPAR",
+          "titulo": "BNDESPAR — Edital de Chamada Pública para a Seleção de Fundos de Investimento de Impacto,08/07/2021",
+          "url": "https://www.bndes.gov.br/wps/wcm/connect/site/b67c5c20-b768-42f2-a378-49fb195ec204/Edital+Chamada+de+Impacto.pdf?MOD=AJPERES&CVID=nG6cPzQ"
+        }
+      ],
+      "hipoteses": [],
+      "id": "n0326",
+      "ligacoes": [
+        {
+          "afirmacao": "O edital apresenta a BNDES Participações S.A.–BNDESPAR como sociedade por ações constituída como subsidiária integral do Banco Nacional de Desenvolvimento Econômico e Social–BNDES.",
+          "de": "Banco Nacional de Desenvolvimento Econômico e Social (BNDES)",
+          "estado": "retrato_documental",
+          "fontes": [
+            {
+              "editor": "BNDES / BNDESPAR",
+              "titulo": "BNDESPAR — Edital de Chamada Pública para a Seleção de Fundos de Investimento de Impacto,08/07/2021",
+              "url": "https://www.bndes.gov.br/wps/wcm/connect/site/b67c5c20-b768-42f2-a378-49fb195ec204/Edital+Chamada+de+Impacto.pdf?MOD=AJPERES&CVID=nG6cPzQ"
+            }
+          ],
+          "grau": "documentado",
+          "limite": "Controle societário formal explicitado por subsidiária integral, intensidade 5. Não prova controle de qualquer fundo ainda não contratado, autonomia absoluta da subsidiária, imposição de pauta ou estado atual 2026. CNPJ documental, sem cadastro revalidado; sem data de início nem de fim.",
+          "para": "BNDES Participações S.A. — BNDESPAR",
+          "periodo": "Retrato no edital de08/07/2021; início/fim do controle não datados",
+          "peso": 5,
+          "tipo": "controle"
+        }
+      ],
+      "link": "https://redir.folha.com.br/redir/online/mercado/rss091/*https://www1.folha.uol.com.br/colunas/painelsa/2026/12/qi-tech-vai-captar-r-200-mi-junto-ao-bndes-para-ampliar-uso-da-ia-na-infraestrutura-financeira.shtml",
+      "quem": [
+        {
+          "n_relacoes": 1,
+          "nome": "Banco Nacional de Desenvolvimento Econômico e Social",
+          "tipo": "nao_informado"
+        }
+      ],
+      "redacao": "A QI Tech, empresa brasileira de infraestrutura para produtos financeiros, obteve aprovação de financiamento de R$ 200 milhões junto ao BNDES [1]. O recurso destina-se a ampliar inteligência artificial e tokenização de ativos [1].\n\nEm 08/07/2021, o edital constitui a BNDESPAR como subsidiária integral do BNDES [2]. O deslocamento da posição dessa subsidiária é o limite do registro sobre o financiamento [2]. Por que agora: o registro do dia entrou na coleta [1]. Quem ganha: lacuna. Quem perde: lacuna. Alianças: lacuna. Próximo movimento: lacuna.",
+      "resumo": "A QI Tech , empresa brasileira que oferece infraestrutura para produtos financeiros, acaba de conseguir aprovação junto ao BNDES (Banco Nacional de Desenvolvimento Econômico e Social) de um financiamento no valor de R$ 200 milhões para ampliar o uso de inteligência artificial e tokenização de ativos…",
+      "tambem": [],
+      "titulo": "QI Tech vai captar R$ 200 mi junto ao BNDES para ampliar uso da IA na infraestrutura financeira",
+      "titulo_pt": "QI Tech vai captar R$ 200 mi junto ao BNDES para ampliar uso da IA na infraestrutura financeira",
+      "veiculo": "Folha de S.Paulo"
+    },
+    {
+      "brasileiro": true,
+      "contexto_base": {
+        "atores": [
+          {
+            "nome": "Cade",
+            "nos": [
+              "Conselho Administrativo de Defesa Econômica"
+            ]
+          }
+        ],
+        "ligacoes": [],
+        "vazio": [
+          "CSN",
+          "Steinbruch",
+          "Huaxin"
+        ]
+      },
+      "data": "2026-12-08T18:20:00-04:00",
+      "fontes_item": [
+        {
+          "editor": "Folha de S.Paulo",
+          "titulo": "Cade aprova venda da CSN Cimentos para chinesa Huaxin sem restrições",
+          "url": "https://redir.folha.com.br/redir/online/emcimadahora/rss091/*https://c-level.folha.uol.com.br/negocios/2026/12/cade-aprova-venda-da-csn-cimentos-para-chinesa-huaxin-sem-restricoes.shtml"
+        }
+      ],
+      "hipoteses": [],
+      "id": "n0271",
+      "ligacoes": [],
+      "link": "https://redir.folha.com.br/redir/online/emcimadahora/rss091/*https://c-level.folha.uol.com.br/negocios/2026/12/cade-aprova-venda-da-csn-cimentos-para-chinesa-huaxin-sem-restricoes.shtml",
+      "quem": [
+        {
+          "n_relacoes": 1,
+          "nome": "Conselho Administrativo de Defesa Econômica",
+          "tipo": "nao_informado"
+        }
+      ],
+      "redacao": "O Conselho Administrativo de Defesa Econômica (Cade) autorizou sem restrições a venda da CSN Cimentos ao grupo chinês Huaxin Building Materials Group [1]. As companhias anunciaram o negócio ao mercado há um mês [1]. A Folha de S.Paulo registrou a decisão em 8 de dezembro de 2026 [1].\n\nDepois de 8 de dezembro de 2026, o deslocamento muda a posição de quem fica com a operação [1]. O limite do registro não fecha essa mudança [1]. Por que agora: o registro do dia entrou na coleta [1]. Quem ganha: lacuna. Quem perde: lacuna. Alianças: lacuna. Próximo movimento: lacuna.",
+      "resumo": "O Cade (Conselho Administrativo de Defesa Econômica) aprovou sem restrições a venda da CSN Cimentos para o grupo chinês Huaxin Building Materials Group, um negócio anunciado há um mês pelas companhias ao mercado. Leia mais (12/08/2026 - 19h20)",
+      "tambem": [],
+      "titulo": "Cade aprova venda da CSN Cimentos para chinesa Huaxin sem restrições",
+      "titulo_pt": "Cade aprova venda da CSN Cimentos para chinesa Huaxin sem restrições",
+      "veiculo": "Folha de S.Paulo"
+    },
+    {
+      "brasileiro": true,
+      "contexto_base": {
+        "atores": [
+          {
+            "nome": "BTG Pactual",
+            "nos": [
+              "BTG Pactual"
+            ]
+          },
+          {
+            "nome": "André Esteves",
+            "nos": [
+              "André Esteves"
+            ]
+          },
+          {
+            "nome": "BTG Pactual Holding",
+            "nos": [
+              "BTG Pactual Holding S.A."
+            ]
+          }
+        ],
+        "ligacoes": [
+          {
+            "afirmacao": "O perfil institucional do BTG identifica André Esteves como presidente do conselho, sócio sênior e acionista controlador.",
+            "de": "André Esteves",
+            "estado": "retrato_documental",
+            "fontes": [
+              {
+                "editor": "BTG Pactual",
+                "titulo": "André Esteves — sócio sênior do BTG Pactual",
+                "url": "https://institucional.btgpactual.com/andre-esteves"
+              }
+            ],
+            "grau": "documentado",
+            "limite": "Autodescrição institucional; não atribui automaticamente a Esteves cada decisão de subsidiárias e fundos.",
+            "para": "BTG Pactual",
+            "periodo": "retrato institucional consultado em 2026",
+            "peso": 5,
+            "tipo": "controle_e_cargo_declarado"
+          }
+        ],
+        "vazio": [
+          "Sidônio Palmeira"
+        ]
+      },
+      "data": "2026-12-08T23:01:21-04:00",
+      "fontes_item": [
+        {
+          "editor": "INFOSAJ",
+          "titulo": "Baiano Sidônio Palmeira recebe convite após saída do governo Lula para o BTG Pactual: função não foi definida",
+          "url": "https://news.google.com/rss/articles/CBMikwFBVV95cUxNdFJMSklHNUJtZE1manc4TEx2MW93bVhSNVRwVUxuYi1IZXpsWVpILWh0ZmgwQ1F4V0R1dWJ2YTY4b0kwQW02MGEyMlVZTUpkMFh4d1g5WXBYWHBOZlZDNmJ5TUJWN3RjWHQxUl9wbjNwc0N1NXk0czRlaEdtSGV5SXU0X1BtUDZJZS12RTUtVGI1Y2s?oc=5"
+        },
+        {
+          "editor": "BTG Pactual",
+          "titulo": "André Esteves — sócio sênior do BTG Pactual",
+          "url": "https://institucional.btgpactual.com/andre-esteves"
+        }
+      ],
+      "hipoteses": [],
+      "id": "n1088",
+      "ligacoes": [
+        {
+          "afirmacao": "O perfil institucional do BTG identifica André Esteves como presidente do conselho, sócio sênior e acionista controlador.",
+          "de": "André Esteves",
+          "estado": "retrato_documental",
+          "fontes": [
+            {
+              "editor": "BTG Pactual",
+              "titulo": "André Esteves — sócio sênior do BTG Pactual",
+              "url": "https://institucional.btgpactual.com/andre-esteves"
+            }
+          ],
+          "grau": "documentado",
+          "limite": "Autodescrição institucional; não atribui automaticamente a Esteves cada decisão de subsidiárias e fundos.",
+          "para": "BTG Pactual",
+          "periodo": "retrato institucional consultado em 2026",
+          "peso": 5,
+          "tipo": "controle_e_cargo_declarado"
+        }
+      ],
+      "link": "https://news.google.com/rss/articles/CBMikwFBVV95cUxNdFJMSklHNUJtZE1manc4TEx2MW93bVhSNVRwVUxuYi1IZXpsWVpILWh0ZmgwQ1F4V0R1dWJ2YTY4b0kwQW02MGEyMlVZTUpkMFh4d1g5WXBYWHBOZlZDNmJ5TUJWN3RjWHQxUl9wbjNwc0N1NXk0czRlaEdtSGV5SXU0X1BtUDZJZS12RTUtVGI1Y2s?oc=5",
+      "quem": [
+        {
+          "n_relacoes": 1,
+          "nome": "BTG Pactual",
+          "tipo": "nao_informado"
+        }
+      ],
+      "redacao": "Sidônio Palmeira, descrito como baiano, recebeu convite para o BTG Pactual depois da saída do governo Lula [1]. A função não foi definida [1]. O INFOSAJ publicou o relato em 8 de dezembro de 2026 [1].\n\nEm 2026, o perfil do BTG Pactual identifica André Esteves como presidente do conselho, sócio sênior e acionista controlador [2]. O limite do registro não fecha a posição no conselho diante do convite [2]. Por que agora: o registro do dia entrou na coleta [1]. Quem ganha: lacuna. Quem perde: lacuna. Alianças: lacuna. Próximo movimento: lacuna.",
+      "resumo": "Baiano Sidônio Palmeira recebe convite após saída do governo Lula para o BTG Pactual: função não foi definida; confira INFOSAJ",
+      "tambem": [],
+      "titulo": "Baiano Sidônio Palmeira recebe convite após saída do governo Lula para o BTG Pactual: função não foi definida",
+      "titulo_pt": "Baiano Sidônio Palmeira recebe convite após saída do governo Lula para o BTG Pactual: função não foi definida",
+      "veiculo": "INFOSAJ"
+    }
+  ],
+  "n_noticias": 137,
+  "redacao_dia": {
+    "pergunta": "Qual documento da avaliação preliminar do BTG registra o cálculo de que a CSLL a 25% cortaria até 4% do lucro do Itaú, 2% do Santander Brasil e 1% do Bradesco?",
+    "tese": "Segundo o Valor Econômico, avaliação preliminar do BTG aponta que elevar a contribuição social sobre o lucro líquido (CSLL) de 20% para 25% poderia cortar o lucro do Itaú em até 4%, o do Santander Brasil em 2% e o do Bradesco em 1%."
+  },
+  "versao": 2
+}

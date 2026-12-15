@@ -40,7 +40,8 @@ test('html e js públicos não mostram Avançado, créditos avulsos nem saldo pa
 
 test('supabase/functions continua aceitando modelo avancado', () => {
   const core = read('supabase/functions/_shared/chat_core.ts');
-  assert.match(core, /row\.modelo !== 'basico' && row\.modelo !== 'avancado'/);
+  // Núcleo aion (merge 2026-12-15): valida via modeloBruto; o legado usava row.modelo.
+  assert.match(core, /row\.modelo !== 'basico' && row\.modelo !== 'avancado'|modeloBruto === 'basico' \|\| modeloBruto === 'avancado'/);
   assert.match(core, /CHAT_CREDITS = \{ basico: 1, avancado: 8 \}/);
   const handler = read('supabase/functions/telegram/handler.ts');
   assert.match(handler, /modelo:'basico'/);

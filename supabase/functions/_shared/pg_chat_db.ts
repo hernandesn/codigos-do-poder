@@ -5,6 +5,7 @@
 
 import postgres from 'npm:postgres@3.4.9'
 import type { ChatDb, ChatLogInsert, Modelo, Reservation, ReserveDenied } from './chat_core.ts'
+import { fichasDensas as pgFichasDensas, grafoCaminhos as pgGrafoCaminhos } from './pg_grafo_db.ts'
 
 type Sql = ReturnType<typeof postgres>
 
@@ -24,7 +25,7 @@ export function createPgChatDb(url: string): ChatDb {
   return adapt(singleton)
 }
 
-function adapt(sql: Sql): ChatDb {
+export function adapt(sql: Sql): ChatDb {
   return {
     async rateTouch(userId) {
       const result = await one(sql`select chat_private.chat_rate_touch(${userId}) as result`)
@@ -114,7 +115,7 @@ function adapt(sql: Sql): ChatDb {
       }
     },
     async releaseReserve(reservation) {
-      await one(sql`
+      const result = await one(sql`
         select chat_private.chat_release_reserve(
           ${reservation.userId}::uuid,
           ${reservation.modelo},
@@ -124,6 +125,13 @@ function adapt(sql: Sql): ChatDb {
           ${reservation.pedidoId}::uuid
         ) as result
       `)
+      // {ok:true} liberou; {ok:true, noop:true} já não estava reservado. Os dois seguem.
+      if (result.ok !== true) throw new Error('release recusado')
+      if (result.noop === true) return null
+      return {
+        gratis_restantes: numberField(result, 'gratis_restantes'),
+        pago: numberField(result, 'pago'),
+      }
     },
     async chatContext(entityIds, query) {
       const rows = await sql<{ ctx: unknown }[]>`
@@ -132,6 +140,15 @@ function adapt(sql: Sql): ChatDb {
       const ctx = rows[0]?.ctx
       const parsed = typeof ctx === 'string' ? JSON.parse(ctx) : ctx
       return parsed ?? { raizes: [], entidades: [], relacoes: [], fontes: [] }
+    },
+    async grafoCaminhos(raizes, opts) {
+      return await pgGrafoCaminhos(sql, raizes, opts)
+    },
+    async fichasDensas(relacoes, max = 60) {
+      const densas = await pgFichasDensas(sql, relacoes, max)
+      // Mesma conexão, em sequência (pool max 1). 016 não devolve access_note.
+      await preencherAcessoDasFichas(sql, densas)
+      return densas
     },
     async insertLog(row: ChatLogInsert) {
       await sql`
@@ -156,4 +173,38 @@ async function one(query: PromiseLike<{ result?: unknown }[]>): Promise<Record<s
 function numberField(row: Record<string, unknown>, key: string): number {
   const value = Number(row[key] ?? 0)
   return Number.isFinite(value) ? value : 0
+}
+
+// A revisão pediu `where id = any(...)`. A PK de public.sources é source_id (001), não id.
+// chat_fn herda SELECT: 002 concede SELECT em public a atlas_reader (RLS atlas_public_read);
+// 004 faz GRANT atlas_reader TO chat_fn e não revoga esse SELECT.
+async function preencherAcessoDasFichas(
+  sql: Sql,
+  densas: { fichas?: Array<{ evidencias?: Array<{ fonte?: { source_id?: string } | null }> }> },
+): Promise<void> {
+  const ids: string[] = []
+  for (const ficha of densas.fichas ?? []) {
+    for (const ev of ficha.evidencias ?? []) {
+      const id = typeof ev?.fonte?.source_id === 'string' ? ev.fonte.source_id.trim() : ''
+      if (id && !ids.includes(id)) ids.push(id)
+    }
+  }
+  if (!ids.length) return
+  const rows = await sql<{ id: string; access_note: string | null }[]>`
+    select source_id as id, access_note
+    from public.sources
+    where source_id = any(${ids}::text[])
+  `
+  const notes = new Map<string, string | null>()
+  for (const row of rows) {
+    if (!row || typeof row.id !== 'string' || !row.id) continue
+    notes.set(row.id, typeof row.access_note === 'string' ? row.access_note : null)
+  }
+  for (const ficha of densas.fichas ?? []) {
+    for (const ev of ficha.evidencias ?? []) {
+      const id = typeof ev?.fonte?.source_id === 'string' ? ev.fonte.source_id.trim() : ''
+      if (!id || !ev.fonte || !notes.has(id)) continue
+      ;(ev.fonte as { acesso?: string | null }).acesso = notes.get(id) ?? null
+    }
+  }
 }

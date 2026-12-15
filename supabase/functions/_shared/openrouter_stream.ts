@@ -1,24 +1,6 @@
 // Cliente HTTP do OpenRouter. A chave entra só no header e não volta em erro nem em log.
 
-import { OpenRouterError, redactSecrets, type OpenRouterChunk, type OpenRouterClient, type OpenRouterUsage } from './chat_core.ts'
-
-function openRouterErrorSummary(raw: string, status: number): string {
-  const trimmed = raw.trim()
-  if (!trimmed) return `status=${status} empty_body`
-  try {
-    const json = JSON.parse(trimmed) as { error?: { message?: unknown; code?: unknown; metadata?: unknown } }
-    const err = json?.error
-    if (err && typeof err === 'object') {
-      const message = typeof err.message === 'string' ? err.message.slice(0, 240) : ''
-      const code = err.code != null ? String(err.code).slice(0, 40) : ''
-      return `status=${status} code=${code} message=${message}`
-    }
-  } catch {
-    // corpo não-JSON
-  }
-  return `status=${status} body=${trimmed.slice(0, 240)}`
-}
-
+import { OpenRouterError, type OpenRouterChunk, type OpenRouterClient, type OpenRouterUsage } from './chat_core.ts'
 
 export function createFetchOpenRouter(opts: { apiKey: string; url: string }): OpenRouterClient {
   return {
@@ -43,7 +25,7 @@ export function createFetchOpenRouter(opts: { apiKey: string; url: string }): Op
           abortErr.name = 'AbortError'
           throw abortErr
         }
-        throw new OpenRouterError('rede', 'falha de rede')
+        throw new OpenRouterError('rede', 'falha de rede', false)
       }
       if (!response.ok) {
         const raw = await response.text().catch(() => '')
@@ -55,10 +37,10 @@ export function createFetchOpenRouter(opts: { apiKey: string; url: string }): Op
             : response.status === 400 || response.status === 404 || response.status === 422
               ? 'modelo_indisponivel'
               : 'rede'
-        console.error(redactSecrets(`openrouter_http ${openRouterErrorSummary(raw, response.status)}`))
-        throw new OpenRouterError(kind, `http ${response.status}`)
+        console.error(JSON.stringify({ evento: 'openrouter_http', status: response.status, kind }))
+        throw new OpenRouterError(kind, `http ${response.status}`, response.status < 500)
       }
-      if (!response.body) throw new OpenRouterError('rede', 'resposta vazia')
+      if (!response.body) throw new OpenRouterError('rede', 'resposta vazia', false)
       yield* iterateOpenRouterSse(response.body, input.signal)
     },
   }
@@ -102,8 +84,8 @@ export async function* iterateOpenRouterSse(body: ReadableStream<Uint8Array>, si
         const parsed = parseOpenRouterBlock(block)
         if (parsed === null || 'done' in parsed) continue
         if ('error' in parsed) {
-          console.error(redactSecrets(`openrouter_stream_error ${parsed.kind}`))
-          throw new OpenRouterError(parsed.kind, 'erro no stream')
+          console.error(JSON.stringify({ evento: 'openrouter_stream_error', kind: parsed.kind }))
+          throw new OpenRouterError(parsed.kind, 'erro no stream', false)
         }
         yield parsed.chunk
       }
@@ -129,10 +111,6 @@ export function parseOpenRouterBlock(block: string): { done: true } | { error: t
   }
   if (json.error) {
     const err = json.error
-    const message = err && typeof err === 'object' && typeof (err as { message?: unknown }).message === 'string'
-      ? String((err as { message: string }).message).slice(0, 240)
-      : 'erro no stream'
-    console.error(redactSecrets(`openrouter_stream_error ${message}`))
     const code = err && typeof err === 'object' ? (err as { code?: unknown }).code : undefined
     return { error: true, kind: code === 429 || code === '429' ? 'modelo_ocupado' : 'modelo_indisponivel' }
   }

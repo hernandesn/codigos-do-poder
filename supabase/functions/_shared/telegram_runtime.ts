@@ -5,6 +5,7 @@ import { collectChatFinal } from './chat_final.ts'
 import { createFetchOpenRouter } from './openrouter_stream.ts'
 import { createTelegramClient } from './telegram_client.ts'
 import { webhookSecretValue } from './telegram_auth.ts'
+import type { RadarSubsDb } from './radar_commands.ts'
 import type { TelegramDb } from './telegram_db.ts'
 import type { TelegramDeps } from '../telegram/handler.ts'
 let telegramDb:TelegramDb|null=null
@@ -29,9 +30,30 @@ export const authenticateUser=(header:string|null)=>userIdFromAuthorization(head
   jwtSecret:readEnv('JWT_SECRET')||readEnv('SUPABASE_JWT_SECRET'),loadJwks:loadProjectJwks,
   issuer:supabaseIssuer(readEnv('SUPABASE_URL')),audience:'authenticated',
 })
+function lazyRadar():RadarSubsDb {
+  let db:RadarSubsDb|null=null
+  let pending:Promise<RadarSubsDb>|null=null
+  const load=()=> {
+    if (db) return Promise.resolve(db)
+    if (!pending) {
+      pending=(async()=>{
+        const url=readEnv('ATLAS_CHAT_DB_URL')
+        if (!url) throw new Error('configuracao_ausente')
+        const {createPgRadarDb}=await import('./pg_radar_db.ts')
+        db=createPgRadarDb(url)
+        return db
+      })().catch(e=>{ pending=null; throw e })
+    }
+    return pending
+  }
+  return {
+    subscribe:(chatId,userId)=>load().then(radar=>radar.subscribe(chatId,userId)),
+    unsubscribe:(chatId,userId)=>load().then(radar=>radar.unsubscribe(chatId,userId)),
+  }
+}
 export function productionTelegramDeps():TelegramDeps {
   return {
-    webhookSecret:()=>webhookSecretValue(readEnv('TELEGRAM_WEBHOOK_SECRET')),botToken:()=>readEnv('TELEGRAM_BOT_TOKEN'),linkPepper,db:getTelegramDb,log:structuredLog,
+    webhookSecret:()=>webhookSecretValue(readEnv('TELEGRAM_WEBHOOK_SECRET')),botToken:()=>readEnv('TELEGRAM_BOT_TOKEN'),linkPepper,db:getTelegramDb,log:structuredLog,radar:lazyRadar(),
     async send(id,text) {
       await botApi().sendMessage(id,text)
     },
