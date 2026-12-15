@@ -62,9 +62,33 @@ node tests/narrativa/sem_texto_privado_test.mjs
 
 ## Dia 3 — rubrica automática
 
-`supabase/functions/_shared/narrative_rubrica.ts` expõe `avaliarRubrica({ texto, contexto, apelidos })`. A função é pura: não chama LLM. A nota vai de 0 a 100. Aprovação é `>= 85`. Os pesos estão em `golden/rubrica.json` (`automatica.pesos`) e somam 100.
+`supabase/functions/_shared/narrative_rubrica.ts` expõe `avaliarRubrica({ texto, contexto, apelidos })`. A função é pura: não chama LLM. A nota vai de 0 a 100. Aprovação é `>= 85`. Os pesos estão em `golden/rubrica.json` (`automatica.pesos`) e somam 100:
 
-O critério Brasil primeiro olha as duas primeiras frases. O primeiro ator do contexto, ou a primeira âncora se nenhum ator aparece antes, precisa ser brasileiro segundo o cartão e os elos do contexto. O tom penaliza suavização e não penaliza vocabulário acusatório. Erro de integridade zera a nota. Aviso de integridade (histórico como atual, indireta como controle, fundo como direto, direção, período) limita a nota a 49.
+| critério | peso |
+| --- | ---: |
+| âncoras | 24 |
+| atribuição | 8 |
+| hipóteses rotuladas | 20 |
+| Brasil primeiro | 16 |
+| tom não suavizado | 16 |
+| integridade | 16 |
+
+O piso 85 é a soma menos uma falha inteira de qualquer critério de peso 16 ou mais: 100 − 16 = 84. Âncoras (24), hipótese sem rótulo (20), Brasil primeiro (16), tom (16) e integridade (16) derrubam a nota para 84 ou menos. Atribuição pesa 8: zerar esse critério sozinho deixa 92 e a amostra ainda passa. Texto sem nenhuma hipótese recebe metade de 20 (10 pontos) e fica em 90; também passa. Esse meio-termo está na regra do critério, não é folga acidental do teste. Erro de integridade zera a nota. Aviso de integridade (histórico como atual, indireta como controle, fundo como direto, direção, período) limita a nota a 49. `fato_sem_ancora` não dispara o gate: zera só o critério de âncoras.
+
+O critério Brasil primeiro olha as duas primeiras frases. O primeiro ator do contexto, ou a primeira âncora se nenhum ator aparece antes, precisa ser brasileiro segundo o cartão e os elos do contexto. O tom penaliza suavização e não penaliza vocabulário acusatório.
+
+Amostras escritas à mão, no teste da rubrica e em `rubrica_golden_test.mjs`, nesta ordem (bom, leve, grave):
+
+| amostra | nota | o que falha |
+| --- | ---: | --- |
+| texto bom, com fato ancorado e hipótese rotulada | 100 | nada |
+| «A PF apura lavagem…» sem «diz» e com fonte | 92 | atribuição inteira (8) |
+| o mesmo texto bom sem hipótese | 90 | metade de hipóteses (10) |
+| abertura «George Soros, a rede e o dinheiro de fora.» | 84 | Brasil primeiro (16) |
+| «É muito provável que…» sem `HIPÓTESE:` | 80 | hipóteses inteiras (20) |
+| fato no meio sem âncora («fechou um acordo secreto…») | 76 | âncoras inteiras (24) |
+
+O golden de `golden_v1.json` não mede esse piso sozinho. `montarFala` em `rubrica_golden_test.mjs` só aceita a frase que `verificarNarrativa` já aprovou e depois a rubrica lê o mesmo verificador. A fala gerada por esse mock tira 100. O limite do mock é esse: ele não produz texto imperfeito. As amostras à mão e os contraexemplos (disclaimer, fato sem âncora, hipótese sem rótulo, abertura estrangeira) é que mostram a nota caindo. A calibração completa está em `notes/CALIBRACAO-RUBRICA.md` (fora do repo).
 
 ```bash
 node supabase/functions/_shared/narrative_node_test.mjs
