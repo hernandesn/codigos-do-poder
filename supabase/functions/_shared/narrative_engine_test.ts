@@ -1664,6 +1664,7 @@ Deno.test('sem usage.cost o prompt entra na conta e o teto aborta o stream', asy
   const eventos: ChatSseEvent[] = []
   const logs: Array<{ custo_usd?: number | null; status?: string }> = []
   let corpo: Record<string, unknown> | undefined
+  let descartado = 0
   const linhas = await espiarErroRoteiro(async () => {
     await streamPrepared({
       prepared: preparedNoTeto('Quem segura o cargo?'),
@@ -1690,6 +1691,7 @@ Deno.test('sem usage.cost o prompt entra na conta e o teto aborta o stream', asy
           const sozinho = n * preco
           assert(sozinho <= ROTEIRO_TETO_USD + 1e-9, `saída sozinha já estoura: ${sozinho}`)
           assert(sozinho + promptUsd > ROTEIRO_TETO_USD + 1e-9, `prompt ${promptUsd} não empurra a saída ${sozinho}`)
+          descartado = n
           try {
             yield { delta: 'y'.repeat(n) }
             yield { delta: 'nao-deveria' }
@@ -1705,7 +1707,10 @@ Deno.test('sem usage.cost o prompt entra na conta e o teto aborta o stream', asy
   assert(commit === 0, 'não debita')
   assert(!eventos.some((evento) => evento.event === 'delta'), 'não publica')
   assert(corpo, 'body')
-  const lista = custoFalhaSemEntregaUsd([{ modelo: 'avancado', body: corpo ?? {}, caracteres: 0, custo: null }], ROTEIRO_TETO_USD)
+  assert(descartado > 0, 'o delta que estourou tem tamanho')
+  const lista = custoFalhaSemEntregaUsd([{ modelo: 'avancado', body: corpo ?? {}, caracteres: descartado, custo: null }], ROTEIRO_TETO_USD)
+  const semSaida = custoFalhaSemEntregaUsd([{ modelo: 'avancado', body: corpo ?? {}, caracteres: 0, custo: null }], ROTEIRO_TETO_USD)
+  assert(lista > semSaida, `o delta descartado não entrou: ${lista} vs ${semSaida}`)
   assert(Math.abs((orcamentos[0] ?? 0) - lista) < 1e-9, JSON.stringify(orcamentos))
   assert(lista > 0 && lista < ROTEIRO_TETO_USD, `lista ${lista} não pode ser o teto`)
   assert(logs[0]?.custo_usd === orcamentos[0], String(logs[0]?.custo_usd))

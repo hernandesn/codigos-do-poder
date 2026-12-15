@@ -81,7 +81,7 @@ export type ChatContextMode = keyof typeof CHAT_CREDITS | 'roteiro'
  *   orçamento de 8.000 tokens de entrada; na tarifa de lista do DeepSeek V4.1 Flash
  *   (US$ 0,036/1M entrada, US$ 0,50/1M saída) custa ~US$ 0,0016/chamada (~US$ 0,16 para 100/dia).
  * - `avancado` (60_000 chars ≈ 15.000–16.000 tokens de contexto): alinhado aos 16.000 tokens
- *   do modo Plus/Avançado; em GLM 5.3 (US$ 0,0699/1M lista; teto de referência US$ 0,60/2,00)
+ *   do modo Plus/Avançado; em GLM 5.3 (US$ 0,0697/1M lista; teto de referência US$ 0,60/2,00)
  *   custa ~US$ 0,004–0,013/chamada (~US$ 0,40–1,32 para 100/dia).
  * - `roteiro` (120_000 chars ≈ 30.000–32.000 tokens de contexto; modo interno): alinhado aos
  *   32.000 tokens de roteiro (~US$ 0,01–0,031/chamada; 5 roteiros/dia ≈ US$ 0,05–0,16/dia).
@@ -695,16 +695,18 @@ function etapasRoteiroDepois(etapa: string): number {
 }
 
 /**
- * Preço de lista OpenRouter em USD/token, em 2026-11-17. Não é o teto de max_price.
+ * Preço de lista OpenRouter em USD/token, conferido em 2026-12-15. Não é o teto de max_price.
  * Básico (DeepSeek V4.1 Flash): prompt 0.000000036, completion 0.0000005.
- * Avançado (GLM): prompt 0.0000000699, completion 0.0000014, o objeto cujo
- * reason é tokenizer_sem_teto em chat_core_test.ts.
+ * Avançado (GLM 5.3): prompt 0.0000000697, completion 0.0000014. O 0.0000000699
+ * que estava aqui cobrava entrada a mais. chatPartialSpendUsd e
+ * custoFalhaSemEntregaUsd usam este objeto quando não há usage.cost.
+ * O objeto cujo reason é tokenizer_sem_teto em chat_core_test.ts usa este prompt.
  * O teto CHAT_OUTPUT_USD_PER_TOKEN.basico (0.0005/900) continua acima dos dois
  * preços do Básico, então o max_price não filtra o endpoint.
  */
 export const CHAT_MODEL_PRICE_USD_PER_TOKEN = {
   basico: { prompt: 0.000000036, completion: 0.0000005 },
-  avancado: { prompt: 0.0000000699, completion: 0.0000014 },
+  avancado: { prompt: 0.0000000697, completion: 0.0000014 },
 } as const
 
 /**
@@ -8150,6 +8152,8 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
           let conheceuCusto = false
           let saidaUsd = 0
           let promptNaConta = false
+          // O delta que estourou o teto não entra no texto publicado, mas entra no custo da falha.
+          let caracteresGasto = 0
           const estourar = () => {
             estouroTeto = true
             prazo.abortar()
@@ -8164,13 +8168,17 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
               }
               if (typeof chunk.finish_reason === 'string' && chunk.finish_reason) finishReason = chunk.finish_reason
               if (conheceuCusto && typeof local?.cost === 'number' && gastoTeto + local.cost > ROTEIRO_TETO_USD + 1e-9) {
+                if (chunk.delta) caracteresGasto += chunk.delta.length
                 estourar()
               }
               if (chunk.delta) {
                 if (!conheceuCusto) {
                   const prompt = promptNaConta ? 0 : promptUsd
                   const extra = bytesUtf8(chunk.delta) * preco
-                  if (gastoTeto + saidaUsd + prompt + extra > ROTEIRO_TETO_USD + 1e-9) estourar()
+                  if (gastoTeto + saidaUsd + prompt + extra > ROTEIRO_TETO_USD + 1e-9) {
+                    caracteresGasto += chunk.delta.length
+                    estourar()
+                  }
                   if (!promptNaConta) {
                     saidaUsd += promptUsd
                     promptNaConta = true
@@ -8178,6 +8186,7 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
                   saidaUsd += extra
                 }
                 texto += chunk.delta
+                caracteresGasto = texto.length
               }
             }
           } catch (err) {
@@ -8197,7 +8206,7 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
               if (!promptNaConta) gastoTeto += promptUsd
               gastoTeto += saidaUsd
             }
-            chamadasGasto.push({ modelo, body, caracteres: texto.length, custo })
+            chamadasGasto.push({ modelo, body, caracteres: caracteresGasto, custo })
             usage = {
               prompt_tokens: (usage?.prompt_tokens ?? 0) + (local?.prompt_tokens ?? 0),
               completion_tokens: (usage?.completion_tokens ?? 0) + (local?.completion_tokens ?? 0),

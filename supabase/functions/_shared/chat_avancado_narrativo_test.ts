@@ -639,6 +639,29 @@ Deno.test('sobra curta devolve o crédito; sem custo, a reserva fica', async () 
 
 const USO_FALHA: Uso = { cost: 0.001, prompt_tokens: 2, completion_tokens: 1, total_tokens: 3 }
 
+Deno.test('id 190: duas chamadas com ~18409 de entrada e 2779 de saída ficam entre 0,0063 e 0,0065', () => {
+  eq(CHAT_MODEL_PRICE_USD_PER_TOKEN.avancado.prompt, 0.0000000697, 'entrada de lista do GLM em 15/12')
+  eq(CHAT_MODEL_PRICE_USD_PER_TOKEN.avancado.completion, 0.0000014, 'saída de lista')
+  const body = { m: 'x'.repeat(73628) }
+  eq(Math.ceil(new TextEncoder().encode(JSON.stringify(body)).byteLength / 4), 18409, 'tokens de entrada por chamada')
+  const caracteres = 2779 * 3
+  eq(Math.ceil(caracteres / 3), 2779, 'tokens de saída')
+  const soEntrada = chatPartialSpendUsd('avancado', body, 1, 0, 1)
+  const comSaida = chatPartialSpendUsd('avancado', body, 1, caracteres, 1)
+  eq(soEntrada, 0.001284, 'ceil da entrada')
+  eq(comSaida, 0.005174, 'ceil da entrada mais a saída')
+  const lista = custoFalhaSemEntregaUsd([
+    { modelo: 'avancado', body, caracteres: 0, custo: null },
+    { modelo: 'avancado', body, caracteres, custo: null },
+  ], 1)
+  // O log 190 somou 18409 de entrada e 2779 de saída e gravou US$ 0,006439.
+  // A faixa 0,0063–0,0065 sai quando as duas chamadas levam ~18409 na entrada e a saída soma 2779.
+  // O prompt 0,0000000699 nessa mesma conta passava de 0,006464.
+  assert(lista >= 0.0063 && lista <= 0.0065, String(lista))
+  eq(lista, 0.006458, 'preço de lista sem usage.cost')
+  assert(lista < 1, 'abaixo da reserva deste teste')
+})
+
 function falhasNarrativas(linhas: string[]) {
   return linhas.flatMap((linha) => {
     try {

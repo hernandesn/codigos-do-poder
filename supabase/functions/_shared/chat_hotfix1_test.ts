@@ -660,7 +660,7 @@ testLegado('hotfix1c estimativa parcial do Avançado usa o preço de lista', () 
   const body = { blob: 'x'.repeat(25000) }
   const parcial = chatPartialSpendUsd('avancado', body, 1, 6000, 1)
   assert(parcial < 0.02, `estimativa ${parcial} passou de 0,02`)
-  eq(parcial, 0.003238, 'ceil(bytes/4)×0,0000000699 + ceil(chars/3)×0,0000014')
+  eq(parcial, 0.003236, 'ceil(bytes/4)×0,0000000697 + ceil(chars/3)×0,0000014')
   eq(chatPartialSpendUsd('avancado', body, 1, 6000, 0.001), 0.001, 'continua limitada à reserva')
 })
 
