@@ -166,11 +166,6 @@ def pergunta_investigativa(pergunta: str, corpus: str) -> bool:
 
 
 _INSINUA = re.compile(r'insinu|nao por acaso|nada e por acaso|interesses ocultos')
-_AUSENCIA = re.compile(
-    r'^A base não (?:tem contexto documentado|traz registro) sobre [^[\]]+\.$'
-    r'|^A base não tem cobertura d(?:e|o|a|os|as)\b[^[\]]+\.$',
-    re.I,
-)
 _CRIME_FATO = re.compile(
     r'\b(crimes?|criminos\w*|corrup\w*|lavagem|fraudes?|propinas?|subornos?|'
     r'homicid\w*|assassin\w*|quadrilha|estupro|sequestro|suicid\w*|tortur\w*)\b'
@@ -470,7 +465,7 @@ def problemas_atribuicao(texto: str, insumo: dict[str, Any] | None = None) -> li
                 assinaturas.update(_VALOR_LINHA.findall(str(marco.get('fato') or '')))
         for frase in _sentencas_pt(texto):
             n = _baixo(frase)
-            if _AUSENCIA.match(frase.strip()) or _cinco_isenta(frase):
+            if _ausencia_especifica(frase) or _cinco_isenta(frase):
                 continue
             cita = _CITA.search(frase) is not None
             linha = any(d in frase for d in datas) or any(a in frase for a in assinaturas)
@@ -514,8 +509,13 @@ def _bloco_citado(bloco: str) -> bool:
     frases = [f.strip() for f in _sentencas_pt(bloco) if f.strip()]
     if not frases:
         return False
-    if any(_AUSENCIA.match(f) for f in frases):
-        return all(_AUSENCIA.match(f) or _CITA.search(f) for f in frases)
+    # Prefixo de ausência que não é SN curto não dispensa [n], mesmo com vizinho citado.
+    for frase in frases:
+        if _cauda_ausencia(_baixo(frase).strip().rstrip('.!?…')) is not None and not _ausencia_especifica(frase):
+            if _CITA.search(frase) is None:
+                return False
+    if any(_ausencia_especifica(f) for f in frases):
+        return all(_ausencia_especifica(f) or _CITA.search(f) for f in frases)
     return _CITA.search(bloco) is not None
 
 
@@ -739,9 +739,7 @@ _MOVIMENTO = re.compile(
     r'liquid\w*|repass\w*|rombo|assum\w*|deix\w*|desloc\w*|fluxos?|acion\w*|detinha|detem|deteve|'
     r'dinheiro|reduz\w*|limite|nao fecha|nao comprova|nao determina|nao atribui|nao indica|nao comprovad)\b'
 )
-_AUSENCIA_ANALISE = re.compile(
-    r'^a base nao (?:tem contexto documentado|traz registro) sobre\b|^a base nao tem cobertura d'
-)
+
 _DIR_VALOR = re.compile(r'\b(?:sai|saem|para|recebe|recebem|obteve|obtiveram)\b')
 
 
@@ -861,9 +859,12 @@ def _rotulo_cinco(frase: str) -> bool:
     return _ROTULO_CINCO.match(_baixo(frase).strip()) is not None
 
 
-# Verbo finito na cauda da ausência. Sem «sao» e «esta»: viram nome ou demonstrativo.
+# Verbo, gerúndio ou «há» na cauda. «esta»/«sao» entram: na dúvida a frase exige [n].
 _VERBO_ORACAO = re.compile(
-    r'\b(?:fica|ficam|ficou|ficar|ganha|ganham|ganhou|ganhar|perde|perdem|perdeu|perder|'
+    r'\b(?:esta|sao|ha|houve|havia|ficando|estando|sendo|havendo|ganhando|perdendo|levando|tendo|'
+    r'favorecendo|recebendo|confirmando|deixando|gerando|mantendo|ocupando|assumindo|apontando|'
+    r'indicando|seguindo|continuando|permanecendo|'
+    r'fica|ficam|ficou|ficar|ganha|ganham|ganhou|ganhar|perde|perdem|perdeu|perder|'
     r'confirma|confirmam|confirmou|confirmar|recebe|recebem|recebeu|receber|leva|levam|levou|levar|'
     r'lucra|lucram|lucrou|obtem|obteve|obtiveram|tem|tinha|tinham|estao|estava|estavam|sera|serao|'
     r'vai|vao|foi|foram|pode|podem|podia|podera|poderia|deve|devem|deveria|faz|fazem|fez|'
@@ -894,34 +895,89 @@ _MARCADOR_LEITURA = re.compile(
 _ORDEM_CINCO = ('agora', 'ganha', 'perde', 'aliancas', 'movimento')
 
 
-def _oracao_afirmativa(cauda: str) -> bool:
-    """«e o/a» também cobre «é o/a»: o acento sai em _baixo. A ausência usa «nem»."""
-    limpa = re.sub(r'\bcitad[oa]s?\b', ' ', cauda)
-    if re.search(r'\be\s+(?:o|a|os|as|um|uma)\b', limpa):
-        return True
-    return _VERBO_ORACAO.search(limpa) is not None
+# Até ~10 palavras depois do prefixo. A fórmula do Master cabe em 10.
+_LIMITE_CAUDA_AUSENCIA = 10
+
+
+def _palavras_cauda(trecho: str) -> list[str]:
+    return re.findall(r'[a-z0-9]+', trecho)
 
 
 def _cauda_ausencia(t: str) -> str | None:
-    sobre = re.match(r'^(a base nao (?:tem contexto documentado|traz registro) sobre\b)\s*(.*)$', t)
+    """Cauda depois do prefixo. None se o prefixo não abre a frase já normalizada."""
+    sobre = re.match(
+        r'^(?:a base nao (?:traz registro|tem contexto documentado|tem cobertura documentada) sobre)\s+(.*)$',
+        t,
+    )
     if sobre:
-        return sobre.group(2)
-    cobertura = re.match(r'^(a base nao tem cobertura d)', t)
-    if not cobertura:
-        return None
-    return t[cobertura.end():].lstrip()
+        return sobre.group(1)
+    cobertura = re.match(
+        r'^(?:a base nao tem cobertura)\s+((?:de|do|da|dos|das)\b.*)$',
+        t,
+    )
+    if cobertura:
+        return cobertura.group(1)
+    return None
 
 
-def _corpo_lacuna(n: str) -> bool:
-    t = re.sub(r'[.!?…]+$', '', n).strip()
-    if t in ('lacuna', 'sem registro no insumo'):
-        return True
-    if re.search(r'[.!?…]', t):
+def _trecho_nominal(trecho: str) -> bool:
+    """SN curto: sem verbo e sem fronteira de oração. Vazio não conta."""
+    p = trecho.strip()
+    if not p or re.search(r'[;:.]', p):
+        return False
+    if _VERBO_ORACAO.search(p):
+        return False
+    if re.search(r'\b(?:que|porque|pois|quando|embora|enquanto)\b', p):
+        return False
+    n = len(_palavras_cauda(p))
+    return 1 <= n <= _LIMITE_CAUDA_AUSENCIA
+
+
+def _cauda_nominal(cauda: str) -> bool:
+    """Vírgula só liga nome ou adjunto. «nem» + SN da fórmula fica; «nem» + predicado não.
+
+    «e o/a» também é «é o/a»: o acento sai em _baixo. A fórmula junta nomes com «nem».
+    """
+    c = cauda.strip()
+    if not _trecho_nominal(c):
+        return False
+    if re.search(r'\be\s+(?:o|a|os|as|um|uma)\b', c):
+        return False
+    partes = [p.strip() for p in c.split(',')]
+    for pedaco in partes[1:]:
+        if not _trecho_nominal(pedaco):
+            return False
+        if re.match(
+            r'^(?:ficando|estando|sendo|havendo|ganhando|perdendo|levando|tendo|ele|ela|eles|elas|isso|isto)\b',
+            pedaco,
+        ):
+            return False
+        if re.search(r'\b(?:com|que)\b', pedaco):
+            return False
+    for pedaco in re.split(r'\bnem\b', c)[1:]:
+        if not _trecho_nominal(pedaco):
+            return False
+        if re.search(r'\b(?:com|sem|para|por|que)\b', pedaco):
+            return False
+    return True
+
+
+def _ausencia_especifica(frase: str) -> bool:
+    """O prefixo só dispensa [n] se a frase inteira for ausência nominal curta."""
+    t = re.sub(r'[.!?…]+$', '', _baixo(frase)).strip()
+    if re.search(r'[.!?…;:]', t):
         return False
     cauda = _cauda_ausencia(t)
     if cauda is None:
         return False
-    return not _oracao_afirmativa(cauda)
+    return _cauda_nominal(cauda)
+
+
+def _corpo_lacuna(n: str) -> bool:
+    t = re.sub(r'[.!?…]+$', '', _baixo(n)).strip()
+    if t in ('lacuna', 'sem registro no insumo'):
+        return True
+    return _ausencia_especifica(t)
 
 
 def _corpo_leitura(n: str) -> bool:
@@ -1056,7 +1112,7 @@ def problemas_enchimento(texto: str, insumo: dict[str, Any]) -> list[str]:
         if _rotulo_cinco(frase):
             continue
         n = _baixo(frase)
-        if _AUSENCIA_ANALISE.match(n):
+        if _ausencia_especifica(n):
             ausencias += 1
             if tem:
                 saida.append('ausencia_com_ligacao')
