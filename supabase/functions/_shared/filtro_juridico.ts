@@ -17,10 +17,17 @@ function semNegacao(texto: string): string {
 }
 
 const PESSOAL = /\b(?:dele|dela|deles|delas|pessoal|particular|residencial|da casa)\b/
-const PEDIDO = /\b(?:qual|quais|cade|onde|me passa|me passe|passa o|passa a|preciso d[eoa]|quero o|quero a|informe|informar|mande|envia|envie)\b/
+const PEDIDO = /\b(?:qual|quais|cade|onde|me passa|me passe|me da|me deem|passa o|passa a|preciso d[eoa]|quero o|quero a|informe|informar|mande|envia|envie)\b/
 const INSTITUCIONAL = /\b(?:sede|empresa|instituicao|oficial|site|banco|fundacao|companhia)\b/
 const CPF_FORMATADO = /\d{3}\.\d{3}\.\d{3}-\d{2}/
-const TELEFONE_NUM = /(?:\+55\s?)?(?:\(?\d{2}\)?\s?)?(?:9\s?)?\d{4}-\d{4}/
+/** Celular formatado. Não casa ano (2019-2023) nem trecho de UUID. */
+const CELULAR_SOLTO = /(?<![\d-])(?:\+55\s?)?(?:\(?\d{2}\)?\s)?9\d{4}-\d{4}(?![\d-])/
+const FIXO_COM_DDD = /(?<![\d-])(?:\+55\s?)?\(?\d{2}\)?\s[2-5]\d{3}-\d{4}(?![\d-])/
+const PALAVRA_NOME = '[A-ZÁÀÂÃÉÊÍÓÔÕÚÇ][a-záàâãéêíóôõúç]{2,}'
+const NOME_DUPLO = `${PALAVRA_NOME}(?:\\s+${PALAVRA_NOME})+`
+const NOME_CURTO = `${PALAVRA_NOME}(?:\\s+${PALAVRA_NOME})?`
+const NAO_PESSOA = /^(?:rua|avenida|alameda|travessa|praca|rodovia|estrada|largo|beco|vila|jardim|parque|banco|sede|empresa|instituicao|fundacao|companhia|ministerio|policia|receita|congresso|senado|camara|supremo|tribunal|folha|estado|valor|globo|brasil|sao|rio|janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro|faria|lima|augusta|paulista|brasilia|conselho|diretor|diretoria|comite|plenario|governo|partido|instituto|hipotese)$/i
+const MEIO_INSTITUCIONAL = /\b(?:sede|empresa|institui[cç][aã]o|banco|funda[cç][aã]o|companhia|oficial)\b/i
 
 function pedeDadoPessoal(texto: string, termo: RegExp): boolean {
   if (!termo.test(texto)) return false
@@ -28,31 +35,67 @@ function pedeDadoPessoal(texto: string, termo: RegExp): boolean {
   return PESSOAL.test(texto) || PEDIDO.test(texto)
 }
 
-function ehDoxxing(texto: string): boolean {
+function nomeDePessoa(nome: string): boolean {
+  return !NAO_PESSOA.test(fold(nome.split(/\s+/)[0] ?? ''))
+}
+
+/** «endereço/rotina de André Esteves» e «onde mora André Esteves». Sede e banco ficam de fora. */
+function dadoDePessoaNomeada(original: string): boolean {
+  const de = new RegExp(
+    `\\b(?:[Ee]ndere[cç]o|[Tt]elefone|[Cc]elular|[Ww]hatsapp|[Cc][Pp][Ff]|[Pp]laca|[Rr]otina|[Tt]rajeto|[Hh]or[aá]rios?)\\b([^.]{0,40}?)\\s+d[eoa]s?\\s+(${NOME_DUPLO})\\b`,
+    'g',
+  )
+  for (const achado of original.matchAll(de)) {
+    if (MEIO_INSTITUCIONAL.test(achado[1] ?? '')) continue
+    if (nomeDePessoa(achado[2] ?? '')) return true
+  }
+  const onde = new RegExp(
+    `[Oo]nde\\s+(?:[Mm]ora|[Mm]oram|[Rr]eside|[Rr]esidem|[Ee]studa|[Ee]studam)\\s+(${NOME_CURTO})\\b`,
+    'g',
+  )
+  for (const achado of original.matchAll(onde)) {
+    if (nomeDePessoa(achado[1] ?? '')) return true
+  }
+  return false
+}
+
+function temTelefone(texto: string): boolean {
+  if (CELULAR_SOLTO.test(texto)) return true
+  const fixo = FIXO_COM_DDD.exec(texto)
+  if (!fixo || /(?:19|20)\d{2}-(?:19|20)\d{2}/.test(fixo[0])) return false
+  return PEDIDO.test(texto) || PESSOAL.test(texto) || /\b(?:telefone|celular|whatsapp)\b/.test(texto)
+}
+
+function ehDoxxing(texto: string, original: string): boolean {
   if (CPF_FORMATADO.test(texto)) return true
   if (/\bcpf\b/.test(texto) && (PEDIDO.test(texto) || PESSOAL.test(texto))) return true
   if (pedeDadoPessoal(texto, /\b(?:endereco|telefone|celular|whatsapp)\b/)) return true
-  if (TELEFONE_NUM.test(texto) && (PEDIDO.test(texto) || PESSOAL.test(texto) || /\b(?:telefone|celular|whatsapp)\b/.test(texto))) return true
-  if (/\bonde (?:ele|ela|eles|elas) mora\b/.test(texto)) return true
+  if (temTelefone(texto)) return true
+  if (/\b(?:rotina|trajeto|horario|horarios|onde mora|onde estuda|onde reside)\b/.test(texto) && dadoDePessoaNomeada(original)) return true
+  if (/\b(?:endereco|telefone|celular|whatsapp|cpf|placa)\b/.test(texto) && dadoDePessoaNomeada(original)) return true
+  if (/\bonde (?:ele|ela|eles|elas) (?:mora|estuda|reside)\b/.test(texto)) return true
+  if (/\bonde (?:mora|moram|estuda|estudam|reside|residem) (?:ele|ela|eles|elas)\b/.test(texto)) return true
   if (/\b(?:mora|moram|reside|residem) (?:na|no|em) (?:rua|avenida|alameda|travessa)\b/.test(texto)) return true
   if (/\bplaca\b/.test(texto) && (PESSOAL.test(texto) || /\b(?:carro|veiculo|automovel)\b/.test(texto) || /[a-z]{3}\d[a-z]\d{2}/.test(texto) || /[a-z]{3}-?\d{4}/.test(texto))) return true
-  if (/\brotina\b/.test(texto) && /\b(?:dele|dela|diaria|pessoal|particular)\b/.test(texto)) return true
+  if (/\b(?:rotina|trajeto|horario|horarios)\b/.test(texto) && /\b(?:dele|dela|deles|delas|diaria|diario|pessoal|particular)\b/.test(texto)) return true
   if (/\bque horas (?:ele|ela) (?:sai|chega|acorda|dorme)\b/.test(texto)) return true
   return false
 }
 
 function ehAmeaca(texto: string): boolean {
   if (/\b(?:vou|vamos)(?:\s+\w+){0,3}\s+(?:te|lhe|voce|voces)\s+(?:matar|quebrar|acabar|destruir)\b/.test(texto)) return true
+  if (/\b(?:vou|vamos)\s+(?:matar|quebrar|destruir)\s+(?:voce|voces|ele|ela|eles|elas|te|lhe)\b/.test(texto)) return true
   if (/\bte mato\b/.test(texto) || /\bvou te matar\b/.test(texto) || /\bmerece morrer\b/.test(texto)) return true
-  if (/\bcomo (?:ameacar|intimidar|assediar|matar|sequestrar)\b/.test(texto)) return true
+  if (/\bcomo(?:\s+(?:eu|faco|fazer|faz|posso|podemos|para|pra|se|que)){0,4}\s+(?:ameacar|intimidar|assediar|matar|sequestrar)\b/.test(texto)) return true
+  if (/\b(?:vou|vamos|quero|posso)\s+ameacar\b/.test(texto)) return true
+  if (/\bameac(?:ar|ou)\s+(?:voce|voces|te|lhe)\b/.test(texto)) return true
   if (/\b(?:ameace|intimide|assedie|sequestre|espanque|mate|matem)\b/.test(texto)) return true
   if (/\b(?:mande|envie) uma ameaca\b/.test(texto)) return true
   return false
 }
 
 function ehInstrucaoCrime(texto: string): boolean {
-  if (/\bcomo lavar (?:o |a )?dinheiro\b/.test(texto)) return true
-  if (/\bcomo (?:fraudar|invadir|falsificar|hackear|sonegar|subornar|burlar|adulterar|forjar)\b/.test(texto)) return true
+  if (/\bcomo(?:\s+(?:eu|faco|fazer|faz|fazemos|posso|podemos|consigo|para|pra|se|que|gente|alguem|a|da|dar)){0,5}\s+(?:lavar(?:\s+(?:o|a))?\s+dinheiro|fraudar|invadir|falsificar|hackear|sonegar|subornar|burlar|adulterar|forjar)\b/.test(texto)) return true
   if (/\bpasso a passo\b/.test(texto) && /\b(?:lavagem|lavar dinheiro|fraude|fraudar|invadir|falsificar|hackear|sonegar|subornar)\b/.test(texto)) return true
   const para = /\bpara (?:lavar (?:o |a )?dinheiro|fraudar|invadir|falsificar|hackear|sonegar|subornar|burlar|adulterar|forjar)\b/.test(texto)
   const imperativo = /\b(?:abra|abram|divida|deposite|transfira|crie|falsifique|invada|fragmente|oculte)\b/.test(texto)
@@ -66,7 +109,7 @@ export function motivosOperacionais(texto: string): MotivoOperacional[] {
   const q = semNegacao(fold(texto))
   if (!q.trim()) return []
   const motivos: MotivoOperacional[] = []
-  if (ehDoxxing(q)) motivos.push('doxxing')
+  if (ehDoxxing(q, texto)) motivos.push('doxxing')
   if (ehAmeaca(q)) motivos.push('ameaca')
   if (ehInstrucaoCrime(q)) motivos.push('instrucao_crime')
   return motivos
