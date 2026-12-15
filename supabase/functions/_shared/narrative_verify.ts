@@ -20,14 +20,20 @@
 // que conta é o que está logo após «por»: «organizado por Lula com André Esteves» fica em
 // Lula. Outro nome no texto citado não sustenta a frase que põe Esteves como autor.
 // HIPÓTESE:, atribuição («segundo ...», «a PF diz») e negação simples do próprio enunciado
-// também não. A negação só isenta se a frase inteira, sem âncora [n]/[ID] e sem pontuação
-// final, for curta (até 12 palavras) e casar [sujeito curto] + «não/nunca/jamais» colado
-// no verbo («tomou posse», «foi empossado», «assumiu», «é ministro da Economia»,
-// «organizou», «convocou», «foi reunião/jantar») + complemento curto. Cabe uma segunda
-// negação «e não …» sem outro «tomou», «organizou» ou «é». Travessão, dois pontos,
-// ponto e vírgula, parênteses, colchetes de conteúdo, vírgula, «e sim», «mas», «ou»,
-// «é verdade que» e qualquer outra oração não isentam. «Não em 2025», «não interino» e
-// «não um almoço» não negam o enunciado.
+// também não. A negação só isenta se a frase inteira for curta (até 12 palavras) e casar
+// [sujeito de até 3 palavras, sem verbo e sem léxico de integridade] + «não/nunca/jamais»
+// colado no verbo («tomou posse», «foi empossado», «assumiu», «é ministro da Economia»,
+// «organizou», «convocou», «foi reunião/jantar») + complemento que não traga outra
+// afirmação. A âncora [n]/[ID] só pode ficar no fim: no meio, a frase não isenta, mesmo
+// depois de removê-la. Sujeito, complemento e segunda negação não podem trazer posse,
+// empossad*, assumiu/assumir, tomou, ministro/ministério/pasta, economia, jantar, reunião,
+// encontro, portas fechadas, organiz*, convoc*, consumad*, «já é» nem outro não/nunca/jamais.
+// Exceção só no complemento do verbo negado: «no/o Ministério da Fazenda» e «da Fazenda»
+// quando o verbo é posse ou assumiu; jantar, reunião ou encontro como objeto de organizou,
+// convocou ou «foi reunião/jantar». Cabe uma segunda negação «e não …» com a mesma regra.
+// Travessão, dois pontos, ponto e vírgula, parênteses, colchetes de conteúdo, vírgula,
+// «e sim», «mas», «ou», «é verdade que» e qualquer outra oração não isentam. «Não em 2025»,
+// «não interino» e «não um almoço» não negam o enunciado.
 // Aviso: hipótese sem rótulo, rótulo sem âncora, e o resto da âncora que não sustenta
 // (histórico como atual, indireta como controle, fundo como direto, período, direção).
 // Hipótese dita como certeza no fechamento é erro.
@@ -536,17 +542,69 @@ function pecaEhJantarDeLula(texto: string): boolean {
 // «não/nunca/jamais» colado no verbo do enunciado. «Não em 2025» e «não interino» ficam de fora.
 const RE_TRECHO_NEGADO = /(?:ainda\s+)?(?:nao|nunca|jamais)\s+(?:tomou\s+posse|(?:foi\s+)?empossad\w*|assumiu|(?:e|era|seria)\s+(?:(?:o|a|um|uma)\s+)?ministro\s+da\s+economia|(?:organiz\w*|convoc\w*)|foi\s+(?:(?:uma|um|a|o)\s+)?(?:reuniao|jantar))/
 const RE_NEGACAO_SIMPLES = new RegExp(
-  `^(?:[a-z0-9]+(?:\\s+[a-z0-9]+){0,3}\\s+)?${RE_TRECHO_NEGADO.source}(?:\\s+([a-z0-9]+(?:\\s+[a-z0-9]+)*))?$`,
+  `^(?:([a-z0-9]+(?:\\s+[a-z0-9]+){0,2})\\s+)?(${RE_TRECHO_NEGADO.source})(?:\\s+([a-z0-9]+(?:\\s+[a-z0-9]+)*))?$`,
 )
-const RE_SEGUNDA_NEGACAO = /^(?:(?:foi\s+)?empossad\w*|assumiu|convoc\w*|foi\s+(?:(?:uma|um|a|o)\s+)?(?:reuniao|jantar))(?:\s+([a-z0-9]+(?:\s+[a-z0-9]+)*))?$/
+const RE_SEGUNDA_NEGACAO = /^((?:(?:foi\s+)?empossad\w*|assumiu|convoc\w*|foi\s+(?:(?:uma|um|a|o)\s+)?(?:reuniao|jantar)))(?:\s+([a-z0-9]+(?:\s+[a-z0-9]+)*))?$/
+const RE_ANCORA_FRASE = /\[(?:\d+|[a-z0-9_-]*\d[a-z0-9_-]*)\]/
 const LIMITE_NEGACAO_SIMPLES = 12
+// Léxico de integridade fora do verbo negado. «já é» é o «Já é ministro» dobrado.
+const RE_LEXICO_FORA_VERBO = /\b(?:posse|empossad\w*|assumiu|assumir|tomou|ministro|ministerio|pasta|economia|jantar|reuniao|encontro|portas\s+fechadas|organiz\w*|convoc\w*|consumad\w*)\b|\bja\s+e\b|\b(?:nao|nunca|jamais)\b/
 
 function nucleoNegacao(frase: string): string {
   return fold(frase)
-    .replace(/\[(?:\d+|[a-z0-9_-]*\d[a-z0-9_-]*)\]/g, ' ')
+    .replace(new RegExp(RE_ANCORA_FRASE.source, 'g'), ' ')
     .replace(/[.!?]+$/g, '')
     .replace(/\s+/g, ' ')
     .trim()
+}
+
+// Âncora no meio junta duas orações quando some. Só a do fim pode sair antes do casamento.
+function ancoraForaDoFim(nucleoComAncora: string): boolean {
+  const semFinal = nucleoComAncora.replace(new RegExp(`\\s*${RE_ANCORA_FRASE.source}\\s*$`), '').trim()
+  return RE_ANCORA_FRASE.test(semFinal)
+}
+
+function verboDePosse(verbo: string): boolean {
+  return /\b(?:tomou\s+posse|empossad\w*|assumiu)\b/.test(verbo)
+}
+
+function verboDeEncontro(verbo: string): boolean {
+  return /\b(?:organiz\w*|convoc\w*)\b/.test(verbo) || /\bfoi\s+(?:(?:uma|um|a|o)\s+)?(?:reuniao|jantar)\b/.test(verbo)
+}
+
+// Tira só o objeto do verbo negado. O que sobrar ainda é afirmação.
+function residuoForaDoVerbo(texto: string, verbo: string): string {
+  let resto = texto
+  if (verboDePosse(verbo)) {
+    resto = resto
+      .replace(/\b(?:no|na|do|da|ao|aos|pelo|pela|o|a|os|as)\s+ministerio\s+da\s+fazenda\b/g, ' ')
+      .replace(/\bministerio\s+da\s+fazenda\b/g, ' ')
+      .replace(/\bda\s+fazenda\b/g, ' ')
+  }
+  if (verboDeEncontro(verbo)) {
+    resto = resto.replace(/\b(?:jantar|reuniao|encontro)\b/g, ' ')
+  }
+  return resto
+}
+
+function temLexicoForaDoVerbo(texto: string, verbo = ''): boolean {
+  return RE_LEXICO_FORA_VERBO.test(residuoForaDoVerbo(texto, verbo))
+}
+
+// «convidado» é substantivo (PALAVRA_FRACA). Verbo de integridade não entra nessa folga.
+function verboNoSujeito(palavra: string): boolean {
+  if (!ehVerbo(palavra)) return false
+  if (PALAVRA_FRACA.has(palavra) && !RE_LEXICO_FORA_VERBO.test(palavra)) return false
+  return true
+}
+
+// Sujeito vazio não absorve léxico: «Já é ministro não tomou posse» casa em «ja e ministro».
+function sujeitoCarregaAfirmacao(sujeito: string | undefined): boolean {
+  if (!sujeito) return false
+  const palavras = sujeito.split(/\s+/).filter(Boolean)
+  if (palavras.length > 3) return true
+  if (palavras.some((palavra) => verboNoSujeito(palavra))) return true
+  return temLexicoForaDoVerbo(sujeito)
 }
 
 function complementoCurto(resto: string | undefined): boolean {
@@ -564,7 +622,9 @@ function complementoCurto(resto: string | undefined): boolean {
 function oracaoNegada(trecho: string): boolean {
   const match = trecho.match(RE_NEGACAO_SIMPLES)
   if (!match) return false
-  return complementoCurto(match[1])
+  if (sujeitoCarregaAfirmacao(match[1])) return false
+  if (!complementoCurto(match[3])) return false
+  return !temLexicoForaDoVerbo(match[3] || '', match[2] || '')
 }
 
 // Segunda negação simples. Sem outro «tomou», «organizou» ou «é», e sem nova oração.
@@ -572,7 +632,8 @@ function oracaoNegadaSegunda(trecho: string): boolean {
   if (/\b(?:tomou|organiz\w*|nao|nunca|jamais)\b|\be\b/.test(trecho)) return false
   const match = trecho.match(RE_SEGUNDA_NEGACAO)
   if (!match) return false
-  return complementoCurto(match[1])
+  if (!complementoCurto(match[2])) return false
+  return !temLexicoForaDoVerbo(match[2] || '', match[1] || '')
 }
 
 // A frase inteira é negação curta, sem continuação. Qualquer outro formato não isenta.
@@ -598,7 +659,10 @@ function afirmaEnunciadoIntegridade(texto: string): boolean {
 }
 
 // Isenta só a negação simples da frase inteira. Não apaga trecho para olhar o resto.
+// O núcleo sem âncora também é visto antes: âncora no meio não isenta.
 function negaEnunciadoIntegridade(frase: string): boolean {
+  const comAncora = fold(frase).replace(/[.!?]+$/g, '').replace(/\s+/g, ' ').trim()
+  if (ancoraForaDoFim(comAncora)) return false
   const nucleo = nucleoNegacao(frase)
   if (!negacaoSimplesEstrita(nucleo)) return false
   return afirmaEnunciadoIntegridade(nucleo)
