@@ -486,6 +486,8 @@ body.tema-aberto .sidebar>.sidebar-head,body.tema-aberto .sidebar>.field-label,b
 .tema-lista small{display:block;color:var(--ink-3);font-size:12px}
 .tip-aviso{color:var(--danger)}
 .pill.tema-aviso{color:var(--danger);border-color:var(--danger);margin-left:6px}
+.fonte-unica{font-style:italic}
+.fonte-unica-baixa{font-weight:600}
 /* Linhas do tema: uma por ligação, traço por confiança; sem nome no mapa (L1). */
 #network.tema-view .edge-base{display:none}
 #edge-layer .network-edge.ambient{opacity:.9;stroke:var(--ink-2);stroke-width:1.6;pointer-events:stroke;cursor:pointer}

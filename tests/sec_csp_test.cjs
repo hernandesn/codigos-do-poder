@@ -17,7 +17,7 @@ const allowed = new Set(['/mapa/index.html', '/mapa/mapa.css', '/dados-nucleo.js
 test('SEC-06 CSP sem violações: temas, #all, entidade e login em desktop e celular', { timeout: 120000 }, async () => {
   assert.match(html, /style-src 'self';/);
   assert.doesNotMatch(html, /style-src 'self' 'sha256-/);
-  assert.match(html, /script-src 'self' https:\/\/challenges\.cloudflare\.com 'sha256-pWiHQ3ZUa70ITKgmigoQtQ4oMmY0QWVlBCvOlu6BPF4=' 'sha256-SJuKoFTxexyjrWhi86BdpFZBnIrKRqoFbqifktz1bQU=';/);
+  assert.match(html, /script-src 'self' https:\/\/challenges\.cloudflare\.com 'sha256-opUXLvP6cHG1vcXrXftAWtGueGWb08schk2KdsrA2Tc=' 'sha256-SJuKoFTxexyjrWhi86BdpFZBnIrKRqoFbqifktz1bQU=';/);
   assert.match(html, /style-src-attr 'unsafe-hashes' 'sha256-HcrxrymsUfZBh2iqACpi\+YzaRtmhmGlNKYCmyB23K2o=';/);
   let browser;
   const server = http.createServer(async (req, res) => {
