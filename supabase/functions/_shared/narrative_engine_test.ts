@@ -1255,7 +1255,7 @@ Deno.test('roteiro com usage.cost grava o custo real', async () => {
   assert(!info.some((linha) => linha.includes('roteiro_custo_desconhecido')), info.join('\n'))
 })
 
-Deno.test('roteiro sem usage.cost cobra a reserva e nunca zero', async () => {
+Deno.test('roteiro sem usage.cost cobra o preço de lista, não a reserva, e nunca zero', async () => {
   const { valor, info } = await comInfo(() => correrStream(
     'Quem segura o cargo?',
     (rel) => falaDoRel(rel, ''),
@@ -1265,19 +1265,26 @@ Deno.test('roteiro sem usage.cost cobra a reserva e nunca zero', async () => {
   ))
   assert(valor.commit === 1, 'entregou')
   assert(valor.orcamentos.length === 1, JSON.stringify(valor.orcamentos))
-  assert(valor.orcamentos[0] === 0.01, JSON.stringify(valor.orcamentos))
-  assert(valor.orcamentos.every((item) => item !== 0), 'nunca zero')
+  const lista = custoFalhaSemEntregaUsd(valor.corpos.map((corpo, indice) => ({
+    modelo: 'avancado' as const,
+    body: corpo,
+    caracteres: valor.caracteres[indice] ?? 0,
+    custo: null,
+  })), 0.01)
+  // Sem usage.cost grava o preço de lista do que correu, não a reserva de 0,01.
+  assert(valor.orcamentos[0] !== 0.01 && Math.abs((valor.orcamentos[0] ?? 0) - lista) < 1e-5, JSON.stringify([valor.orcamentos, lista]))
+  assert(valor.orcamentos.every((item) => item > 0 && item < 0.01), 'nunca zero, nunca a reserva')
   assert(valor.releaseOrcamento === 0, 'não solta')
   const final = valor.eventos.find((evento) => evento.event === 'final')
   assert(final?.event === 'final', 'final')
   if (final?.event !== 'final') return
-  assert(final.data.custo_real === 0.01, String(final.data.custo_real))
-  assert(valor.logs[0]?.custo_usd === 0.01, String(valor.logs[0]?.custo_usd))
-  assert(valor.logs[0]?.status === 'ok_custo_desconhecido', valor.logs[0]?.status ?? '')
-  assert(info.some((linha) => linha.includes('roteiro_custo_desconhecido')), info.join('\n'))
+  assert(final.data.custo_real === valor.orcamentos[0], String(final.data.custo_real))
+  assert(valor.logs[0]?.custo_usd === valor.orcamentos[0], String(valor.logs[0]?.custo_usd))
+  assert(valor.logs[0]?.status === 'ok', valor.logs[0]?.status ?? '')
+  assert(info.some((linha) => linha.includes('roteiro_custo_estimado')), info.join('\n'))
 })
 
-Deno.test('roteiro com uma chamada sem custo cobra a reserva inteira', async () => {
+Deno.test('roteiro com uma chamada sem custo soma o custo real e a estimativa de lista', async () => {
   const { valor } = await comInfo(() => correrStream(
     'Quem segura o cargo?',
     (rel) => falaDoRel(rel, ''),
@@ -1291,8 +1298,8 @@ Deno.test('roteiro com uma chamada sem custo cobra a reserva inteira', async () 
   ))
   assert(valor.chamadas >= 4, String(valor.chamadas))
   assert(valor.orcamentos.length === 1, JSON.stringify(valor.orcamentos))
-  assert(valor.orcamentos[0] === 0.01, JSON.stringify(valor.orcamentos))
-  assert(valor.orcamentos.every((item) => item !== 0 && item !== 0.006), JSON.stringify(valor.orcamentos))
+  // 3 chamadas com usage.cost (0,006) mais a sem custo a preço de lista: acima de 0,006, abaixo da reserva.
+  assert((valor.orcamentos[0] ?? 0) > 0.006 && (valor.orcamentos[0] ?? 1) < 0.01, JSON.stringify(valor.orcamentos))
   assert(valor.releaseOrcamento === 0, 'não solta')
 })
 
@@ -1319,7 +1326,7 @@ Deno.test('erro depois de chamada sem custo mantém a reserva', async () => {
   assert(valor.orcamentos.every((item) => item !== 0), 'nunca zero')
   assert(!valor.eventos.some((evento) => evento.event === 'delta'), 'não entrega')
   assert(valor.logs[0]?.custo_usd === lista, String(valor.logs[0]?.custo_usd))
-  assert(info.some((linha) => linha.includes('roteiro_custo_desconhecido')), info.join('\n'))
+  assert(info.some((linha) => linha.includes('roteiro_custo_estimado')), info.join('\n'))
 
   const credito = await comInfo(() => correrStream(
     'Quem segura o cargo?',
@@ -1341,7 +1348,7 @@ Deno.test('erro depois de chamada sem custo mantém a reserva', async () => {
   assert(credito.valor.orcamentos[0] === listaCredito, JSON.stringify(credito.valor.orcamentos))
   assert(listaCredito > 0 && listaCredito < 0.01, `lista ${listaCredito} não pode ser a reserva`)
   assert(credito.valor.orcamentos.every((item) => item !== 0), 'nunca zero')
-  assert(credito.info.some((linha) => linha.includes('roteiro_custo_desconhecido')), credito.info.join('\n'))
+  assert(credito.info.some((linha) => linha.includes('roteiro_custo_estimado')), credito.info.join('\n'))
 })
 
 function contextoComAnuncio(): ChatContextPayload {
@@ -1687,8 +1694,9 @@ Deno.test('sem usage.cost o prompt entra na conta e o teto aborta o stream', asy
           const promptUsd = Math.ceil(bytes / 4) * CHAT_MODEL_PRICE_USD_PER_TOKEN.avancado.prompt
           const preco = CHAT_OUTPUT_USD_PER_TOKEN.avancado
           const folga = ROTEIRO_TETO_USD - promptUsd / 2
-          const n = Math.floor(folga / preco)
-          const sozinho = n * preco
+          const tokens = Math.floor(folga / preco)
+          const n = tokens * 3 // ~3 bytes por token de saída
+          const sozinho = tokens * preco
           assert(sozinho <= ROTEIRO_TETO_USD + 1e-9, `saída sozinha já estoura: ${sozinho}`)
           assert(sozinho + promptUsd > ROTEIRO_TETO_USD + 1e-9, `prompt ${promptUsd} não empurra a saída ${sozinho}`)
           descartado = n
@@ -1716,7 +1724,7 @@ Deno.test('sem usage.cost o prompt entra na conta e o teto aborta o stream', asy
   assert(logs[0]?.custo_usd === orcamentos[0], String(logs[0]?.custo_usd))
   const falha = falhasNarrativasRoteiro(linhas)[0]
   assert(falha?.motivo === 'orcamento', JSON.stringify(falha))
-  assert(falha?.custo_conhecido === null, 'sem usage.cost o log não inventa custo conhecido')
+  assert(typeof falha?.custo_conhecido === 'number' && Math.abs(falha.custo_conhecido - (orcamentos[0] ?? 0)) < 1e-9, 'sem usage.cost o log traz a estimativa de lista, a mesma gravada no orçamento')
 })
 
 Deno.test('roteiro cai no modelo básico depois do timeout e não reenvia o recorte', async () => {

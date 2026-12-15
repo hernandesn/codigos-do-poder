@@ -248,7 +248,7 @@ export const PROMPTS: readonly PromptEtapa[] = [
 export const AVANCADO_NARRATIVO_MAX_TOKENS = 2400
 
 /** Inventário do recorte. 4500 cabe listas curtas de um recorte de 60 mil caracteres. */
-export const AVANCADO_NARRATIVO_MAX_TOKENS_INVESTIGACAO = 4500
+export const AVANCADO_NARRATIVO_MAX_TOKENS_INVESTIGACAO = 6000
 
 /** A voz devolve uma fala, não o recorte. O log de produção morreu na investigação. */
 export const AVANCADO_NARRATIVO_MAX_TOKENS_VOZ = AVANCADO_NARRATIVO_MAX_TOKENS

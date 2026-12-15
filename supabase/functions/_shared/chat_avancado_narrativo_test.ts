@@ -34,6 +34,8 @@ import {
   prazoAbortoChatMs,
   prazoDaEtapaAvancado,
   prepareChat,
+  ROTEIRO_PRAZO_MIN_REPETICAO_MS,
+  ROTEIRO_PRAZO_POR_ETAPA_MS,
   ROTEIRO_TIMEOUT_INVESTIGADOR_MS,
   ROTEIRO_TIMEOUT_MS,
   roteiroHabilitado,
@@ -65,7 +67,7 @@ function eq(actual: unknown, expected: unknown, message: string) {
 
 const USER = '11111111-1111-4111-8111-111111111111'
 const PERGUNTA = 'Quem segura o cargo?'
-const RESERVA_60K_USD = 0.146112
+const RESERVA_60K_USD = 0.152778
 
 function chave(): KeyAssessment {
   return assessInferenceKey({
@@ -1328,6 +1330,15 @@ async function truncadoNoTetoDoFixture(nome: string, ctx: ChatContextPayload, pe
   })
   eq(corrida.corpos[0]?.max_tokens, AVANCADO_NARRATIVO_MAX_TOKENS_INVESTIGACAO, `${nome} investigação não fica em 2400`)
   assert(corrida.corpos[0]?.max_tokens !== 2400, nome)
+  if (!reparavel) {
+    // Saída cortada no teto e sem reparo: a repetição de 800 tokens cortaria de novo, então não abre.
+    eq(corrida.corpos.filter((corpo) => corpo.max_tokens === AVANCADO_NARRATIVO_RETRY_MAX_TOKENS).length, 0, nome + ' sem repetição curta')
+    eq(corrida.chamadas, 1, nome + ' chamadas')
+    assert(!corrida.eventos.some((evento) => evento.event === 'delta' || evento.event === 'final'), 'não entrega')
+    eq(corrida.commit, 0, nome)
+    eq(corrida.releaseCredito, 1, nome)
+    return
+  }
   eq(corrida.corpos.filter((corpo) => corpo.max_tokens === AVANCADO_NARRATIVO_RETRY_MAX_TOKENS).length, reparavel ? 0 : 1, `${nome} repetição`)
   eq(corrida.chamadas, reparavel ? 3 : 4, `${nome} chamadas`)
   const voz = corrida.corpos.find((corpo) => {
@@ -1346,7 +1357,7 @@ async function truncadoNoTetoDoFixture(nome: string, ctx: ChatContextPayload, pe
   assert((corrida.orcamentos[0] ?? estimate + 1) <= estimate + 1e-9, `${nome} ${corrida.orcamentos[0]} > ${estimate}`)
 }
 
-Deno.test('fixture de 78 KB corta a investigação em max_tokens exatos e repete uma vez', async () => {
+Deno.test('fixture de 78 KB corta a investigação em max_tokens exatos e não repete em 800', async () => {
   await semKillSwitch(async () => {
     const bruto = await Deno.readTextFile(new URL('../chat/fixtures/ctx_rockefeller_golpe64.json', import.meta.url))
     const ctx = JSON.parse(bruto) as ChatContextPayload
@@ -1356,7 +1367,7 @@ Deno.test('fixture de 78 KB corta a investigação em max_tokens exatos e repete
   })
 })
 
-Deno.test('contexto Soros corta a investigação em max_tokens exatos e repete uma vez', async () => {
+Deno.test('contexto Soros corta a investigação em max_tokens exatos e não repete em 800', async () => {
   await semKillSwitch(async () => {
     const bruto = await Deno.readTextFile(new URL('./fixtures_v3_soros_lula.json', import.meta.url))
     const ctx = JSON.parse(bruto) as ChatContextPayload
@@ -1619,11 +1630,12 @@ Deno.test('prazo narrativo é 120s com folga sob 150s; o básico fica em 60s; a 
   eq(ROTEIRO_TIMEOUT_MS, 20_000, 'etapas curtas')
   eq(ROTEIRO_TIMEOUT_INVESTIGADOR_MS, 30_000, 'investigador')
   eq(roteiroTimeoutDaEtapa('investigador'), 30_000, 'etapa investigador')
-  eq(roteiroTimeoutDaEtapa('voz'), 20_000, 'voz')
+  eq(roteiroTimeoutDaEtapa('voz'), 22_000, 'voz')
+  eq(roteiroTimeoutDaEtapa('diretor'), 28_000, 'diretor')
+  eq(roteiroTimeoutDaEtapa('correcao'), 12_000, 'correção')
   eq(roteiroTimeoutDaEtapa('hipoteses'), 20_000, 'hipóteses')
-  eq(roteiroTimeoutDaEtapa('diretor'), 20_000, 'diretor')
-  eq(roteiroTimeoutDaEtapa('correcao'), 20_000, 'correção')
-  const soma = ROTEIRO_TIMEOUT_INVESTIGADOR_MS + ROTEIRO_TIMEOUT_MS * 4
+  const soma = Object.values(ROTEIRO_PRAZO_POR_ETAPA_MS).reduce((a, b) => a + b, 0)
+  assert(soma + ROTEIRO_PRAZO_MIN_REPETICAO_MS <= CHAT_NARRATIVO_TIMEOUT_MS, 'soma das 1ªs tentativas deixa espaço para uma repetição mínima')
   assert(soma < CHAT_NARRATIVO_TIMEOUT_MS, `soma ${soma} passa do prazo global`)
   eq(AVANCADO_NARRATIVO_PRAZO_VOZ_MS, 45_000, 'voz do avançado em 45s')
   eq(prazoDaEtapaAvancado('investigacao'), AVANCADO_NARRATIVO_PRAZO_INVESTIGACAO_MS, 'investigação')
