@@ -50,6 +50,9 @@ import {
 import { createMemoryDb, type MemoryChatDb } from './memory_db.ts'
 import { createFetchOpenRouter, parseOpenRouterBlock } from './openrouter_stream.ts'
 
+// Avançado narrativo é o padrão. Esta suíte cobre o caminho antigo.
+Deno.env.set('CHAT_AVANCADO_NARRATIVO', '0')
+
 const USER = '11111111-1111-4111-8111-111111111111'
 const OTHER = '22222222-2222-4222-8222-222222222222'
 const CLOCK = () => new Date('2026-11-05T15:00:00-03:00')
