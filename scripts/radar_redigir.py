@@ -470,7 +470,7 @@ def problemas_atribuicao(texto: str, insumo: dict[str, Any] | None = None) -> li
                 assinaturas.update(_VALOR_LINHA.findall(str(marco.get('fato') or '')))
         for frase in _sentencas_pt(texto):
             n = _baixo(frase)
-            if _AUSENCIA.match(frase.strip()):
+            if _AUSENCIA.match(frase.strip()) or _cinco_isenta(frase):
                 continue
             cita = _CITA.search(frase) is not None
             linha = any(d in frase for d in datas) or any(a in frase for a in assinaturas)
@@ -838,6 +838,104 @@ def _tem_ligacao(insumo: dict[str, Any]) -> bool:
     return isinstance(ctx, dict) and bool(ctx.get('ligacoes'))
 
 
+_ROTULO_CINCO = re.compile(
+    r'^(?:por que agora|quem ganha|quem perde|alian[cç]as|proximo movimento)\s*:'
+)
+_CINCO_ROTULOS = (
+    ('agora', re.compile(r'por que agora\s*:', re.I)),
+    ('ganha', re.compile(r'quem ganha\s*:', re.I)),
+    ('perde', re.compile(r'quem perde\s*:', re.I)),
+    ('aliancas', re.compile(r'alian[cç]as\s*:', re.I)),
+    ('movimento', re.compile(r'proximo movimento\s*:', re.I)),
+)
+
+
+def _rotulo_cinco(frase: str) -> bool:
+    return _ROTULO_CINCO.match(_baixo(frase).strip()) is not None
+
+
+def _corpo_lacuna(n: str) -> bool:
+    t = re.sub(r'[.!?…]+$', '', n).strip()
+    if t in ('lacuna', 'sem registro no insumo'):
+        return True
+    if re.search(r'[.!?…]', t):
+        return False
+    if re.match(r'^a base nao (?:tem contexto documentado|traz registro) sobre\b', t):
+        return True
+    return re.match(r'^a base nao tem cobertura d', t) is not None
+
+
+def _corpo_leitura(n: str) -> bool:
+    if re.search(r'\bleitura\b', n):
+        return True
+    return re.search(r'\bhipotese\b', n) is not None and (
+        re.search(r'nao comprovad', n) is not None or re.search(r'\ba testar\b', n) is not None
+    )
+
+
+def _cinco_isenta(frase: str) -> bool:
+    n = _baixo(frase).strip()
+    m = re.match(
+        r'^(?:por que agora|quem ganha|quem perde|alian[cç]as|proximo movimento)\s*:\s*(.*)$',
+        n,
+    )
+    if not m:
+        return False
+    return _corpo_lacuna(m.group(1).strip()) or _corpo_leitura(m.group(1).strip())
+
+
+def _marcas_cinco(texto: str) -> list[tuple[str, int, int]]:
+    base = _baixo(texto)
+    marcas: list[tuple[str, int, int]] = []
+    for ident, exp in _CINCO_ROTULOS:
+        for achado in exp.finditer(base):
+            marcas.append((ident, achado.start(), achado.end()))
+    marcas.sort(key=lambda item: (item[1], -item[2]))
+    saida: list[tuple[str, int, int]] = []
+    cursor = -1
+    for marca in marcas:
+        if marca[1] < cursor:
+            continue
+        saida.append(marca)
+        cursor = marca[2]
+    return saida
+
+
+def problemas_cinco(texto: str, nfontes: int) -> list[str]:
+    """Cinco linhas da análise e teto de 450 palavras do item."""
+    saida: list[str] = []
+    if len(re.findall(r'\S+', texto.strip())) > LIMITE_PALAVRAS_MASTER:
+        saida.append('450')
+    marcas = _marcas_cinco(texto)
+    base = _baixo(texto)
+    corpos: dict[str, str] = {}
+    for i, (ident, _ini, fim) in enumerate(marcas):
+        if ident in corpos:
+            continue
+        corte = marcas[i + 1][1] if i + 1 < len(marcas) else len(base)
+        corpos[ident] = base[fim:corte].strip()
+    if any(ident not in corpos for ident, _exp in _CINCO_ROTULOS):
+        saida.append('cinco_ausente')
+    for ident, _exp in _CINCO_ROTULOS:
+        corpo = corpos.get(ident)
+        if corpo is None:
+            continue
+        if _corpo_lacuna(corpo) or _corpo_leitura(corpo):
+            continue
+        cites = [int(n) for n in _CITA.findall(corpo)]
+        if any(1 <= n <= nfontes for n in cites):
+            continue
+        saida.append('cinco_sem_ancora')
+        break
+    return saida
+
+
+def _exige_cinco(insumo: dict[str, Any], texto: str) -> bool:
+    if not insumo.get('brasileiro') or insumo.get('_curto') is True:
+        return False
+    return len(_paragrafos(texto)) >= 2
+
+
 def problemas_enchimento(texto: str, insumo: dict[str, Any]) -> list[str]:
     """Frases de análise que repetem o resumo, descrevem papel óbvio ou não trazem fato novo."""
     if not insumo.get('brasileiro') or _com_contexto(insumo) or insumo.get('prioritario'):
@@ -858,6 +956,8 @@ def problemas_enchimento(texto: str, insumo: dict[str, Any]) -> list[str]:
     ausencias = 0
     tem = _tem_ligacao(insumo)
     for frase in _sentencas_pt(analise):
+        if _rotulo_cinco(frase):
+            continue
         n = _baixo(frase)
         if _AUSENCIA_ANALISE.match(n):
             ausencias += 1
@@ -934,6 +1034,8 @@ def validar_redacao(texto: str, insumo: dict[str, Any]) -> bool:
     if not _partidos_uf_ok(limpo, corpus):
         return False
     if problemas_enchimento(limpo, insumo):
+        return False
+    if _exige_cinco(insumo, limpo) and problemas_cinco(limpo, nfontes):
         return False
     return True
 
@@ -1062,6 +1164,16 @@ def dica_motivos(motivos: list[str]) -> str:
             partes.append('não escreva mando nem controle')
         elif regra == 'R4' and trecho.strip() == '2400':
             partes.append('encurte para até 2200 caracteres sem perder datas, fontes e divergências')
+        elif regra == 'R4' and trecho.strip() == '450':
+            partes.append('o item inteiro fica em até 450 palavras')
+        elif regra == 'R4' and 'cinco_ausente' in baixo:
+            partes.append(
+                'feche a análise com as cinco linhas: Por que agora, Quem ganha, Quem perde, Alianças e Próximo movimento'
+            )
+        elif regra == 'R4' and 'cinco_sem_ancora' in baixo:
+            partes.append(
+                'cada uma das cinco respostas leva [n], o rótulo de hipótese ou leitura, ou a palavra lacuna'
+            )
         elif regra == 'R4' and 'fato' in baixo:
             partes.append('a tese precisa de pelo menos dois fatos concretos do dia')
         elif regra == 'R4' and 'reacao' in baixo:
@@ -1136,6 +1248,16 @@ def prompt_redacao(
         'O campo analise tem 2 a 4 frases. Cada frase traz informação nova: ator com ligação documentada, '
         'número ou data, movimento de posição, dinheiro ou controle, ou a limitação específica. '
         'Não repita o resumo nem troque só a ordem de sujeito e objeto. '
+        'No fim da análise, cinco linhas, nesta ordem, cada uma com o rótulo e dois-pontos: '
+        'Por que agora: Quem ganha: Quem perde: Alianças: Próximo movimento: '
+        'Cada linha é uma só destas: afirmação com [i] de fonte do insumo; '
+        '«A hipótese, não comprovada, é que … [i].» quando a ligação for hipótese; '
+        '«Leitura: … [i].» quando a frase for leitura e a fonte não for hipótese; '
+        'ou a palavra lacuna, sozinha, quando o insumo não diz. '
+        'Não invente quem ganha, quem perde, aliança nem o próximo movimento. '
+        'Não troque por cautela o que a fonte afirma. '
+        'As cinco linhas não substituem as 2 a 4 frases. '
+        'O texto inteiro do item, com essas linhas, não passa de 450 palavras. '
         'O insumo pode trazer relacionadas, notícias do mesmo dia e do mesmo tema. Cite o fato com [i] da fonte. '
         'No item de CSLL, diga quem perde e quanto, só com o que está no insumo ou nas relacionadas: '
         'BTG: Itaú até 4%, Santander 2%, Bradesco 1%; Goldman: até R$ 8,3 bi em 2027, segundo o InfoMoney; '
@@ -1421,6 +1543,8 @@ def _forma_extra_ok(texto: str, insumo: dict[str, Any]) -> bool:
     if insumo.get('_curto') is True:
         return len(_paragrafos(texto)) == 1 and not problemas_enchimento(texto, insumo)
     if len(_paragrafos(texto)) < 2:
+        return False
+    if _exige_cinco(insumo, texto) and problemas_cinco(texto, len(insumo.get('fontes_item') or [])):
         return False
     return not problemas_enchimento(texto, insumo)
 
