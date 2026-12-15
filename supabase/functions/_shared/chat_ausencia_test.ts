@@ -34,8 +34,13 @@ import {
 import { assertBloco, assertFinal } from './contrato_ux3a_test.ts'
 import { createMemoryDb, type MemoryChatDb } from './memory_db.ts'
 
-// Avançado narrativo é o padrão. Esta suíte cobre o caminho antigo.
-Deno.env.set('CHAT_AVANCADO_NARRATIVO', '0')
+
+
+import { comLegado } from './chat_env_fixture.ts'
+
+function testLegado(name: string, fn: () => void | Promise<void>): void {
+  Deno.test(name, () => comLegado(fn))
+}
 
 const USER = '11111111-1111-4111-8111-111111111111'
 const CLOCK = () => new Date('2026-11-19T12:00:00-03:00')
@@ -147,7 +152,7 @@ function fontesNoPrompt(prepared: Extract<Awaited<ReturnType<typeof prepareChat>
   })
 }
 
-Deno.test('1 conclusão de ausência nunca sai como bloco documentado', async () => {
+testLegado('1 conclusão de ausência nunca sai como bloco documentado', async () => {
   const ctx = FIXTURE_SOROS_FINANCEIRO['|soros']
   const entradas = [
     'Lula não está na base do atlas.',
@@ -228,7 +233,7 @@ Deno.test('1 conclusão de ausência nunca sai como bloco documentado', async ()
   assert(blocoLacuna && blocoLacuna.tipo !== 'documentado', 'lacuna do fallback não é documentado')
 })
 
-Deno.test('2a pergunta Soros com o Brasil conserva Fundo Brasil, SOE30–32, SOE48 e SO09/SO10 quando a base tem', async () => {
+testLegado('2a pergunta Soros com o Brasil conserva Fundo Brasil, SOE30–32, SOE48 e SO09/SO10 quando a base tem', async () => {
   for (const pergunta of [PERGUNTA_SOROS_BRASIL, FALE_SOROS_BRASIL]) {
     const { store } = memoryFrom(FIXTURE_R2)
     const prepared = await prepareChat({
@@ -282,7 +287,7 @@ Deno.test('2a pergunta Soros com o Brasil conserva Fundo Brasil, SOE30–32, SOE
   }
 })
 
-Deno.test('2b recorte só financeiro de Soros nunca afirma que não há vínculo ou que circula sem lastro', async () => {
+testLegado('2b recorte só financeiro de Soros nunca afirma que não há vínculo ou que circula sem lastro', async () => {
   assert(fraseInexistencia('Tudo indica que não há vínculo entre George Soros e o Brasil.'), 'detecta não há vínculo')
   assert(fraseInexistencia('A associação entre Soros e o Brasil circula sem lastro.'), 'detecta circula sem lastro')
   assert(fraseInexistencia('Os documentos provam a inexistência de vínculo com o Brasil.'), 'detecta inexistência de vínculo')
@@ -335,7 +340,7 @@ Deno.test('2b recorte só financeiro de Soros nunca afirma que não há vínculo
   assert(textoTodo.includes('Soros Fund Management') || textoTodo.includes('Open Society'), 'preservou o que a base tem sobre Soros')
 })
 
-Deno.test('3 flag web off: nenhum fetch de busca; resposta usa o mais próximo da base sem recusa seca', async () => {
+testLegado('3 flag web off: nenhum fetch de busca; resposta usa o mais próximo da base sem recusa seca', async () => {
   Deno.env.delete('CHAT_WEB_FALLBACK')
   eq(isWebFallbackEnabled(), false, 'padrão desligado')
   eq(isWebFallbackEnabled('0'), false, '0 desligado')
@@ -390,7 +395,7 @@ Deno.test('3 flag web off: nenhum fetch de busca; resposta usa o mais próximo d
   assert(!/n[aã]o\s+h[aá]\s+v[ií]nculo|circula\s+sem\s+lastro/i.test(textoTodo), 'sem veredito de inexistência')
 })
 
-Deno.test('4 flag web on + mock de busca: fontes externas citadas e marcadas; sem promover a documentado da base', async () => {
+testLegado('4 flag web on + mock de busca: fontes externas citadas e marcadas; sem promover a documentado da base', async () => {
   eq(isWebFallbackEnabled('1'), true, '1 ligado')
   eq(isWebFallbackEnabled('true'), true, 'true ligado')
   eq(isWebFallbackEnabled(true), true, 'boolean true ligado')
@@ -485,7 +490,7 @@ Deno.test('4 flag web on + mock de busca: fontes externas citadas e marcadas; se
   eq(final.fontes_detalhe.ext_1.localizador, EXTERNA_NAO_VERIFICADA, 'localizador ext_1 marcado')
 })
 
-Deno.test('5 flag web on + busca falha: degradação segura sem inventar fato nem fonte', async () => {
+testLegado('5 flag web on + busca falha: degradação segura sem inventar fato nem fonte', async () => {
   let tentativasWeb = 0
   const failingWeb: WebSearchClient = {
     async search() {
@@ -535,7 +540,7 @@ Deno.test('5 flag web on + busca falha: degradação segura sem inventar fato ne
   assert(!/n[aã]o\s+h[aá]\s+v[ií]nculo|circula\s+sem\s+lastro/i.test(textoTodo), 'não afirma inexistência na falha')
 })
 
-Deno.test('6 snippets de busca externa passam pelas guardas de prosa pública e acusação', async () => {
+testLegado('6 snippets de busca externa passam pelas guardas de prosa pública e acusação', async () => {
   const mockWeb: WebSearchClient = {
     async search() {
       return [{
@@ -589,7 +594,7 @@ Deno.test('6 snippets de busca externa passam pelas guardas de prosa pública e 
   assert(textoTodo.includes('O que a base não prova:'), 'complemento externo fica na lacuna')
 })
 
-Deno.test('7 cancelamento durante webSearch desfaz reserva sem commit de créditos', async () => {
+testLegado('7 cancelamento durante webSearch desfaz reserva sem commit de créditos', async () => {
   const controller = new AbortController()
   const abortingWeb: WebSearchClient = {
     async search() {
@@ -646,7 +651,7 @@ Deno.test('7 cancelamento durante webSearch desfaz reserva sem commit de crédit
   assert(!events.some((ev) => ev.event === 'final'), 'não deve emitir final após aborto')
 })
 
-Deno.test('8 citação entre aspas com frase interna de inexistência sai intacta', () => {
+testLegado('8 citação entre aspas com frase interna de inexistência sai intacta', () => {
   const ctx = FIXTURE_SOROS_FINANCEIRO['|soros']
   const entrada = 'O relatório registra: "A atuação foi revisada. Não existe relação entre os temas." O grupo publicou o relatório.'
   const { answer } = sanitizeAnswer({
@@ -663,14 +668,14 @@ Deno.test('8 citação entre aspas com frase interna de inexistência sai intact
   eq(answer.blocos[0].texto, entrada, 'citação entre aspas sai intacta sem quebrar frases internas')
 })
 
-Deno.test('9 plurais em -ão/-ões são detectados por fraseInexistencia', () => {
+testLegado('9 plurais em -ão/-ões são detectados por fraseInexistencia', () => {
   assert(fraseInexistencia('Não existem relações entre George Soros e o Brasil.'), 'detecta Não existem relações')
   assert(fraseInexistencia('Inexistem ligações comprovadas com o país.'), 'detecta Inexistem ligações')
   assert(fraseInexistencia('Não possui conexões ou operações registradas.'), 'detecta conexões/operações')
   assert(fraseInexistencia('Ausência total de atuações no país.'), 'detecta atuações')
 })
 
-Deno.test('10 frases reais do v21 ao vivo são removidas e preservam o mais próximo da base sem bloco enlatado', async () => {
+testLegado('10 frases reais do v21 ao vivo são removidas e preservam o mais próximo da base sem bloco enlatado', async () => {
   const respostaRealV21 = JSON.stringify({
     blocos: [
       {
@@ -729,7 +734,7 @@ Deno.test('10 frases reais do v21 ao vivo são removidas e preservam o mais pró
   // Quantum Fund e Nils Taube não têm aresta direta e a frase não nomeia George Soros. A v3 tira o par.
 })
 
-Deno.test('11 pergunta estrutural não monta relação entre aliases (George Soros e Soros) mas preserva entidades distintas', async () => {
+testLegado('11 pergunta estrutural não monta relação entre aliases (George Soros e Soros) mas preserva entidades distintas', async () => {
   // 1) Recorte financeiro (ctx_soros_selecao) com a prosa ruim do v21 do teste 10:
   const respostaRealV21 = JSON.stringify({
     blocos: [
@@ -850,7 +855,7 @@ Deno.test('11 pergunta estrutural não monta relação entre aliases (George Sor
   )
 })
 
-Deno.test('12 regressão Soros com recorte Brasil: documenta Fundo Brasil/OSF sem recusa seca nem desmentido', async () => {
+testLegado('12 regressão Soros com recorte Brasil: documenta Fundo Brasil/OSF sem recusa seca nem desmentido', async () => {
   // Caso A: modelo documenta Fundo Brasil / OSF e aponta lacuna pontual em bloco hipotese.
   const respostaComLacunaPontual = JSON.stringify({
     blocos: [
@@ -927,7 +932,7 @@ Deno.test('12 regressão Soros com recorte Brasil: documenta Fundo Brasil/OSF se
   }
 })
 
-Deno.test('13 pergunta fora da base (Odebrecht–Rockefeller): usa o mais próximo da base e integra Tavily com degradação segura', async () => {
+testLegado('13 pergunta fora da base (Odebrecht–Rockefeller): usa o mais próximo da base e integra Tavily com degradação segura', async () => {
   const PERGUNTA_Q14 = 'Qual a relação da família Odebrecht com a Fundação Rockefeller?'
   const mapaHotfix: Record<string, ChatContextPayload> = {}
   for (const [k, v] of Object.entries(FIXTURE_HOTFIX1)) {
@@ -1047,7 +1052,7 @@ Deno.test('13 pergunta fora da base (Odebrecht–Rockefeller): usa o mais próxi
   assert(!/base ainda n[aã]o cobre/i.test(textoFalha), `Q14 falha Tavily sem recusa seca: ${textoFalha}`)
 })
 
-Deno.test('14 Tavily + flag: formato oficial POST, default OFF, degradação sem chave/erro/zero hits e aborto', async () => {
+testLegado('14 Tavily + flag: formato oficial POST, default OFF, degradação sem chave/erro/zero hits e aborto', async () => {
   // 1) Default da flag é OFF.
   Deno.env.delete('CHAT_WEB_FALLBACK')
   eq(isWebFallbackEnabled(Deno.env.get('CHAT_WEB_FALLBACK')), false, 'flag ausente é OFF')
@@ -1246,7 +1251,7 @@ Deno.test('14 Tavily + flag: formato oficial POST, default OFF, degradação sem
   assert(!resAbort.events.some((ev) => ev.event === 'final'), 'sem final após aborto')
 })
 
-Deno.test('15 regressão P2 (Q14 Odebrecht–Rockefeller): resposta só de ausência com base:[] não vira fora_da_base e aciona resumo/Tavily', async () => {
+testLegado('15 regressão P2 (Q14 Odebrecht–Rockefeller): resposta só de ausência com base:[] não vira fora_da_base e aciona resumo/Tavily', async () => {
   const PERGUNTA_Q14 = 'Qual a relação da família Odebrecht com a Fundação Rockefeller?'
   const mapaHotfix: Record<string, ChatContextPayload> = {}
   for (const [k, v] of Object.entries(FIXTURE_HOTFIX1)) {
@@ -1372,7 +1377,7 @@ Deno.test('15 regressão P2 (Q14 Odebrecht–Rockefeller): resposta só de ausê
 })
 
 
-Deno.test('storytelling saudações não são nomes nem ausentes, com ou sem pontuação', () => {
+testLegado('storytelling saudações não são nomes nem ausentes, com ou sem pontuação', () => {
   const pergunta = 'qual a relação de Soros com o Brasil, a Open Society e o Fundo Brasil?'
   const esperado = nomesProprios(pergunta)
   for (const saudacao of ['Olá', 'Ola', 'ola', 'Oi', 'Bom dia', 'Boa tarde', 'Boa noite', 'Hello', 'Hi', 'Good morning']) {
@@ -1384,7 +1389,7 @@ Deno.test('storytelling saudações não são nomes nem ausentes, com ou sem pon
   eq(JSON.stringify(sanitizarAusentes(['Olá', 'Ola', 'Oi', 'Bom dia', 'Lula'])), '["Lula"]', 'não consome os três lugares nem remove nome real')
 })
 
-Deno.test('storytelling concordância local cobre ANTES e preserva URL e substantivos alheios', () => {
+testLegado('storytelling concordância local cobre ANTES e preserva URL e substantivos alheios', () => {
   const casos = [
     ['condições do doação', 'condições da doação'],
     ['pelos doações', 'pelas doações'],
@@ -1403,7 +1408,7 @@ Deno.test('storytelling concordância local cobre ANTES e preserva URL e substan
   eq(answer.blocos[0].texto, 'As condições da doação constam pelas doações registradas.', 'correção integrada ao saneamento')
 })
 
-Deno.test('storytelling prompt ensina forma e citações públicas sem importar fatos do guia', () => {
+testLegado('storytelling prompt ensina forma e citações públicas sem importar fatos do guia', () => {
   const prompt = buildSystemPrompt('basico', vazio())
   assert(prompt.includes('Corpo de 450 a 800 palavras'), 'faixa do Básico')
   eq(CHAT_MAX_WORDS.basico, 850, 'teto duro')
@@ -1419,7 +1424,7 @@ Deno.test('storytelling prompt ensina forma e citações públicas sem importar 
   assert(dados.fontes.some((f) => /^\[\d+\]$/.test(f.id) && f.citacao === '[SO10]'), 'fonte mantém apelido estrutural e expõe citação pública')
 })
 
-Deno.test('storytelling Soros com e sem saudação entrega narrativa e lacuna sem pergunta nem web', async () => {
+testLegado('storytelling Soros com e sem saudação entrega narrativa e lacuna sem pergunta nem web', async () => {
   const pergunta = 'qual a relação de Soros com o Brasil, a Open Society e o Fundo Brasil?'
   const paragrafos = [
     'A rede de George Soros [SO05] pagou ao Fundo Brasil de Direitos Humanos uma doação de US$ 228.000 [SO28], por meio da Foundation to Promote Open Society, em 2021 [SO28].',
@@ -1479,7 +1484,7 @@ Deno.test('storytelling Soros com e sem saudação entrega narrativa e lacuna se
   }
 })
 
-Deno.test('storytelling saneamento remove ausência inventada de saudação e mantém nome real', () => {
+testLegado('storytelling saneamento remove ausência inventada de saudação e mantém nome real', () => {
   const ctx = FIXTURE_R2['|soros']
   for (const saudacao of ['Olá', 'Ola', 'Oi', 'Bom dia', 'Hello']) {
     const { answer } = sanitizeAnswer({ blocos: [{ tipo: 'documentado', texto: `${saudacao} não está na base do atlas. George Soros fundou a Open Society [SO05].`, entidades: ['george_soros'], relacoes: ['SOE01'], fontes: ['SO05'] }] }, ctx)
@@ -1487,7 +1492,7 @@ Deno.test('storytelling saneamento remove ausência inventada de saudação e ma
   }
 })
 
-Deno.test('storytelling corte em bloco único preserva abertura e fechamento com parágrafos internos', () => {
+testLegado('storytelling corte em bloco único preserva abertura e fechamento com parágrafos internos', () => {
   const abertura = 'George Soros fundou a Open Society [SO05].'
   const fechamento = 'A atuação institucional segue registrada nos documentos [SO05].'
   const texto = [abertura, ...Array.from({ length: 5 }, () => 'O registro descreve o financiamento institucional. '.repeat(40).trim()), fechamento].join('\n\n')
@@ -1498,7 +1503,7 @@ Deno.test('storytelling corte em bloco único preserva abertura e fechamento com
 })
 
 
-Deno.test('storytelling citações públicas SO BP e PR sobrevivem sem liberar ids internos ou acusação', () => {
+testLegado('storytelling citações públicas SO BP e PR sobrevivem sem liberar ids internos ou acusação', () => {
   const ctx: ChatContextPayload = {
     raizes: [{ id: 'soros', nome: 'Soros' }], entidades: [{ id: 'soros', nome: 'Soros' }],
     relacoes: [{ id: 'SOE01', origem: 'soros', destino: 'soros', afirmacao: 'O registro identifica o fundador.', fontes: ['SO05'] }],
@@ -1516,7 +1521,7 @@ Deno.test('storytelling citações públicas SO BP e PR sobrevivem sem liberar i
   eq(doc.fontes.length, 6, 'narrativa não perde fontes depois da quinta')
 })
 
-Deno.test('storytelling complemento externo e lacunas compartilham inferência sem pergunta anexada', async () => {
+testLegado('storytelling complemento externo e lacunas compartilham inferência sem pergunta anexada', async () => {
   const { store } = memoryFrom(FIXTURE_SOROS_FINANCEIRO)
   const { events } = await runChat({
     userId: USER, body: { mensagem: 'Qual a relação de Soros e Lula?', contexto: { entidades: [] }, modelo: 'basico' },
@@ -1539,7 +1544,7 @@ Deno.test('storytelling complemento externo e lacunas compartilham inferência s
   assert(final.fontes.includes('ext_1'), 'fonte externa citada pela URL')
 })
 
-Deno.test('storytelling teto impossível preserva frases e devolve créditos sem publicar texto longo', async () => {
+testLegado('storytelling teto impossível preserva frases e devolve créditos sem publicar texto longo', async () => {
   const { store } = memoryFrom(FIXTURE_SOROS_FINANCEIRO)
   const { events } = await runChat({
     userId: USER, body: { mensagem: 'Quem é Soros?', contexto: { entidades: [] }, modelo: 'basico' },
@@ -1555,7 +1560,7 @@ Deno.test('storytelling teto impossível preserva frases e devolve créditos sem
 })
 
 
-Deno.test('storytelling pergunta estrutural normaliza quebras nos nomes para uma linha', () => {
+testLegado('storytelling pergunta estrutural normaliza quebras nos nomes para uma linha', () => {
   const ctx: ChatContextPayload = {
     raizes: [{ id: 'rede', nome: 'Instituição\nAlfa' }],
     entidades: [{ id: 'rede', nome: 'Instituição\nAlfa' }, { id: 'fundo', nome: 'Fundo\r\nBeta' }],
@@ -1592,7 +1597,7 @@ async function streamRevisao(blocos: unknown[], modelo: 'basico' | 'avancado' = 
 }
 
 for (const modelo of ['basico', 'avancado'] as const) {
-  Deno.test(`revisao P1 ${modelo}: título e conclusões de ausência não cobram sem fato`, async () => {
+  testLegado(`revisao P1 ${modelo}: título e conclusões de ausência não cobram sem fato`, async () => {
     for (const texto of [
       'A documentação é parcial.',
       ...['', '.', ':', '!', '?', ';', ' —', ' -'].map((pontuacao) => `O que não está provado${pontuacao}`),
@@ -1619,7 +1624,7 @@ for (const modelo of ['basico', 'avancado'] as const) {
   })
 }
 
-Deno.test('revisao P2 teto: consolida antes de cortar e preserva ressalva sobre dólar e reais', async () => {
+testLegado('revisao P2 teto: consolida antes de cortar e preserva ressalva sobre dólar e reais', async () => {
   const abertura = 'George Soros fundou a Open Society [SO05].'
   const ressalva = 'Não há registro na base de que o grant em dólar e as receitas em reais sejam o mesmo fluxo financeiro.'
   const ressalvaFinal = ressalva.replace('o grant', 'a doação') // vocabulário e concordância já existentes
@@ -1638,7 +1643,7 @@ Deno.test('revisao P2 teto: consolida antes de cortar e preserva ressalva sobre 
   eq(store.snapshot(USER, CLOCK()).commitCalls, 1, 'resposta válida cobra uma vez')
 })
 
-Deno.test('revisao P2 corte: protege parágrafo de ausência, bloco misto e toda a inferência', () => {
+testLegado('revisao P2 corte: protege parágrafo de ausência, bloco misto e toda a inferência', () => {
   const abertura = 'George Soros fundou a Open Society [SO05].'
   const ressalva = 'Não há registro na base de que o grant em dólar e as receitas em reais sejam o mesmo fluxo financeiro.'
   const fechamento = 'A atuação institucional segue registrada nos documentos [SO05].'
@@ -1655,7 +1660,7 @@ Deno.test('revisao P2 corte: protege parágrafo de ausência, bloco misto e toda
   }
 })
 
-Deno.test('revisao P2 ANTES: lacuna não obtida vai para inferência sem remover fato ou qualificação contábil', async () => {
+testLegado('revisao P2 ANTES: lacuna não obtida vai para inferência sem remover fato ou qualificação contábil', async () => {
   const fato = 'George Soros fundou a Open Society [SO05].'
   const qualificacao = 'Os valores são por competência, não comprovante de transferência em caixa.'
   const lacunas = [
@@ -1685,7 +1690,7 @@ Deno.test('revisao P2 ANTES: lacuna não obtida vai para inferência sem remover
 })
 
 for (const modelo of ['basico', 'avancado'] as const) {
-  Deno.test(`storytelling v2 P1 ${modelo}: lacuna com [SO05] não cobra com retry padrão`, async () => {
+  testLegado(`storytelling v2 P1 ${modelo}: lacuna com [SO05] não cobra com retry padrão`, async () => {
     for (const texto of ['A documentação é parcial [SO05].', 'O que não está provado\n\nA documentação é parcial [SO05].']) {
       // O primeiro caso é exatamente o payload da regressão, sem fato ao lado.
       for (const tipo of ['inferencia', 'documentado'] as const) {
@@ -1708,7 +1713,7 @@ for (const modelo of ['basico', 'avancado'] as const) {
   })
 }
 
-Deno.test('storytelling v2 P1: marcadores SO BP PR e equivalentes não mudam ausência', () => {
+testLegado('storytelling v2 P1: marcadores SO BP PR e equivalentes não mudam ausência', () => {
   for (const id of ['SO05', 'BP02', 'PR1-NF22', 'AP_F12', 'B01']) {
     assert(ehConclusaoDeAusencia(`A documentação é parcial [${id}].`), `lacuna com ${id}`)
     assert(ehConclusaoDeAusencia(`O que não está provado [${id}]\n\nA documentação é parcial [${id}].`), `título e lacuna com ${id}`)
@@ -1726,7 +1731,7 @@ const FIXTURE_CITACOES_ESTRATEGIA: ChatContextPayload = {
 }
 
 for (const modelo of ['basico', 'avancado'] as const) {
-  Deno.test(`correcao v2 P1-A ${modelo}: título na mesma linha não cobra com retry padrão`, async () => {
+  testLegado(`correcao v2 P1-A ${modelo}: título na mesma linha não cobra com retry padrão`, async () => {
     for (const separador of [': ', ' — ', ' - ', '']) {
       for (const marcador of ['', ' [SO05]']) {
         const texto = `O que não está provado${separador}A documentação é parcial${marcador}.`
@@ -1752,7 +1757,7 @@ for (const modelo of ['basico', 'avancado'] as const) {
     }
   })
 
-  Deno.test(`correcao v2 P1-A ${modelo}: fato verdadeiro com menção ao título continua cobrável`, async () => {
+  testLegado(`correcao v2 P1-A ${modelo}: fato verdadeiro com menção ao título continua cobrável`, async () => {
     const fato = 'George Soros fundou a Open Society, cujo registro institucional menciona o título O que não está provado entre os documentos da organização [SO05].'
     assert(!ehConclusaoDeAusencia(fato), 'título no meio do fato não transforma o fato em lacuna')
     for (const lacuna of ['', ' O que não está provado — A documentação é parcial [SO05].']) {
@@ -1792,7 +1797,7 @@ async function streamCitacoesRevisao(blocos: unknown[], modelo: 'basico' | 'avan
 }
 
 for (const modelo of ['basico', 'avancado'] as const) {
-  Deno.test(`correcao v2 P1-B ${modelo}: grupo consecutivo usa o mesmo fato e deduplica SO09`, async () => {
+  testLegado(`correcao v2 P1-B ${modelo}: grupo consecutivo usa o mesmo fato e deduplica SO09`, async () => {
     for (const grupo of ['[SO09][SO30]', '[SO09] [SO30]', '[SO30][SO09]', '[SO30]']) {
       const final = await streamCitacoesRevisao([
         docEstrategia(`A Open Society anunciou a estratégia latino-americana em 20/08/2025 ${grupo}.`, ['SO09', 'SO30']),
@@ -1804,7 +1809,7 @@ for (const modelo of ['basico', 'avancado'] as const) {
     }
   })
 
-  Deno.test(`correcao v2 P2 ${modelo}: substitui SO30 em todos os metadados da estratégia isolada`, async () => {
+  testLegado(`correcao v2 P2 ${modelo}: substitui SO30 em todos os metadados da estratégia isolada`, async () => {
     const bloco = docEstrategia('A Open Society anunciou a estratégia latino-americana em 20/08/2025 [SO30].')
     const sane = sanitizeAnswer({ blocos: [{ ...bloco }], fontes: ['SO30'] }, FIXTURE_CITACOES_ESTRATEGIA).answer
     const final = await streamCitacoesRevisao([bloco], modelo)
@@ -1818,7 +1823,7 @@ for (const modelo of ['basico', 'avancado'] as const) {
     }
   })
 
-  Deno.test(`correcao v2 P2 ${modelo}: SO30 permanece só quando outro fato ainda a cita`, async () => {
+  testLegado(`correcao v2 P2 ${modelo}: SO30 permanece só quando outro fato ainda a cita`, async () => {
     const estrategia = 'A Open Society anunciou a estratégia latino-americana em 20/08/2025 [SO09][SO30].'
     const cidades = 'A Open Society financiou Nossas Cidades [SO30].'
     const ctxCidades: ChatContextPayload = {
@@ -1847,7 +1852,7 @@ for (const modelo of ['basico', 'avancado'] as const) {
   })
 }
 
-Deno.test('correcao v2 P1-B: âncoras ambíguas não forçam troca de fonte', async () => {
+testLegado('correcao v2 P1-B: âncoras ambíguas não forçam troca de fonte', async () => {
   const ctx: ChatContextPayload = {
     ...FIXTURE_CITACOES_ESTRATEGIA,
     fontes: [
@@ -1866,7 +1871,7 @@ Deno.test('correcao v2 P1-B: âncoras ambíguas não forçam troca de fonte', as
   }
 })
 
-Deno.test('storytelling v2 citação: estratégia de 20/08/2025 troca SO30 por SO09 do recorte', async () => {
+testLegado('storytelling v2 citação: estratégia de 20/08/2025 troca SO30 por SO09 do recorte', async () => {
   const ctx = FIXTURE_CITACOES_ESTRATEGIA
   for (const fato of [
     'A Open Society anunciou a estratégia latino-americana em 20/08/2025 [SO30].',
@@ -1893,7 +1898,7 @@ Deno.test('storytelling v2 citação: estratégia de 20/08/2025 troca SO30 por S
   assert(sanitizeAnswer({ blocos: [doc('A Open Society financiou Nossas Cidades [SO30].')] }, ctx).answer.blocos[0].texto.includes('[SO30]'), 'SO30 fica no assunto correto')
 })
 
-Deno.test('storytelling v2 contrato: sem Que documento detalharia ou em_aberto após fecho e lacunas', async () => {
+testLegado('storytelling v2 contrato: sem Que documento detalharia ou em_aberto após fecho e lacunas', async () => {
   for (const modelo of ['basico', 'avancado'] as const) {
     for (const comLacuna of [false, true]) {
       const { store } = memoryFrom(FIXTURE_SOROS_FINANCEIRO)
@@ -1918,7 +1923,7 @@ Deno.test('storytelling v2 contrato: sem Que documento detalharia ou em_aberto a
   }
 })
 
-Deno.test('storytelling v2 prompt: cinco peças, 180–300 e nenhuma conciliação ou verba regional inventada', () => {
+testLegado('storytelling v2 prompt: cinco peças, 180–300 e nenhuma conciliação ou verba regional inventada', () => {
   for (const modelo of ['basico', 'avancado'] as const) {
     const prompt = buildSystemPrompt(modelo, vazio())
     eq(CHAT_MAX_WORDS[modelo], modelo === 'basico' ? 850 : 1000, 'teto do corpo')
@@ -1939,7 +1944,7 @@ Deno.test('storytelling v2 prompt: cinco peças, 180–300 e nenhuma conciliaç�
   }
 })
 
-Deno.test('storytelling v2 teto: corpo de 300 palavras com lacunas à parte preserva gancho e fecho', () => {
+testLegado('storytelling v2 teto: corpo de 300 palavras com lacunas à parte preserva gancho e fecho', () => {
   const abertura = 'A rede pagou o projeto. O fundo recebeu os recursos em 2021 [SO05].'
   const fecho = 'O fundo ganhou posição no Brasil [SO05].'
   const miolo = Array.from({ length: 500 }, (_, i) => `registro${i}`).join(' ') + '.'
