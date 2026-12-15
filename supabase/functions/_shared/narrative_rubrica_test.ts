@@ -323,3 +323,95 @@ Deno.test('texto vazio não passa e não quebra', () => {
   assert(nota.aprovado === false, String(nota.nota))
   assert(nota.nota < NOTA_MINIMA_RUBRICA, String(nota.nota))
 })
+
+Deno.test('amostras imperfeitas escritas à mão ordenam bom, leve e grave', () => {
+  const fatoSemAncora = [
+    'Quem senta no centro do tabuleiro é André Esteves.',
+    'O perfil institucional do BTG identifica André Esteves como chairman e acionista controlador [1].',
+    'André Esteves fechou um acordo secreto com o Planalto em março.',
+    'HIPÓTESE: esse assento empurra a disputa pelo comando do tabuleiro [1].',
+    'Você vê o tabuleiro?',
+    'Curta, siga e encaminhe.',
+  ].join(' ')
+  const hipoteseSolta = [
+    'Quem senta no centro do tabuleiro é André Esteves.',
+    'O perfil institucional do BTG identifica André Esteves como chairman e acionista controlador [1].',
+    'É muito provável que o assento empurre a sucessão do comando.',
+    'Você vê o tabuleiro?',
+    'Curta, siga e encaminhe.',
+  ].join(' ')
+  const semHipotese = [
+    'Quem senta no centro do tabuleiro é André Esteves.',
+    'O perfil institucional do BTG identifica André Esteves como chairman e acionista controlador [1].',
+    'Você vê o tabuleiro?',
+    'Curta, siga e encaminhe.',
+  ].join(' ')
+  const contextoPf: ContextoRubrica = {
+    ...contexto,
+    relacoes: [{
+      ...contexto.relacoes![0],
+      afirmacao: 'O perfil institucional do BTG identifica André Esteves como chairman e registra lavagem no cargo.',
+    }],
+  }
+  const atribuicaoIncompleta = [
+    'Quem senta no centro do tabuleiro é André Esteves.',
+    'O perfil institucional do BTG identifica André Esteves como chairman e acionista controlador [1].',
+    'A PF apura lavagem no cargo de André Esteves [1].',
+    'HIPÓTESE: esse assento empurra a disputa pelo comando do tabuleiro [1].',
+    'Você vê o tabuleiro?',
+    'Curta, siga e encaminhe.',
+  ].join(' ')
+  const contextoFora: ContextoRubrica = {
+    raizes: [
+      { id: 'george_soros', nome: 'George Soros', tipo: 'pessoa', cluster: 'soros', nota: 'Fundador de Soros Fund Management e da rede Open Society.' },
+      { id: 'andre_esteves', nome: 'André Esteves', tipo: 'pessoa', cluster: 'brasil_2026', nota: 'Chairman do BTG Pactual.' },
+      { id: 'btg_pactual', nome: 'BTG Pactual', tipo: 'empresa', cluster: 'brasil_2026' },
+    ],
+    entidades: [],
+    relacoes: [{
+      id: 'BR26_B01',
+      origem: 'andre_esteves',
+      destino: 'btg_pactual',
+      tipo: 'controle_e_cargo_declarado',
+      afirmacao: 'O perfil institucional do BTG identifica André Esteves como chairman e acionista controlador.',
+      periodo: '2026',
+      estado: 'retrato_documental',
+      fontes: ['BP10'],
+    }],
+    fontes: [{ id: 'BP10', titulo: 'Perfil institucional' }],
+  }
+  const aberturaEstrangeira = [
+    'George Soros, a rede e o dinheiro de fora.',
+    'O perfil institucional do BTG identifica André Esteves como chairman e acionista controlador [1].',
+    'HIPÓTESE: esse assento empurra a disputa pelo comando do tabuleiro [1].',
+    'Você vê o tabuleiro?',
+    'Curta, siga e encaminhe.',
+  ].join(' ')
+
+  const boaNota = avaliarRubrica({ texto: boa(), contexto, apelidos })
+  const leveAtribuicao = avaliarRubrica({ texto: atribuicaoIncompleta, contexto: contextoPf, apelidos })
+  const leveSemHipotese = avaliarRubrica({ texto: semHipotese, contexto, apelidos })
+  const graveFora = avaliarRubrica({ texto: aberturaEstrangeira, contexto: contextoFora, apelidos })
+  const graveRotulo = avaliarRubrica({ texto: hipoteseSolta, contexto, apelidos })
+  const graveAncora = avaliarRubrica({ texto: fatoSemAncora, contexto, apelidos })
+  const detalhe = (item: ReturnType<typeof avaliarRubrica>) => JSON.stringify(item.criterios)
+  assert(boaNota.nota === 100, detalhe(boaNota))
+  assert(leveAtribuicao.nota === 92, detalhe(leveAtribuicao))
+  assert(leveSemHipotese.nota === 90, detalhe(leveSemHipotese))
+  assert(graveFora.nota === 84, detalhe(graveFora))
+  assert(graveRotulo.nota === 80, detalhe(graveRotulo))
+  assert(graveAncora.nota === 76, detalhe(graveAncora))
+  assert(boaNota.nota > leveAtribuicao.nota, 'bom acima da atribuição incompleta')
+  assert(leveAtribuicao.nota > leveSemHipotese.nota, 'atribuição acima do texto sem hipótese')
+  assert(leveSemHipotese.nota > graveFora.nota, 'leve acima da abertura estrangeira')
+  assert(graveFora.nota > graveRotulo.nota, 'abertura acima da hipótese solta')
+  assert(graveRotulo.nota > graveAncora.nota, 'hipótese solta acima do fato sem âncora')
+  assert(leveAtribuicao.nota >= NOTA_MINIMA_RUBRICA && leveSemHipotese.nota >= NOTA_MINIMA_RUBRICA, 'leve ainda passa')
+  assert(graveFora.nota < NOTA_MINIMA_RUBRICA && graveRotulo.nota < NOTA_MINIMA_RUBRICA && graveAncora.nota < NOTA_MINIMA_RUBRICA, 'grave cai do piso')
+  assert(leveAtribuicao.criterios.find((item) => item.id === 'atribuicao')?.pontos === 0, 'atribuição zerada')
+  assert(leveSemHipotese.criterios.find((item) => item.id === 'hipoteses_rotuladas')?.pontos === 10, 'metade sem hipótese')
+  assert(graveFora.criterios.find((item) => item.id === 'brasil_primeiro')?.pontos === 0, 'brasil zerado')
+  assert(graveRotulo.criterios.find((item) => item.id === 'hipoteses_rotuladas')?.pontos === 0, 'rótulo zerado')
+  assert(graveAncora.criterios.find((item) => item.id === 'ancoras')?.pontos === 0, 'âncora zerada')
+  assert(graveAncora.gate === 'ok' && graveFora.gate === 'ok' && graveRotulo.gate === 'ok', 'grave sem gate de integridade')
+})
