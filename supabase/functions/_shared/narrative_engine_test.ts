@@ -1,6 +1,8 @@
 import {
   CHAT_CONTEXT_BUDGET,
   CHAT_CREDITS,
+  CHAT_MODEL_PRICE_USD_PER_TOKEN,
+  CHAT_OUTPUT_USD_PER_TOKEN,
   MODEL_SLUGS,
   ROTEIRO_TETO_USD,
   apelidarRecorte,
@@ -1354,6 +1356,161 @@ Deno.test('roteiro aborta o stream ao atingir o teto e não debita sem entrega',
   assert(commit === 0, 'não debita crédito sem entrega')
   assert(releaseCredito === 1, 'devolve a reserva de crédito')
   assert(!eventos.some((evento) => evento.event === 'delta'), 'não publica')
+})
+
+function preparedNoTeto(mensagem: string) {
+  const base = preparedDe(mensagem)
+  return {
+    ...base,
+    estimate: ROTEIRO_TETO_USD,
+    meta: { ...base.meta, custo_estimado: ROTEIRO_TETO_USD },
+  }
+}
+
+Deno.test('teto do roteiro aborta o fetch, não devolve JSON válido e não abre a etapa seguinte', async () => {
+  const eventos: ChatSseEvent[] = []
+  let commit = 0
+  let releaseCredito = 0
+  const orcamentos: number[] = []
+  const logs: Array<{ status?: string; custo_usd?: number | null }> = []
+  let chamadas = 0
+  let abortou = false
+  const linhas = await espiarErroRoteiro(async () => {
+    await streamPrepared({
+      prepared: preparedNoTeto('Quem segura o cargo?'),
+      db: {
+        async commitCredits() { commit += 1; return { gratis_restantes: 3, pago: 4 } },
+        async commitBudget(_pedido: string, actual: number) { orcamentos.push(actual) },
+        async releaseReserve() { releaseCredito += 1; return null },
+        async releaseBudget() {},
+        async releasePaidLease() {},
+        async insertLog(row: { status?: string; custo_usd?: number | null }) { logs.push(row) },
+      } as unknown as ChatDb,
+      signal: new AbortController().signal,
+      emit: (evento) => { eventos.push(evento) },
+      openrouter: {
+        async *stream(input: { body: Record<string, unknown>; signal: AbortSignal }) {
+          chamadas += 1
+          const mensagens = input.body.messages as LlmMensagem[]
+          const etapa = mensagens[0].content.split('\n')[0]
+          try {
+            yield {
+              delta: jsonDaEtapa(etapa),
+              usage: { cost: 0.2, prompt_tokens: 20, completion_tokens: 20, total_tokens: 40 },
+            }
+            yield { delta: 'nao-deveria', usage: { cost: 0.3 } }
+          } finally {
+            abortou = input.signal.aborted
+          }
+        },
+      },
+    })
+  })
+  assert(chamadas === 1, `abriu outra etapa: ${chamadas}`)
+  assert(abortou, 'o AbortController da chamada não foi abortado')
+  assert(commit === 0, 'estouro não debita crédito')
+  assert(releaseCredito === 1, 'devolve crédito')
+  assert(orcamentos.length === 1 && Math.abs((orcamentos[0] ?? 0) - ROTEIRO_TETO_USD) < 1e-9, JSON.stringify(orcamentos))
+  assert(!eventos.some((evento) => evento.event === 'delta' || evento.event === 'final'), 'não publica o parcial')
+  const erro = eventos.find((evento) => evento.event === 'error')
+  assert(erro?.event === 'error' && erro.data.code === 'modelo_indisponivel', JSON.stringify(erro))
+  const falha = falhasNarrativasRoteiro(linhas)[0]
+  assert(falha?.motivo === 'orcamento', JSON.stringify(falha))
+  assert(falha?.caminho === 'roteiro', falha?.caminho ?? '')
+  assert(falha?.custo_conhecido === orcamentos[0], String(falha?.custo_conhecido))
+  assert(logs[0]?.status === 'modelo_indisponivel', logs[0]?.status ?? '')
+  assert(logs[0]?.custo_usd === orcamentos[0], String(logs[0]?.custo_usd))
+})
+
+Deno.test('roteiro não abre outro POST quando o gasto já está no teto', async () => {
+  let chamadas = 0
+  const etapas: string[] = []
+  let commit = 0
+  const orcamentos: number[] = []
+  const linhas = await espiarErroRoteiro(async () => {
+    await streamPrepared({
+      prepared: preparedNoTeto('Quem segura o cargo?'),
+      db: {
+        async commitCredits() { commit += 1; return { gratis_restantes: 3, pago: 4 } },
+        async commitBudget(_pedido: string, actual: number) { orcamentos.push(actual) },
+        async releaseReserve() { return null },
+        async releaseBudget() {},
+        async releasePaidLease() {},
+        async insertLog() {},
+      } as unknown as ChatDb,
+      signal: new AbortController().signal,
+      emit: () => {},
+      openrouter: {
+        async *stream(input: { body: Record<string, unknown>; signal: AbortSignal }) {
+          chamadas += 1
+          const mensagens = input.body.messages as LlmMensagem[]
+          etapas.push(mensagens[0].content.split('\n')[0])
+          yield {
+            delta: jsonDaEtapa(etapas[etapas.length - 1]),
+            usage: { cost: ROTEIRO_TETO_USD, prompt_tokens: 4, completion_tokens: 4, total_tokens: 8 },
+          }
+          assert(input.signal.aborted === false, 'no teto exato a chamada que coube não é abortada')
+        },
+      },
+    })
+  })
+  assert(chamadas === 1, `POST seguinte: ${chamadas} ${etapas.join(',')}`)
+  assert(etapas[0] === 'ETAPA: investigador', etapas.join(','))
+  assert(commit === 0, 'sem entrega não debita')
+  assert(Math.abs((orcamentos[0] ?? 0) - ROTEIRO_TETO_USD) < 1e-9, JSON.stringify(orcamentos))
+  const falha = falhasNarrativasRoteiro(linhas)[0]
+  assert(falha?.motivo === 'orcamento', JSON.stringify(falha))
+})
+
+Deno.test('sem usage.cost o prompt entra na conta e o teto aborta o stream', async () => {
+  let chamadas = 0
+  let abortou = false
+  let commit = 0
+  const orcamentos: number[] = []
+  const eventos: ChatSseEvent[] = []
+  const linhas = await espiarErroRoteiro(async () => {
+    await streamPrepared({
+      prepared: preparedNoTeto('Quem segura o cargo?'),
+      db: {
+        async commitCredits() { commit += 1; return { gratis_restantes: 3, pago: 4 } },
+        async commitBudget(_pedido: string, actual: number) { orcamentos.push(actual) },
+        async releaseReserve() { return null },
+        async releaseBudget() {},
+        async releasePaidLease() {},
+        async insertLog() {},
+      } as unknown as ChatDb,
+      signal: new AbortController().signal,
+      emit: (evento) => { eventos.push(evento) },
+      openrouter: {
+        async *stream(input: { body: Record<string, unknown>; signal: AbortSignal }) {
+          chamadas += 1
+          const mensagens = input.body.messages as Array<{ content: string }>
+          const bytes = mensagens.reduce((n, mensagem) => n + new TextEncoder().encode(mensagem.content).byteLength, 0)
+          const promptUsd = Math.ceil(bytes / 4) * CHAT_MODEL_PRICE_USD_PER_TOKEN.avancado.prompt
+          const preco = CHAT_OUTPUT_USD_PER_TOKEN.avancado
+          const folga = ROTEIRO_TETO_USD - promptUsd / 2
+          const n = Math.floor(folga / preco)
+          const sozinho = n * preco
+          assert(sozinho <= ROTEIRO_TETO_USD + 1e-9, `saída sozinha já estoura: ${sozinho}`)
+          assert(sozinho + promptUsd > ROTEIRO_TETO_USD + 1e-9, `prompt ${promptUsd} não empurra a saída ${sozinho}`)
+          try {
+            yield { delta: 'y'.repeat(n) }
+            yield { delta: 'nao-deveria' }
+          } finally {
+            abortou = input.signal.aborted
+          }
+        },
+      },
+    })
+  })
+  assert(chamadas === 1, String(chamadas))
+  assert(abortou, 'não cancelou o fetch')
+  assert(commit === 0, 'não debita')
+  assert(!eventos.some((evento) => evento.event === 'delta'), 'não publica')
+  assert(Math.abs((orcamentos[0] ?? 0) - ROTEIRO_TETO_USD) < 1e-9, JSON.stringify(orcamentos))
+  const falha = falhasNarrativasRoteiro(linhas)[0]
+  assert(falha?.motivo === 'orcamento', JSON.stringify(falha))
+  assert(falha?.custo_conhecido === null, 'sem usage.cost o log não inventa custo conhecido')
 })
 
 Deno.test('roteiro cai no modelo básico depois do timeout e não reenvia o recorte', async () => {

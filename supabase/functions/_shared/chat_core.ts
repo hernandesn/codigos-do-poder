@@ -332,14 +332,58 @@ function substituirRecorteUsuario(content: string, recorteJson: string | null): 
   return content.slice(0, inicio) + (recorteJson ?? '') + content.slice(fim)
 }
 
-function prazoRoteiro(parent: AbortSignal, ms: number): { signal: AbortSignal; cancel: () => void; estourou: () => boolean } {
+class OrcamentoRoteiroError extends Error {
+  constructor() {
+    super('orcamento')
+    this.name = 'OrcamentoRoteiroError'
+  }
+}
+
+function ehOrcamentoRoteiro(err: unknown): err is OrcamentoRoteiroError {
+  return err instanceof OrcamentoRoteiroError
+}
+
+/** Bytes do prompt ÷ 4, no preço de lista de entrada. Só entra na conta quando não há usage.cost. */
+function custoPromptSemUsage(modelo: 'basico' | 'avancado', messages: Array<{ content: string }>): number {
+  let bytes = 0
+  for (const mensagem of messages) bytes += bytesUtf8(mensagem.content)
+  return Math.ceil(bytes / 4) * CHAT_MODEL_PRICE_USD_PER_TOKEN[modelo].prompt
+}
+
+/**
+ * Uma chamada, no mesmo preço teto do plano do roteiro: ceil(bytes/4) + max_tokens.
+ * `recorteJson` null esvazia o RECORTE_JSON (o básico do timeout).
+ */
+function estimarChamadaComRecorte(
+  messages: Array<{ role: 'system' | 'user'; content: string }>,
+  modelo: 'basico' | 'avancado',
+  maxTokens: number,
+  recorteJson: string | null,
+): number {
+  let bytes = 0
+  for (const mensagem of messages) {
+    const content = mensagem.role === 'user' ? substituirRecorteUsuario(mensagem.content, recorteJson) : mensagem.content
+    bytes += bytesUtf8(content)
+  }
+  return (Math.ceil(bytes / 4) + maxTokens) * CHAT_OUTPUT_USD_PER_TOKEN[modelo]
+}
+
+function prazoRoteiro(parent: AbortSignal, ms: number): {
+  signal: AbortSignal
+  cancel: () => void
+  abortar: () => void
+  estourou: () => boolean
+} {
   const ctrl = new AbortController()
   let estourou = false
+  let orcamento = false
   const timer = setTimeout(() => {
     estourou = true
-    ctrl.abort('roteiro_timeout')
+    if (!ctrl.signal.aborted) ctrl.abort('roteiro_timeout')
   }, ms)
-  const noPai = () => ctrl.abort(parent.reason ?? 'client')
+  const noPai = () => {
+    if (!ctrl.signal.aborted) ctrl.abort(parent.reason ?? 'client')
+  }
   if (parent.aborted) noPai()
   else parent.addEventListener('abort', noPai, { once: true })
   return {
@@ -348,7 +392,11 @@ function prazoRoteiro(parent: AbortSignal, ms: number): { signal: AbortSignal; c
       clearTimeout(timer)
       parent.removeEventListener('abort', noPai)
     },
-    estourou: () => estourou && !parent.aborted,
+    abortar: () => {
+      orcamento = true
+      if (!ctrl.signal.aborted) ctrl.abort('orcamento')
+    },
+    estourou: () => estourou && !parent.aborted && !orcamento,
   }
 }
 
@@ -7719,6 +7767,9 @@ type EntradaStream = {
  * e não debita. O orçamento diário recebe o custo conhecido, nunca acima da reserva.
  * Se alguma chamada não trouxe custo, commitBudget fica com a reserva inteira, nunca 0.
  * Sem chamada, crédito e orçamento voltam. Sem erro, a fala sai inteira.
+ * O teto de US$ 0,137 é duro: ao estourar, o AbortController da chamada é abortado,
+ * o texto parcial não volta e a etapa seguinte não abre. Sem usage.cost a conta
+ * soma o prompt (bytes/4 × preço de entrada) antes de aceitar o delta.
  */
 async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
   const { prepared, db, emit } = input
@@ -7794,6 +7845,11 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
     const llm = {
       async complete(messages: Array<{ role: 'system' | 'user'; content: string }>, opts?: { maxTokens?: number; temperature?: number }) {
         input.signal.throwIfAborted()
+        if (gastoTeto >= ROTEIRO_TETO_USD - 1e-9) {
+          estouroTeto = true
+          ultimoMotivo = 'orcamento'
+          throw new OrcamentoRoteiroError()
+        }
         ultimaEtapa = etapaDoPrompt(messages[0]?.content ?? '')
         const maxTokens = Math.min(opts?.maxTokens ?? plano.maxTokens, plano.maxTokens)
         const enviar = async (modelo: 'avancado' | 'basico', recorteJson: string | null) => {
@@ -7801,6 +7857,7 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
             ? { ...mensagem, content: substituirRecorteUsuario(mensagem.content, recorteJson) }
             : mensagem)
           const preco = CHAT_OUTPUT_USD_PER_TOKEN[modelo]
+          const promptUsd = custoPromptSemUsage(modelo, preparadas)
           const body: Record<string, unknown> = {
             model: MODEL_SLUGS[modelo],
             messages: preparadas,
@@ -7817,29 +7874,41 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
           let local: OpenRouterUsage | undefined
           let conheceuCusto = false
           let saidaUsd = 0
+          let promptNaConta = false
+          const estourar = () => {
+            estouroTeto = true
+            prazo.abortar()
+            throw new OrcamentoRoteiroError()
+          }
           try {
             for await (const chunk of input.openrouter.stream({ body, signal: prazo.signal })) {
-              const parte = chunk.usage?.cost
-              if (typeof parte === 'number' && Number.isFinite(parte) && gastoTeto + parte > ROTEIRO_TETO_USD + 1e-9) {
-                estouroTeto = true
-                break
-              }
-              if (chunk.delta) {
-                const extra = bytesUtf8(chunk.delta) * preco
-                if (gastoTeto + saidaUsd + extra > ROTEIRO_TETO_USD + 1e-9) {
-                  estouroTeto = true
-                  break
-                }
-                texto += chunk.delta
-                saidaUsd += extra
-              }
               if (chunk.usage) {
                 local = { ...local, ...chunk.usage }
+                const parte = chunk.usage.cost
                 if (typeof parte === 'number' && Number.isFinite(parte) && parte >= 0) conheceuCusto = true
+              }
+              if (conheceuCusto && typeof local?.cost === 'number' && gastoTeto + local.cost > ROTEIRO_TETO_USD + 1e-9) {
+                estourar()
+              }
+              if (chunk.delta) {
+                if (!conheceuCusto) {
+                  const prompt = promptNaConta ? 0 : promptUsd
+                  const extra = bytesUtf8(chunk.delta) * preco
+                  if (gastoTeto + saidaUsd + prompt + extra > ROTEIRO_TETO_USD + 1e-9) estourar()
+                  if (!promptNaConta) {
+                    saidaUsd += promptUsd
+                    promptNaConta = true
+                  }
+                  saidaUsd += extra
+                }
+                texto += chunk.delta
               }
             }
           } catch (err) {
-            if (prazo.estourou()) throw err
+            if (estouroTeto || ehOrcamentoRoteiro(err)) {
+              estouroTeto = true
+              throw ehOrcamentoRoteiro(err) ? err : new OrcamentoRoteiroError()
+            }
             throw err
           } finally {
             prazo.cancel()
@@ -7848,6 +7917,7 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
               gastoTeto += local.cost
             } else {
               chamadasSemCusto += 1
+              if (!promptNaConta) gastoTeto += promptUsd
               gastoTeto += saidaUsd
             }
             usage = {
@@ -7864,6 +7934,11 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
           ultimoMotivo = null
           return texto
         } catch (err) {
+          if (estouroTeto || ehOrcamentoRoteiro(err)) {
+            estouroTeto = true
+            ultimoMotivo = 'orcamento'
+            throw ehOrcamentoRoteiro(err) ? err : new OrcamentoRoteiroError()
+          }
           if (input.signal.aborted) {
             ultimoMotivo = 'abortado'
             throw err
@@ -7879,6 +7954,11 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
             ultimoMotivo = null
             return texto
           } catch (err2) {
+            if (estouroTeto || ehOrcamentoRoteiro(err2)) {
+              estouroTeto = true
+              ultimoMotivo = 'orcamento'
+              throw ehOrcamentoRoteiro(err2) ? err2 : new OrcamentoRoteiroError()
+            }
             ultimoMotivo = input.signal.aborted ? 'abortado' : motivoDeErro(err2)
             throw err2
           }
