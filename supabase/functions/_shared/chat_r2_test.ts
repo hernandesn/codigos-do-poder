@@ -18,8 +18,13 @@ import {
 } from './chat_core.ts'
 import { createMemoryDb } from './memory_db.ts'
 
-// Avançado narrativo é o padrão. Esta suíte cobre o caminho antigo.
-Deno.env.set('CHAT_AVANCADO_NARRATIVO', '0')
+
+
+import { comLegado } from './chat_env_fixture.ts'
+
+function testLegado(name: string, fn: () => void | Promise<void>): void {
+  Deno.test(name, () => comLegado(fn))
+}
 
 const USER = '11111111-1111-4111-8111-111111111111'
 const CLOCK = () => new Date('2026-11-17T12:00:00-04:00')
@@ -121,7 +126,7 @@ const SUJO = [
   { tipo: 'documentado', texto: 'O que liga tudo: o contrato de 1936 e a associação de 2008 contam a mesma história de poder. A pergunta final é: quem pagou?', entidades: ['casa_ms', 'itau_legado'], relacoes: ['E150', 'E166'], fontes: ['B01', 'B07'] },
 ]
 
-Deno.test('R2 vazamento: texto sujo do modelo sai limpo no Básico e no Avançado', async () => {
+testLegado('R2 vazamento: texto sujo do modelo sai limpo no Básico e no Avançado', async () => {
   for (const modelo of ['basico', 'avancado'] as const) {
     const { emitted } = await rodar(modelo, [json(SUJO, 'Quem, no recorte, sentou com os Rockefeller em [3]?')])
     const final = finalOf(emitted)
@@ -146,7 +151,7 @@ Deno.test('R2 vazamento: texto sujo do modelo sai limpo no Básico e no Avançad
   }
 })
 
-Deno.test('R2 sem conteúdo vira fora_da_base sem débito', async () => {
+testLegado('R2 sem conteúdo vira fora_da_base sem débito', async () => {
   const { emitted, store } = await rodar('basico', [JSON.stringify({ blocos: [], sem_base: true, em_aberto: null })])
   const erro = emitted.find((e) => e.event === 'error')
   eq((erro?.data as { code?: string })?.code, 'fora_da_base', 'fora_da_base')
@@ -154,7 +159,7 @@ Deno.test('R2 sem conteúdo vira fora_da_base sem débito', async () => {
   assert(!emitted.some((e) => e.event === 'final'), 'sem final montado da base')
 })
 
-Deno.test('R2 saída em laço ou truncada tenta de novo uma vez', async () => {
+testLegado('R2 saída em laço ou truncada tenta de novo uma vez', async () => {
   const laco = '{"blocos":[{"tipo":"documentado","texto":"Texto","relacoes":[' + Array.from({ length: 4000 }, () => '"[1]"').join(',')
   const bom = json([{ tipo: 'documentado', texto: 'O que liga tudo: tudo indica que o contrato de 1936 aproximou as casas.', relacoes: ['E150'], fontes: ['B01'], entidades: ['casa_ms'] }])
   const { emitted, chamadas } = await rodar('avancado', [laco, bom])
@@ -162,7 +167,7 @@ Deno.test('R2 saída em laço ou truncada tenta de novo uma vez', async () => {
   semVazamento(finalOf(emitted), 'retry')
 })
 
-Deno.test('R2 corte do Básico preserva tese e veredito, nunca parte frase', () => {
+testLegado('R2 corte do Básico preserva tese e veredito, nunca parte frase', () => {
   const p = (n: number, t: string) => ({ tipo: 'documentado', texto: `${t} ${'palavra '.repeat(n).trim()}.`, entidades: [], relacoes: ['r'], fontes: [] }) as ChatBloco
   const blocos = [p(150, 'Tese.'), p(300, 'Meio1.'), p(300, 'Meio2.'), p(300, 'Meio3.'), p(100, 'O que liga tudo:')]
   const { blocos: out, trimmed } = capBasicWords(blocos, CHAT_MAX_WORDS.basico)
@@ -172,7 +177,7 @@ Deno.test('R2 corte do Básico preserva tese e veredito, nunca parte frase', () 
   assert(out.reduce((n, b) => n + b.texto.split(/\s+/).length, 0) <= CHAT_MAX_WORDS.basico, 'dentro do teto')
 })
 
-Deno.test('R2 filtros de fato de fora: superlativo, século, hoje, lugar', () => {
+testLegado('R2 filtros de fato de fora: superlativo, século, hoje, lugar', () => {
   const ctx = itauCtx()
   const t = (texto: string) => sanitizeAnswer({ blocos: [{ tipo: 'documentado', texto, entidades: ['casa_ms'], relacoes: ['E150'], fontes: ['B01'] }] }, ctx).answer.blocos[0]?.texto ?? ''
   eq(t('O contrato é de 1936. Criou o maior ativo do grupo. Fim.'), 'O contrato é de 1936. Fim.', 'superlativo sem base')
@@ -185,7 +190,7 @@ Deno.test('R2 filtros de fato de fora: superlativo, século, hoje, lugar', () =>
   eq(t('A ordem veio de Wall Street. A Rockefeller & Co. operou em 2012. Fim.'), 'A Rockefeller & Co. operou em 2012. Fim.', 'lugar de fora e abreviação intacta')
 })
 
-Deno.test('R2 modelo do Básico numa constante e raciocínio por modelo', () => {
+testLegado('R2 modelo do Básico numa constante e raciocínio por modelo', () => {
   eq(MODEL_SLUGS.basico, BASICO_MODEL_SLUG, 'Básico lê a constante')
   eq(BASICO_MODEL_SLUG, 'deepseek/deepseek-v4.1-flash-1017', 'Básico atual')
   eq(MODEL_SLUGS.avancado, 'z-ai/glm-5.3', 'Avançado')
