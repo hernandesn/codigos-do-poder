@@ -430,7 +430,7 @@ function falaDoRel(rel: { id?: string }, extra: string): string {
   ].join(' ')
 }
 
-function responderMotor(messages: LlmMensagem[], montarFala: (rel: { id?: string; fontes?: string[]; origem?: string; destino?: string; periodo?: string; afirmacao?: string; estado?: string }, recorte?: ChatContextPayload) => string, correcao?: string): string {
+function responderMotor(messages: LlmMensagem[], montarFala: (rel: { id?: string; fontes?: string[]; origem?: string; destino?: string; periodo?: string; afirmacao?: string; estado?: string }, recorte?: ChatContextPayload) => string, correcao?: string, tese?: string): string {
   const etapa = messages[0].content.split('\n')[0]
   const recorte = recorteDe(messages[1].content)
   const rel = (recorte.relacoes ?? [])[0]
@@ -465,7 +465,7 @@ function responderMotor(messages: LlmMensagem[], montarFala: (rel: { id?: string
   }
   if (etapa === 'ETAPA: diretor') {
     return JSON.stringify({
-      tese: 'A cúpula quer o alvo fora.',
+      tese: tese || 'A cúpula quer o alvo fora.',
       gancho: 'A cúpula quer o alvo fora.',
       cenas: [
         { ordem: 1, bloco: 'gancho', fala: 'A cúpula quer o alvo fora.', personagens: [], fatos: [], fontes: [] },
@@ -643,6 +643,7 @@ type OpcoesCorrida = {
   usage?: UsoChamada | ((chamada: number) => UsoChamada)
   quebrar?: boolean
   falharCredito?: boolean
+  tese?: string
 }
 
 const USO_COM_CUSTO: UsoChamada = { cost: 0.001, prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 }
@@ -696,7 +697,7 @@ async function correrStream(
         }
         const messages = input.body.messages as LlmMensagem[]
         sistemas.push(messages[0].content)
-        const texto = responderMotor(messages, montarFala, correcao)
+        const texto = responderMotor(messages, montarFala, correcao, opcoes?.tese)
         yield { delta: texto, usage }
       },
     },
@@ -977,4 +978,104 @@ Deno.test('erro depois de chamada sem custo mantém a reserva', async () => {
   assert(credito.valor.orcamentos[0] === 0.01, JSON.stringify(credito.valor.orcamentos))
   assert(credito.valor.orcamentos.every((item) => item !== 0), 'nunca zero')
   assert(credito.info.some((linha) => linha.includes('roteiro_custo_desconhecido')), credito.info.join('\n'))
+})
+
+function contextoComAnuncio(): ChatContextPayload {
+  const base = contextoPequeno()
+  base.relacoes.push({
+    id: 'RL11',
+    origem: 'luiz_carlos_trabuco_cappi',
+    destino: 'fazenda_br',
+    tipo: 'cargo_ministerial',
+    afirmacao: 'Convite aceito para comandar o Ministério da Fazenda a partir de 2027.',
+    periodo: 'Anunciado em 26/11/2026, para comandar a pasta a partir de 2027',
+    estado: 'anunciado',
+    fontes: ['RLBR-F03'],
+  })
+  base.fontes.push({ id: 'RLBR-F03', titulo: 'Nota da Presidência' })
+  return base
+}
+
+Deno.test('tese passa pelo limpador e pela integridade', async () => {
+  const limpa = await correrStream(
+    'Quem segura o cargo?',
+    (rel) => falaDoRel(rel, ''),
+    undefined,
+    false,
+    { tese: 'A cúpula quer o alvo fora no elo BR26_B01.' },
+  )
+  const finalLimpo = limpa.eventos.find((evento) => evento.event === 'final')
+  assert(finalLimpo?.event === 'final', 'final')
+  if (finalLimpo?.event !== 'final') return
+  assert(finalLimpo.data.roteiro?.aprovado === true, JSON.stringify(finalLimpo.data.avisos))
+  assert(finalLimpo.data.roteiro?.tese.includes('cúpula'), finalLimpo.data.roteiro?.tese)
+  assert(!finalLimpo.data.roteiro?.tese.includes('BR26_B01'), finalLimpo.data.roteiro?.tese)
+
+  const ruim = await correrStream(
+    'Quem segura o cargo?',
+    (rel) => falaDoRel(rel, ''),
+    undefined,
+    false,
+    {
+      context: contextoComAnuncio(),
+      tese: 'André Esteves tomou posse no Ministério da Fazenda em 2026 no elo BR26_B01.',
+    },
+  )
+  const delta = ruim.eventos.find((evento) => evento.event === 'delta')
+  assert(delta?.event === 'delta', JSON.stringify(ruim.eventos.map((evento) => evento.event)))
+  if (delta?.event !== 'delta') return
+  assert(delta.data.text.includes('acionista controlador'), delta.data.text)
+  const finalRuim = ruim.eventos.find((evento) => evento.event === 'final')
+  assert(finalRuim?.event === 'final', 'final')
+  if (finalRuim?.event !== 'final') return
+  assert(finalRuim.data.roteiro?.aprovado === false, 'tese reprovada não sai como aprovada')
+  assert(!finalRuim.data.roteiro?.tese, finalRuim.data.roteiro?.tese)
+  assert(!JSON.stringify(finalRuim.data.roteiro).includes('BR26_B01'), JSON.stringify(finalRuim.data.roteiro))
+  assert(!JSON.stringify(finalRuim.data.roteiro).includes('tomou posse'), JSON.stringify(finalRuim.data.roteiro))
+
+  const hipotese = await correrStream(
+    'Quem segura o cargo?',
+    (rel) => falaDoRel(rel, ''),
+    undefined,
+    false,
+    {
+      context: contextoComAnuncio(),
+      tese: 'HIPÓTESE: André Esteves tomou posse no Ministério da Fazenda em 2026.',
+    },
+  )
+  const finalHipotese = hipotese.eventos.find((evento) => evento.event === 'final')
+  assert(finalHipotese?.event === 'final', 'final')
+  if (finalHipotese?.event !== 'final') return
+  assert(finalHipotese.data.roteiro?.aprovado === true, JSON.stringify(finalHipotese.data.avisos))
+  assert(finalHipotese.data.roteiro?.tese.includes('HIPÓTESE:'), finalHipotese.data.roteiro?.tese)
+  assert(finalHipotese.data.roteiro?.tese.includes('tomou posse'), finalHipotese.data.roteiro?.tese)
+})
+
+Deno.test('aviso que não é corte passa por limparFalaRoteiro', async () => {
+  const base = contextoPequeno()
+  base.relacoes[0] = {
+    ...base.relacoes[0],
+    estado: 'historico',
+    afirmacao: 'Posição histórica de acionista.',
+  }
+  const corrida = await correrStream(
+    'Quem segura o cargo?',
+    (rel) => [
+      'A cúpula quer o alvo fora.',
+      `André Esteves ainda é acionista do BTG hoje ${rel.id} conforme BR26_B01.`,
+      `HIPÓTESE: o assento empurra a disputa pelo comando ${rel.id}.`,
+      'Curta, siga e encaminhe.',
+    ].join(' '),
+    undefined,
+    false,
+    { context: base },
+  )
+  const final = corrida.eventos.find((evento) => evento.event === 'final')
+  assert(final?.event === 'final', JSON.stringify(corrida.eventos.map((evento) => evento.event)))
+  if (final?.event !== 'final') return
+  assert(final.data.roteiro?.aprovado === true, JSON.stringify(final.data.avisos))
+  const aviso = final.data.avisos.find((item) => item.texto.includes('historico_como_atual'))
+  assert(aviso, JSON.stringify(final.data.avisos))
+  assert(aviso.texto.includes('ainda é acionista'), aviso.texto)
+  assert(!aviso.texto.includes('BR26_B01'), aviso.texto)
 })
