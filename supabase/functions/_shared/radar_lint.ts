@@ -1010,28 +1010,62 @@ function tokenDaFormulaCinco(frase: string, indice: number, palavra: string): bo
   return /^\s+hip[oó]tese\b/iu.test(frase.slice(indice + palavra.length))
 }
 
+/** Verbo finito na cauda da ausência. Não entra «são»/«esta»: viram nome ou demonstrativo. */
+const VERBO_ORACAO =
+  /\b(?:fica|ficam|ficou|ficar|ganha|ganham|ganhou|ganhar|perde|perdem|perdeu|perder|confirma|confirmam|confirmou|confirmar|recebe|recebem|recebeu|receber|leva|levam|levou|levar|lucra|lucram|lucrou|obtem|obteve|obtiveram|tem|tinha|tinham|estao|estava|estavam|sera|serao|vai|vao|foi|foram|pode|podem|podia|podera|poderia|deve|devem|deveria|faz|fazem|fez|diz|dizem|disse|afirma|afirmam|afirmou|mostra|mostram|mostrou|indica|indicam|indicou|aponta|apontam|apontou|segue|seguem|seguiu|continua|continuam|mantem|detem|controla|controlam|entra|entram|entrou|sai|saem|saiu|passa|passam|passou|cabe|cabem|resta|restam|fecha|fecham|fechou|abre|abrem|abriu|gera|geram|gerou|atinge|atingem|reduz|reduzem|aumenta|aumentam|muda|mudam|mudou|altera|alteram|define|definem|determina|determinam|decide|decidem|aprova|aprovam|vence|vencem|ocupa|ocupam|assume|assumem|deixa|deixam|deixou|toma|tomam|tomou|chega|chegam|chegou|parece|parecem|permite|permitem|impede|impedem|exige|exigem|beneficia|beneficiam|prejudica|prejudicam|favorece|favorecem|permanece|permanecem|resulta|resultam|decorre|decorrem|depende|dependem|compra|compram|comprou|vende|vendem|vendeu|paga|pagam|pagou|repassa|repassam|arrecada|arrecadam|sobe|sobem|cai|caem|cresce|crescem|opera|operam|atua|atuam|participa|participam|inclui|incluem|envolve|envolvem|representa|representam|constitui|constituem|garante|garantem|assegura|asseguram|consolida|consolidam|trata|tratam|significa|significam|importa|importam|basta|bastam|pesa|pesam|vem|vieram)\b/u
+
+/**
+ * Segunda oração na cauda. «e o/a» também cobre «é o/a», porque o acento sai na
+ * normalização. A fórmula de ausência junta nomes com «nem», não com «e o».
+ */
+function oracaoAfirmativa(cauda: string): boolean {
+  const limpa = cauda.replace(/\bcitad[oa]s?\b/gu, ' ')
+  if (/\be\s+(?:o|a|os|as|um|uma)\b/u.test(limpa)) return true
+  return VERBO_ORACAO.test(limpa)
+}
+
+/** Cauda depois do prefixo de ausência. `null` se o prefixo não abre o corpo. */
+function caudaAusencia(t: string): string | null {
+  const sobre = /^(a base nao (?:tem contexto documentado|traz registro) sobre\b)\s*(.*)$/u.exec(t)
+  if (sobre) return sobre[2]
+  const cobertura = /^(a base nao tem cobertura d)/u.exec(t)
+  if (!cobertura) return null
+  return t.slice(cobertura[1].length).replace(/^\s+/u, '')
+}
+
 function corpoEhLacuna(n: string): boolean {
   const t = n.replace(/[.!?…]+$/u, '').trim()
   if (t === 'lacuna' || t === 'sem registro no insumo') return true
   if (/[.!?…]/u.test(t)) return false
-  if (/^a base nao (?:tem contexto documentado|traz registro) sobre\b/u.test(t)) return true
-  return /^a base nao tem cobertura d/u.test(t)
-}
-
-function corpoEhLeitura(n: string): boolean {
-  if (/\bleitura\b/u.test(n)) return true
-  return /\bhipotese\b/u.test(n) && (/nao comprovad/u.test(n) || /\ba testar\b/u.test(n))
+  const cauda = caudaAusencia(t)
+  if (cauda === null) return false
+  return !oracaoAfirmativa(cauda)
 }
 
 /**
- * Resposta das cinco perguntas que não precisa de [n]: lacuna explícita,
- * ou hipótese/leitura no padrão do Radar. Afirmação solta continua exigindo [n].
+ * Marcador no início do corpo. «leitura» ou «hipótese» no meio da frase não contam.
+ * Formas do Radar: «Leitura:», «Hipótese (não comprovada):», «A hipótese, não comprovada»,
+ * «A hipótese a testar».
+ */
+const MARCADOR_LEITURA =
+  /^(?:leitura\s*:|hipotese\s*\(\s*nao comprovada\s*\)\s*:|hipotese\s*\(\s*a testar\s*\)\s*:|hipotese\s+a testar\s*:|a hipotese,\s*nao comprovada\b|a hipotese,?\s*a testar\b)/u
+
+function corpoEhLeitura(n: string): boolean {
+  return MARCADOR_LEITURA.test(n.trim())
+}
+
+/**
+ * Lacuna explícita dispensa [n]. Hipótese ou leitura só dispensam a checagem
+ * solta quando o marcador abre o corpo e a própria frase traz [n].
  */
 export function sentencaCincoIsenta(frase: string): boolean {
   const n = normFrase(frase)
   const m = /^(?:por que agora|quem ganha|quem perde|alian[cç]as|proximo movimento)\s*:\s*(.*)$/u.exec(n)
   if (!m) return false
-  return corpoEhLacuna(m[1]) || corpoEhLeitura(m[1])
+  const corpo = m[1].trim()
+  if (corpoEhLacuna(corpo)) return true
+  const primeira = (corpo.split(/[.!?…]/u)[0] ?? corpo).trim()
+  return corpoEhLeitura(primeira) && /\[\d{1,3}\]/.test(primeira)
 }
 
 interface MarcaCinco { id: string; ini: number; fim: number }
@@ -1068,9 +1102,38 @@ export function contarPalavras(texto: string): number {
   return limpo.split(/\s+/).length
 }
 
+const ORDEM_CINCO = ['agora', 'ganha', 'perde', 'aliancas', 'movimento']
+
+function limitesDaFrase(texto: string, indice: number): { ini: number; fim: number } {
+  const fins = finsDeFrase(texto)
+  let ini = 0
+  for (const fim of fins) {
+    if (fim < indice) {
+      ini = fim + 1
+      while (ini < texto.length && /\s/u.test(texto[ini])) ini++
+      continue
+    }
+    return { ini, fim: fim + 1 }
+  }
+  return { ini, fim: texto.length }
+}
+
+function normResposta(corpo: string): string {
+  return normFrase(corpo).replace(/[.!?…]+$/u, '').trim()
+}
+
+/** [n] de 1..nFontes na frase, ou lacuna que ocupa a frase inteira. O marcador não substitui [n]. */
+function respostaAncorada(corpo: string, nFontes: number): boolean {
+  if (corpoEhLacuna(normFrase(corpo))) return true
+  const cites = [...corpo.matchAll(/\[(\d{1,3})\]/g)].map((m) => Number(m[1]))
+  return cites.some((c) => c >= 1 && c <= nFontes)
+}
+
 /**
- * As cinco perguntas da análise. Cada resposta leva [n] do item, o rótulo de
- * hipótese ou leitura, ou a palavra lacuna. O item inteiro fica em 450 palavras.
+ * As cinco perguntas da análise, nesta ordem: por que agora, quem ganha, quem perde,
+ * alianças, próximo movimento. Cada ocorrência da frase rotulada leva [n] válido,
+ * ou é lacuna. Hipótese e leitura abrem a frase e também levam [n]. O item inteiro
+ * fica em 450 palavras. Rótulo repetido com outra resposta reprova.
  */
 export function violacoesCincoPerguntas(prosa: string, nFontes: number): Violacao[] {
   const violacoes: Violacao[] = []
@@ -1078,27 +1141,42 @@ export function violacoesCincoPerguntas(prosa: string, nFontes: number): Violaca
     violacoes.push({ regra: 'R4', codigo: 'palavras', trecho: '450' })
   }
   const marcas = marcasCinco(prosa)
-  const corpos = new Map<string, string>()
+  const corpos = marcas.map((marca, i) => {
+    const frase = limitesDaFrase(prosa, marca.ini)
+    let fim = frase.fim
+    const prox = marcas[i + 1]
+    if (prox && prox.ini >= marca.fim && prox.ini < fim) fim = prox.ini
+    return prosa.slice(marca.fim, fim).trim()
+  })
+  const porId = new Map<string, string[]>()
+  const primeiros: string[] = []
   for (let i = 0; i < marcas.length; i++) {
-    const marca = marcas[i]
-    if (corpos.has(marca.id)) continue
-    const fim = i + 1 < marcas.length ? marcas[i + 1].ini : prosa.length
-    corpos.set(marca.id, prosa.slice(marca.fim, fim).trim())
+    const id = marcas[i].id
+    const lista = porId.get(id)
+    if (lista) lista.push(corpos[i])
+    else {
+      porId.set(id, [corpos[i]])
+      primeiros.push(id)
+    }
   }
-  const ids = ['agora', 'ganha', 'perde', 'aliancas', 'movimento']
-  if (ids.some((id) => !corpos.has(id))) {
+  if (ORDEM_CINCO.some((id) => !porId.has(id))) {
     violacoes.push({ regra: 'R4', codigo: 'cinco_ausente', trecho: 'cinco_ausente' })
+  } else if (primeiros.some((id, i) => id !== ORDEM_CINCO[i])) {
+    violacoes.push({ regra: 'R4', codigo: 'cinco_ordem', trecho: 'cinco_ordem' })
   }
-  for (const id of ids) {
-    const corpo = corpos.get(id)
-    if (corpo === undefined) continue
-    const n = normFrase(corpo)
-    if (corpoEhLacuna(n) || corpoEhLeitura(n)) continue
-    const cites = [...corpo.matchAll(/\[(\d{1,3})\]/g)].map((m) => Number(m[1]))
-    if (cites.some((c) => c >= 1 && c <= nFontes)) continue
-    violacoes.push({ regra: 'R4', codigo: 'cinco_sem_ancora', trecho: 'cinco_sem_ancora' })
-    break
+  let semAncora = false
+  let repetido = false
+  for (const id of ORDEM_CINCO) {
+    const lista = porId.get(id)
+    if (!lista) continue
+    const base = normResposta(lista[0])
+    for (let i = 0; i < lista.length; i++) {
+      if (!respostaAncorada(lista[i], nFontes)) semAncora = true
+      if (i > 0 && normResposta(lista[i]) !== base) repetido = true
+    }
   }
+  if (semAncora) violacoes.push({ regra: 'R4', codigo: 'cinco_sem_ancora', trecho: 'cinco_sem_ancora' })
+  if (repetido) violacoes.push({ regra: 'R4', codigo: 'cinco_repetido', trecho: 'cinco_repetido' })
   return violacoes
 }
 
