@@ -59,3 +59,16 @@ node tests/narrativa/sem_texto_privado_test.mjs
 ```
 
 `cabeca_moraes_cobertura.json` lista, por item do vídeo, presença ou ausência e os ids achados na base 2.2. `resultados/cabeca-moraes-lacunas.md` resume o que não pode virar fato. O teste de roteiro usa LLM mockado e o grafo real. O teste de 7-gramas lê a pasta privada por `NARRATIVA_GOLDEN_PRIVADO` e termina com SKIP limpo se ela não existir.
+
+## Dia 3 — rubrica automática
+
+`supabase/functions/_shared/narrative_rubrica.ts` expõe `avaliarRubrica({ texto, contexto, apelidos })`. A função é pura: não chama LLM. A nota vai de 0 a 100. Aprovação é `>= 85`. Os pesos estão em `golden/rubrica.json` (`automatica.pesos`) e somam 100.
+
+O critério Brasil primeiro olha as duas primeiras frases. O primeiro ator do contexto, ou a primeira âncora se nenhum ator aparece antes, precisa ser brasileiro segundo o cartão e os elos do contexto. O tom penaliza suavização e não penaliza vocabulário acusatório. Erro de integridade zera a nota. Aviso de integridade (histórico como atual, indireta como controle, fundo como direto, direção, período) limita a nota a 49.
+
+```bash
+node supabase/functions/_shared/narrative_node_test.mjs
+node tests/narrativa/rubrica_golden_test.mjs
+```
+
+O teste golden gera a fala de cada caso de `golden_v1.json` com `gerarRoteiro` e LLM mockado, no grafo publicado, no mesmo arranjo de `cabeca_moraes_roteiro_test.mjs`. Exige nota `>= 85`. Contraexemplos no mesmo arquivo ficam abaixo de 85: disclaimer, fato sem âncora, hipótese sem rótulo, abertura com ator estrangeiro. Não lê `NARRATIVA_GOLDEN_PRIVADO` e não grava transcrição.
