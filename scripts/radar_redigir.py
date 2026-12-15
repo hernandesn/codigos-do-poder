@@ -712,6 +712,13 @@ def teto_redacao(insumo: dict[str, Any]) -> int:
 
 
 def _faixa_palavras(insumo: dict[str, Any]) -> tuple[int, int]:
+    """Faixa que o redator recusa antes do teto duro de 450.
+
+    Item brasileiro comum: 40 a 220, já com as cinco linhas. Master com
+    contexto_pesquisa: 40 a 450. O lint só corta acima de 450, e só quando
+    as cinco linhas são exigidas. O prompt diz as duas faixas para o modelo
+    não mirar 450 no item comum.
+    """
     if insumo.get('_curto') is True:
         return 15, 120
     if not insumo.get('brasileiro'):
@@ -854,23 +861,71 @@ def _rotulo_cinco(frase: str) -> bool:
     return _ROTULO_CINCO.match(_baixo(frase).strip()) is not None
 
 
+# Verbo finito na cauda da ausência. Sem «sao» e «esta»: viram nome ou demonstrativo.
+_VERBO_ORACAO = re.compile(
+    r'\b(?:fica|ficam|ficou|ficar|ganha|ganham|ganhou|ganhar|perde|perdem|perdeu|perder|'
+    r'confirma|confirmam|confirmou|confirmar|recebe|recebem|recebeu|receber|leva|levam|levou|levar|'
+    r'lucra|lucram|lucrou|obtem|obteve|obtiveram|tem|tinha|tinham|estao|estava|estavam|sera|serao|'
+    r'vai|vao|foi|foram|pode|podem|podia|podera|poderia|deve|devem|deveria|faz|fazem|fez|'
+    r'diz|dizem|disse|afirma|afirmam|afirmou|mostra|mostram|mostrou|indica|indicam|indicou|'
+    r'aponta|apontam|apontou|segue|seguem|seguiu|continua|continuam|mantem|detem|controla|controlam|'
+    r'entra|entram|entrou|sai|saem|saiu|passa|passam|passou|cabe|cabem|resta|restam|'
+    r'fecha|fecham|fechou|abre|abrem|abriu|gera|geram|gerou|atinge|atingem|reduz|reduzem|'
+    r'aumenta|aumentam|muda|mudam|mudou|altera|alteram|define|definem|determina|determinam|'
+    r'decide|decidem|aprova|aprovam|vence|vencem|ocupa|ocupam|assume|assumem|deixa|deixam|deixou|'
+    r'toma|tomam|tomou|chega|chegam|chegou|parece|parecem|permite|permitem|impede|impedem|'
+    r'exige|exigem|beneficia|beneficiam|prejudica|prejudicam|favorece|favorecem|'
+    r'permanece|permanecem|resulta|resultam|decorre|decorrem|depende|dependem|'
+    r'compra|compram|comprou|vende|vendem|vendeu|paga|pagam|pagou|repassa|repassam|'
+    r'arrecada|arrecadam|sobe|sobem|cai|caem|cresce|crescem|opera|operam|atua|atuam|'
+    r'participa|participam|inclui|incluem|envolve|envolvem|representa|representam|'
+    r'constitui|constituem|garante|garantem|assegura|asseguram|consolida|consolidam|'
+    r'trata|tratam|significa|significam|importa|importam|basta|bastam|pesa|pesam|vem|vieram)\b'
+)
+# «Leitura:», «Hipótese (não comprovada):», «A hipótese, não comprovada», «A hipótese a testar».
+_MARCADOR_LEITURA = re.compile(
+    r'^(?:leitura\s*:|'
+    r'hipotese\s*\(\s*nao comprovada\s*\)\s*:|'
+    r'hipotese\s*\(\s*a testar\s*\)\s*:|'
+    r'hipotese\s+a testar\s*:|'
+    r'a hipotese,\s*nao comprovada\b|'
+    r'a hipotese,?\s*a testar\b)'
+)
+_ORDEM_CINCO = ('agora', 'ganha', 'perde', 'aliancas', 'movimento')
+
+
+def _oracao_afirmativa(cauda: str) -> bool:
+    """«e o/a» também cobre «é o/a»: o acento sai em _baixo. A ausência usa «nem»."""
+    limpa = re.sub(r'\bcitad[oa]s?\b', ' ', cauda)
+    if re.search(r'\be\s+(?:o|a|os|as|um|uma)\b', limpa):
+        return True
+    return _VERBO_ORACAO.search(limpa) is not None
+
+
+def _cauda_ausencia(t: str) -> str | None:
+    sobre = re.match(r'^(a base nao (?:tem contexto documentado|traz registro) sobre\b)\s*(.*)$', t)
+    if sobre:
+        return sobre.group(2)
+    cobertura = re.match(r'^(a base nao tem cobertura d)', t)
+    if not cobertura:
+        return None
+    return t[cobertura.end():].lstrip()
+
+
 def _corpo_lacuna(n: str) -> bool:
     t = re.sub(r'[.!?…]+$', '', n).strip()
     if t in ('lacuna', 'sem registro no insumo'):
         return True
     if re.search(r'[.!?…]', t):
         return False
-    if re.match(r'^a base nao (?:tem contexto documentado|traz registro) sobre\b', t):
-        return True
-    return re.match(r'^a base nao tem cobertura d', t) is not None
+    cauda = _cauda_ausencia(t)
+    if cauda is None:
+        return False
+    return not _oracao_afirmativa(cauda)
 
 
 def _corpo_leitura(n: str) -> bool:
-    if re.search(r'\bleitura\b', n):
-        return True
-    return re.search(r'\bhipotese\b', n) is not None and (
-        re.search(r'nao comprovad', n) is not None or re.search(r'\ba testar\b', n) is not None
-    )
+    return _MARCADOR_LEITURA.match(n.strip()) is not None
 
 
 def _cinco_isenta(frase: str) -> bool:
@@ -881,7 +936,11 @@ def _cinco_isenta(frase: str) -> bool:
     )
     if not m:
         return False
-    return _corpo_lacuna(m.group(1).strip()) or _corpo_leitura(m.group(1).strip())
+    corpo = m.group(1).strip()
+    if _corpo_lacuna(corpo):
+        return True
+    primeira = re.split(r'[.!?…]', corpo, maxsplit=1)[0].strip()
+    return _corpo_leitura(primeira) and _CITA.search(primeira) is not None
 
 
 def _marcas_cinco(texto: str) -> list[tuple[str, int, int]]:
@@ -901,32 +960,70 @@ def _marcas_cinco(texto: str) -> list[tuple[str, int, int]]:
     return saida
 
 
+def _limites_frase(texto: str, indice: int) -> tuple[int, int]:
+    ini = 0
+    for achado in re.finditer(r'[.!?…](?=\s|$)', texto):
+        if achado.start() < indice:
+            ini = achado.end()
+            while ini < len(texto) and texto[ini].isspace():
+                ini += 1
+            continue
+        return ini, achado.end()
+    return ini, len(texto)
+
+
+def _norm_resposta(corpo: str) -> str:
+    return re.sub(r'[.!?…]+$', '', _baixo(corpo)).strip()
+
+
+def _resposta_ancorada(corpo: str, nfontes: int) -> bool:
+    if _corpo_lacuna(_baixo(corpo)):
+        return True
+    return any(1 <= int(n) <= nfontes for n in _CITA.findall(corpo))
+
+
 def problemas_cinco(texto: str, nfontes: int) -> list[str]:
-    """Cinco linhas da análise e teto de 450 palavras do item."""
+    """Cinco linhas na ordem do prompt, cada ocorrência ancorada, e teto de 450."""
     saida: list[str] = []
     if len(re.findall(r'\S+', texto.strip())) > LIMITE_PALAVRAS_MASTER:
         saida.append('450')
-    marcas = _marcas_cinco(texto)
     base = _baixo(texto)
-    corpos: dict[str, str] = {}
-    for i, (ident, _ini, fim) in enumerate(marcas):
-        if ident in corpos:
-            continue
-        corte = marcas[i + 1][1] if i + 1 < len(marcas) else len(base)
-        corpos[ident] = base[fim:corte].strip()
-    if any(ident not in corpos for ident, _exp in _CINCO_ROTULOS):
+    marcas = _marcas_cinco(texto)
+    corpos: list[str] = []
+    for i, (_ident, ini, fim) in enumerate(marcas):
+        _frase_ini, frase_fim = _limites_frase(base, ini)
+        corte = frase_fim
+        if i + 1 < len(marcas) and fim <= marcas[i + 1][1] < corte:
+            corte = marcas[i + 1][1]
+        corpos.append(base[fim:corte].strip())
+    por_id: dict[str, list[str]] = {}
+    primeiros: list[str] = []
+    for (ident, _ini, _fim), corpo in zip(marcas, corpos):
+        if ident in por_id:
+            por_id[ident].append(corpo)
+        else:
+            por_id[ident] = [corpo]
+            primeiros.append(ident)
+    if any(ident not in por_id for ident in _ORDEM_CINCO):
         saida.append('cinco_ausente')
-    for ident, _exp in _CINCO_ROTULOS:
-        corpo = corpos.get(ident)
-        if corpo is None:
+    elif any(ident != _ORDEM_CINCO[i] for i, ident in enumerate(primeiros)):
+        saida.append('cinco_ordem')
+    sem_ancora = False
+    repetido = False
+    for ident in _ORDEM_CINCO:
+        lista = por_id.get(ident)
+        if not lista:
             continue
-        if _corpo_lacuna(corpo) or _corpo_leitura(corpo):
-            continue
-        cites = [int(n) for n in _CITA.findall(corpo)]
-        if any(1 <= n <= nfontes for n in cites):
-            continue
+        base_resp = _norm_resposta(lista[0])
+        for i, corpo in enumerate(lista):
+            if not _resposta_ancorada(corpo, nfontes):
+                sem_ancora = True
+            if i and _norm_resposta(corpo) != base_resp:
+                repetido = True
+    if sem_ancora:
         saida.append('cinco_sem_ancora')
-        break
+    if repetido:
+        saida.append('cinco_repetido')
     return saida
 
 
@@ -1172,7 +1269,15 @@ def dica_motivos(motivos: list[str]) -> str:
             )
         elif regra == 'R4' and 'cinco_sem_ancora' in baixo:
             partes.append(
-                'cada uma das cinco respostas leva [n], o rótulo de hipótese ou leitura, ou a palavra lacuna'
+                'cada resposta das cinco leva [n] na própria frase; '
+                'Leitura: ou «A hipótese, não comprovada» abrem a resposta e também levam [n]; '
+                'lacuna é a palavra sozinha ou a frase inteira de ausência, sem segunda oração'
+            )
+        elif regra == 'R4' and 'cinco_repetido' in baixo:
+            partes.append('cada rótulo das cinco linhas aparece uma vez; rótulo repetido com outra resposta não passa')
+        elif regra == 'R4' and 'cinco_ordem' in baixo:
+            partes.append(
+                'as cinco linhas seguem nesta ordem: Por que agora, Quem ganha, Quem perde, Alianças e Próximo movimento'
             )
         elif regra == 'R4' and 'fato' in baixo:
             partes.append('a tese precisa de pelo menos dois fatos concretos do dia')
@@ -1252,12 +1357,19 @@ def prompt_redacao(
         'Por que agora: Quem ganha: Quem perde: Alianças: Próximo movimento: '
         'Cada linha é uma só destas: afirmação com [i] de fonte do insumo; '
         '«A hipótese, não comprovada, é que … [i].» quando a ligação for hipótese; '
+        '«Hipótese (não comprovada): … [i].» no mesmo caso; '
         '«Leitura: … [i].» quando a frase for leitura e a fonte não for hipótese; '
         'ou a palavra lacuna, sozinha, quando o insumo não diz. '
+        'O marcador de hipótese ou de leitura abre a resposta, logo após o rótulo, e a afirmação leva [i]. '
+        'Palavra solta no meio da frase não dispensa [i]. '
+        '«lacuna» e «sem registro no insumo» vão sozinhos. '
+        'A frase «A base não traz registro…» só vale se a frase inteira for a ausência, sem segunda oração. '
         'Não invente quem ganha, quem perde, aliança nem o próximo movimento. '
         'Não troque por cautela o que a fonte afirma. '
         'As cinco linhas não substituem as 2 a 4 frases. '
-        'O texto inteiro do item, com essas linhas, não passa de 450 palavras. '
+        'O item brasileiro comum, já com essas linhas, fica na faixa de 40 a 220 palavras. '
+        'O teto de 450 palavras é o do item inteiro no Caso Master com contexto de pesquisa; '
+        'no item comum o redator recusa acima de 220 antes desse teto. '
         'O insumo pode trazer relacionadas, notícias do mesmo dia e do mesmo tema. Cite o fato com [i] da fonte. '
         'No item de CSLL, diga quem perde e quanto, só com o que está no insumo ou nas relacionadas: '
         'BTG: Itaú até 4%, Santander 2%, Bradesco 1%; Goldman: até R$ 8,3 bi em 2027, segundo o InfoMoney; '
