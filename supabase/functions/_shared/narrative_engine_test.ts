@@ -818,10 +818,20 @@ function contextoBloqueio(): ChatContextPayload {
       periodo: 'Anunciado em 26/11/2026, para comandar a pasta a partir de 2027',
       estado: 'anunciado',
       fontes: ['RLBR-F03'],
+    }, {
+      id: 'JL318',
+      origem: 'luiz_inacio_lula_da_silva',
+      destino: 'andre_esteves',
+      tipo: 'encontro',
+      afirmacao: 'Lula organizou o jantar de empresários e banqueiros em 31/8. André Esteves estava entre os presentes.',
+      periodo: '31/8',
+      estado: 'retrato_documental',
+      fontes: ['JL-F01'],
     }],
     fontes: [
       { id: 'BP10', titulo: 'Perfil' },
       { id: 'RLBR-F03', titulo: 'Nota da Presidência' },
+      { id: 'JL-F01', titulo: 'Jantar de empresários e banqueiros organizado por Lula em 31/8', localizador: 'Lula anfitrião' },
     ],
   }
 }
