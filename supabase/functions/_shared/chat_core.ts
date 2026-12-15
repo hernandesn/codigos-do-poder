@@ -29,10 +29,43 @@ export const CHAT_RATE_LIMIT_PER_DAY = 200
 export const CHAT_MESSAGE_MAX = 2000
 export const CHAT_ENTITY_MAX = 6
 export const CHAT_MODEL_TIMEOUT_MS = 60_000
+/**
+ * Avançado narrativo e /roteiro. 120 s deixam 30 s de folga sob o wall clock
+ * de 150 s do plano free e sob o request idle timeout da plataforma (jan/2026).
+ * Básico, avançado legado e Telegram básico continuam em CHAT_MODEL_TIMEOUT_MS.
+ */
+export const CHAT_NARRATIVO_TIMEOUT_MS = 120_000
 /** Segunda tentativa de qualidade só se o stream ainda não passou deste prazo. */
 export const CHAT_RETRY_DEADLINE_MS = 25_000
-/** Segura a chamada deste usuário além do aborto de 60s. Um prazo menor liberaria outra chamada dele com a primeira ainda no provedor. */
-export const CHAT_LEASE_HOLD_MS = CHAT_MODEL_TIMEOUT_MS + 120_000
+/**
+ * Segura a vaga além do maior aborto (narrativo, 120 s). Um prazo menor
+ * liberaria outra chamada deste usuário com a primeira ainda no provedor.
+ * Não é o wall clock da função: esse continua no AbortSignal, abaixo de 150 s.
+ */
+export const CHAT_LEASE_HOLD_MS = CHAT_NARRATIVO_TIMEOUT_MS + 120_000
+
+/** Prazo do AbortSignal do pedido. Só narrativo e /roteiro saem dos 60 s. */
+export function prazoAbortoChatMs(modo?: 'roteiro' | 'avancado_narrativo' | null): number {
+  if (modo === 'roteiro' || modo === 'avancado_narrativo') return CHAT_NARRATIVO_TIMEOUT_MS
+  return CHAT_MODEL_TIMEOUT_MS
+}
+
+/**
+ * Modo para o sinal quando o corpo basta (Telegram, antes do prepare).
+ * Roteiro com a flag, ou avançado com o motor ligado e sem pauta.
+ * Básico, avançado legado, pauta e Telegram básico ficam indefinidos (60 s).
+ */
+export function modoDoPedidoParaPrazo(body: unknown): 'roteiro' | 'avancado_narrativo' | undefined {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return undefined
+  const row = body as Record<string, unknown>
+  const mensagem = typeof row.mensagem === 'string' ? row.mensagem.trim() : ''
+  const modeloBruto = typeof row.modelo === 'string' ? row.modelo : ''
+  if (roteiroHabilitado() && (modeloBruto === 'roteiro' || /^\/roteiro\b/i.test(mensagem))) return 'roteiro'
+  if (modeloBruto === 'avancado' && avancadoNarrativoLigado() && mensagem && !isPautaRequest(mensagem)) {
+    return 'avancado_narrativo'
+  }
+  return undefined
+}
 /** Vagas simultâneas no chat pago. Cada usuário ocupa no máximo uma. O teto diário de US$ 3 não muda. */
 export const CHAT_LEASE_SLOTS = 4
 /** Modos de orçamento. `roteiro` só entra no pedido com CHAT_ROTEIRO_HABILITADO (padrão desligado) e não é SKU de crédito. */
@@ -124,10 +157,26 @@ export function chatSpendCeilingUsd(modelo: Modelo, body: Record<string, unknown
  * chamada só e não entregou. A reserva e o max_tokens cabem neste valor.
  */
 export const ROTEIRO_TETO_USD = 0.137
-/** Menor que CHAT_MODEL_TIMEOUT_MS (60 s). Estouro troca para o modelo básico já mapeado. */
+/**
+ * Por chamada do roteiro, fora o investigador. O GLM mediu ~12 s para 2.400 tokens
+ * de saída (~7,5 s em 1.500). 20 s cobre essa etapa. Cinco chamadas a 30 s somariam
+ * 150 s e passariam do prazo global de 120 s (e do wall clock de 150 s, sem folga).
+ */
 export const ROTEIRO_TIMEOUT_MS = 20_000
+/**
+ * Investigador: a etapa que o plano corta primeiro. 30 s cabe no medido (~15 s se a
+ * saída for o dobro das outras) e a soma com as outras quatro a 20 s fica em 110 s,
+ * abaixo de CHAT_NARRATIVO_TIMEOUT_MS.
+ */
+export const ROTEIRO_TIMEOUT_INVESTIGADOR_MS = 30_000
 /** Piso de saída por etapa. Abaixo disso o JSON do roteiro nasce truncado e a fala não sai. */
 const ROTEIRO_MAX_TOKENS_PISO = 1500
+/**
+ * Investigador. O /roteiro Soros (chat_logs 187) morreu com 1648 tokens de saída
+ * cortados no teto de ~1500. 3000 cabe esse JSON e continua acima das outras etapas
+ * quando o plano precisa descer até o piso de 1500.
+ */
+export const ROTEIRO_MAX_TOKENS_INVESTIGADOR = 3000
 
 /** Prazo da chamada do roteiro. CHAT_ROTEIRO_TIMEOUT_MS só existe para o teste encurtar a espera. */
 export function roteiroTimeoutMs(): number {
@@ -138,6 +187,14 @@ export function roteiroTimeoutMs(): number {
   return Math.floor(n)
 }
 
+/** Investigador usa 30 s. Se o teste encurtou o prazo, todas as etapas obedecem o mesmo valor. */
+export function roteiroTimeoutDaEtapa(etapa: string): number {
+  const base = roteiroTimeoutMs()
+  if (etapa !== 'investigador') return base
+  if (base !== ROTEIRO_TIMEOUT_MS) return base
+  return ROTEIRO_TIMEOUT_INVESTIGADOR_MS
+}
+
 function bytesUtf8(texto: string): number {
   return new TextEncoder().encode(texto).byteLength
 }
@@ -145,19 +202,27 @@ function bytesUtf8(texto: string): number {
 /**
  * Custo teórico das cinco etapas, no mesmo preço e na mesma conta do avançado narrativo:
  * ceil(bytes/4) na entrada, max_tokens na saída, etapa anterior e FALA_ATUAL no teto
- * (max_tokens × 4 caracteres). Pessimista: não usa o preço de lista, que é menor.
+ * (max_tokens × 4 caracteres). O investigador pode ter teto próprio. Pessimista:
+ * não usa o preço de lista, que é menor.
  */
-function custoBrutoRoteiro(pergunta: string, recorteJson: string, maxTokens: number, pressaoCrime: boolean): number {
+function custoBrutoRoteiro(
+  pergunta: string,
+  recorteJson: string,
+  maxTokens: number,
+  pressaoCrime: boolean,
+  maxTokensInvestigador = maxTokens,
+): number {
   const preco = CHAT_OUTPUT_USD_PER_TOKEN.avancado
   let anterior = ''
   let soma = 0
   for (const etapa of ETAPAS_LLM) {
+    const teto = etapa === 'investigador' ? maxTokensInvestigador : maxTokens
     const system = systemDaEtapa(etapa, pressaoCrime)
     let user = textoMensagemEtapa(pergunta, recorteJson, anterior || undefined)
     if (etapa === 'correcao') user += `\n\nPASSAGENS:\n[]\n\nFALA_ATUAL:\n${'x'.repeat(maxTokens * 4)}`
     const inputTokens = Math.ceil((bytesUtf8(system) + bytesUtf8(user)) / 4)
-    soma += (inputTokens + maxTokens) * preco
-    anterior = 'x'.repeat(maxTokens * 4)
+    soma += (inputTokens + teto) * preco
+    anterior = 'x'.repeat(teto * 4)
   }
   return Math.ceil(soma * 1_000_000) / 1_000_000
 }
@@ -176,7 +241,13 @@ function maiorInteiroQueCabe(lo: number, hi: number, cabe: (n: number) => boolea
 
 export interface PlanoOrcamentoRoteiro {
   recorteJson: string
+  /** Saída das etapas que não são o investigador. */
   maxTokens: number
+  /**
+   * Saída do investigador. Alvo 3000, acima das outras quando o teto aperta.
+   * Sobe junto com elas até ROTEIRO_MAX_TOKENS se a reserva inteira couber.
+   */
+  maxTokensInvestigador: number
   /** Nunca passa de ROTEIRO_TETO_USD, mesmo quando `cabe` é false. */
   usd: number
   /** False: nem o recorte mínimo válido cabe no piso de tokens. Não chamar o modelo. */
@@ -315,29 +386,47 @@ function montarRecorteReduzido(payload: ChatContextPayload, nRel: number, nCasos
  * a mesma de estimarOrcamentoAvancadoNarrativo: ceil(bytes/4) + max_tokens.
  * Não dobra por cache, não multiplica por CHAT_MAX_ATTEMPTS e não usa o stub
  * ROTEIRO_INTERNO. O resultado nunca passa de ROTEIRO_TETO_USD. O piso de
- * max_tokens é 1500 e o teto de cada etapa é ROTEIRO_MAX_TOKENS. Se o recorte
- * inteiro não cabe nesse piso, saem relações, casos, fontes e entidades do
- * fim das listas, com as âncoras restantes ainda consistentes. Não há corte
- * no meio do JSON. Se nem o mínimo (raízes e listas vazias) cabe, `cabe` é false.
+ * max_tokens é 1500 e o teto de cada etapa é ROTEIRO_MAX_TOKENS. O investigador
+ * mira 3000 e não fica abaixo das outras. Se o recorte inteiro não cabe com
+ * esse investigador e as outras no piso, saem relações, casos, fontes e entidades
+ * do fim das listas, com as âncoras restantes ainda consistentes. Não há corte
+ * no meio do JSON. No recorte mínimo, o investigador desce até 1500. Se nem
+ * isso cabe, `cabe` é false.
  */
 export function planejarOrcamentoRoteiro(pergunta: string, recorteJson: string, pressaoCrime = false): PlanoOrcamentoRoteiro {
-  const cabeEm = (maxTokens: number, recorte: string) =>
-    custoBrutoRoteiro(pergunta, recorte, maxTokens, pressaoCrime) <= ROTEIRO_TETO_USD + 1e-9
-  const fechar = (recorte: string, reduzido: boolean): PlanoOrcamentoRoteiro | null => {
-    if (!cabeEm(ROTEIRO_MAX_TOKENS_PISO, recorte)) return null
-    const maxTokens = cabeEm(ROTEIRO_MAX_TOKENS, recorte)
-      ? ROTEIRO_MAX_TOKENS
-      : maiorInteiroQueCabe(ROTEIRO_MAX_TOKENS_PISO, ROTEIRO_MAX_TOKENS, (n) => cabeEm(n, recorte))
-    const usd = Math.min(ROTEIRO_TETO_USD, custoBrutoRoteiro(pergunta, recorte, maxTokens, pressaoCrime))
-    return { recorteJson: recorte, maxTokens, usd, cabe: true, reduzido }
-  }
-  const recusar = (recorte: string, reduzido: boolean): PlanoOrcamentoRoteiro => ({
+  const invAlvo = Math.min(ROTEIRO_MAX_TOKENS, ROTEIRO_MAX_TOKENS_INVESTIGADOR)
+  const cabeCom = (maxOutros: number, maxInv: number, recorte: string) =>
+    custoBrutoRoteiro(pergunta, recorte, maxOutros, pressaoCrime, maxInv) <= ROTEIRO_TETO_USD + 1e-9
+  const montar = (recorte: string, maxTokens: number, maxInv: number, cabe: boolean, reduzido: boolean): PlanoOrcamentoRoteiro => ({
     recorteJson: recorte,
-    maxTokens: ROTEIRO_MAX_TOKENS_PISO,
-    usd: Math.min(ROTEIRO_TETO_USD, custoBrutoRoteiro(pergunta, recorte, ROTEIRO_MAX_TOKENS_PISO, pressaoCrime)),
-    cabe: false,
+    maxTokens,
+    maxTokensInvestigador: maxInv,
+    usd: Math.min(ROTEIRO_TETO_USD, custoBrutoRoteiro(pergunta, recorte, maxTokens, pressaoCrime, maxInv)),
+    cabe,
     reduzido,
   })
+  const fechar = (recorte: string, reduzido: boolean): PlanoOrcamentoRoteiro | null => {
+    if (!cabeCom(ROTEIRO_MAX_TOKENS_PISO, invAlvo, recorte)) return null
+    const maxTokens = maiorInteiroQueCabe(ROTEIRO_MAX_TOKENS_PISO, ROTEIRO_MAX_TOKENS, (n) => {
+      const inv = Math.min(ROTEIRO_MAX_TOKENS, Math.max(n, invAlvo))
+      return cabeCom(n, inv, recorte)
+    })
+    const maxInv = Math.min(ROTEIRO_MAX_TOKENS, Math.max(maxTokens, invAlvo))
+    if (!cabeCom(maxTokens, maxInv, recorte)) return null
+    return montar(recorte, maxTokens, maxInv, true, reduzido)
+  }
+  const recusar = (recorte: string, reduzido: boolean): PlanoOrcamentoRoteiro =>
+    montar(recorte, ROTEIRO_MAX_TOKENS_PISO, ROTEIRO_MAX_TOKENS_PISO, false, reduzido)
+  const baixarInvestigador = (recorte: string): PlanoOrcamentoRoteiro => {
+    if (!cabeCom(ROTEIRO_MAX_TOKENS_PISO, ROTEIRO_MAX_TOKENS_PISO, recorte)) return recusar(recorte, true)
+    const maxInv = maiorInteiroQueCabe(
+      ROTEIRO_MAX_TOKENS_PISO,
+      invAlvo,
+      (n) => cabeCom(ROTEIRO_MAX_TOKENS_PISO, n, recorte),
+    )
+    const maxTokens = maiorInteiroQueCabe(ROTEIRO_MAX_TOKENS_PISO, maxInv, (n) => cabeCom(n, maxInv, recorte))
+    return montar(recorte, maxTokens, maxInv, true, true)
+  }
 
   const cheio = fechar(recorteJson, false)
   if (cheio) return cheio
@@ -354,15 +443,16 @@ export function planejarOrcamentoRoteiro(pergunta: string, recorteJson: string, 
   const totalRel = Array.isArray(payload.relacoes) ? payload.relacoes.length : 0
   const totalCasos = Array.isArray(payload.casos) ? payload.casos.length : 0
   const jsonDe = (nRel: number, nCasos: number) => JSON.stringify(montarRecorteReduzido(payload, nRel, nCasos))
-  if (!cabeEm(ROTEIRO_MAX_TOKENS_PISO, jsonDe(0, 0))) return recusar(jsonDe(0, 0), true)
+  const minimo = jsonDe(0, 0)
+  if (!cabeCom(ROTEIRO_MAX_TOKENS_PISO, invAlvo, minimo)) return baixarInvestigador(minimo)
 
-  const nRel = maiorInteiroQueCabe(0, totalRel, (n) => cabeEm(ROTEIRO_MAX_TOKENS_PISO, jsonDe(n, 0)))
-  const nCasos = totalCasos > 0 && cabeEm(ROTEIRO_MAX_TOKENS_PISO, jsonDe(nRel, 1))
-    ? maiorInteiroQueCabe(0, totalCasos, (n) => cabeEm(ROTEIRO_MAX_TOKENS_PISO, jsonDe(nRel, n)))
+  const nRel = maiorInteiroQueCabe(0, totalRel, (n) => cabeCom(ROTEIRO_MAX_TOKENS_PISO, invAlvo, jsonDe(n, 0)))
+  const nCasos = totalCasos > 0 && cabeCom(ROTEIRO_MAX_TOKENS_PISO, invAlvo, jsonDe(nRel, 1))
+    ? maiorInteiroQueCabe(0, totalCasos, (n) => cabeCom(ROTEIRO_MAX_TOKENS_PISO, invAlvo, jsonDe(nRel, n)))
     : 0
   const json = jsonDe(nRel, nCasos)
   const plano = fechar(json, true)
-  if (!plano) return recusar(json, true)
+  if (!plano) return baixarInvestigador(json)
   return plano
 }
 
@@ -551,6 +641,13 @@ function etapasAindaVaoRodar(etapa: string): number {
   return 0
 }
 
+/** Etapas do roteiro depois da que está na mesa. Investigador deixa quatro. */
+function etapasRoteiroDepois(etapa: string): number {
+  const indice = (ETAPAS_LLM as readonly string[]).indexOf(etapa)
+  if (indice < 0) return ETAPAS_LLM.length
+  return ETAPAS_LLM.length - indice - 1
+}
+
 /**
  * Preço de lista OpenRouter em USD/token, em 2026-11-17. Não é o teto de max_price.
  * Básico (DeepSeek V4.1 Flash): prompt 0.000000036, completion 0.0000005.
@@ -584,6 +681,35 @@ export function chatPartialSpendUsd(
   const bruto = inputTokens * price.prompt + outputTokens * price.completion
   const arred = Math.ceil(bruto * 1_000_000) / 1_000_000
   return Math.min(teto, arred)
+}
+
+export type ChamadaGastoLista = {
+  modelo: Modelo
+  body: Record<string, unknown>
+  /** Caracteres já recebidos nesta chamada. Saída vazia ainda cobra a entrada. */
+  caracteres: number
+  /** null quando o provedor não mandou usage.cost. */
+  custo: number | null
+}
+
+/**
+ * Falha sem entrega. Soma o usage.cost que veio e, nas chamadas sem ele,
+ * o preço de lista: ceil(bytes do body / 4) × prompt, ceil(caracteres / 3) × completion.
+ * Sobe ao quantum de 1e-6 e nunca passa da reserva. Não usa a reserva inteira no lugar do gasto.
+ */
+export function custoFalhaSemEntregaUsd(chamadas: readonly ChamadaGastoLista[], reserva: number): number {
+  let soma = 0
+  for (const chamada of chamadas) {
+    if (chamada.custo !== null && Number.isFinite(chamada.custo) && chamada.custo >= 0) {
+      soma += chamada.custo
+      continue
+    }
+    const restante = Math.max(0, reserva - soma)
+    soma += chatPartialSpendUsd(chamada.modelo, chamada.body, 1, chamada.caracteres, restante)
+  }
+  if (!Number.isFinite(soma) || soma <= 0) return 0
+  const arred = Math.ceil(soma * 1_000_000 - 1e-9) / 1_000_000
+  return Math.min(reserva, arred)
 }
 export function resolveDailyBudgetUsd(raw: string | undefined): number | null {
   if (raw === undefined || raw.trim() === '') return CHAT_DAILY_BUDGET_USD
@@ -7857,8 +7983,10 @@ type EntradaStream = {
  * Não passa pela trava jurídica do chat: a salvaguarda é o verificador por elo.
  * Fala vazia, ou o que sobra curto demais depois de tirar frase reprovada, devolve o crédito
  * e não debita. O orçamento diário recebe o custo conhecido, nunca acima da reserva.
- * Se alguma chamada não trouxe custo, commitBudget fica com a reserva inteira, nunca 0.
- * Sem chamada, crédito e orçamento voltam. Sem erro, a fala sai inteira.
+ * Entrega com alguma chamada sem usage.cost liquida a reserva inteira, nunca 0.
+ * Falha sem entrega (aborta, parse, teto) estima pelo preço de lista o que já foi
+ * enviado e recebido, sobe a 1e-6 e não passa da reserva. Sem chamada, crédito e
+ * orçamento voltam. Sem erro, a fala sai inteira.
  * O teto de US$ 0,137 é duro: ao estourar, o AbortController da chamada é abortado,
  * o texto parcial não volta e a etapa seguinte não abre. Sem usage.cost a conta
  * soma o prompt (bytes/4 × preço de entrada) antes de aceitar o delta.
@@ -7875,13 +8003,16 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
   let ultimaEtapa = 'inicio'
   let ultimoMotivo: string | null = null
   let estouroTeto = false
+  const chamadasGasto: ChamadaGastoLista[] = []
   const custoDesconhecido = () => chamadasIniciadas > 0 && chamadasSemCusto > 0
   const valorCusto = () => {
     if (custoDesconhecido()) return prepared.estimate
     return custoSoma > prepared.estimate ? prepared.estimate : custoSoma
   }
+  const custoDaFalha = () => custoFalhaSemEntregaUsd(chamadasGasto, prepared.estimate)
   const custoParaLog = () => {
     if (chamadasIniciadas === 0) return 0
+    if (custoDesconhecido()) return custoDaFalha()
     return valorCusto()
   }
   const custoConhecido = (): number | null => (custoDesconhecido() || chamadasIniciadas === 0) ? null : valorCusto()
@@ -7897,10 +8028,10 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
       await releasePair(db, prepared.reservation, prepared.reservation.pedidoId)
       return
     }
-    // Sem usage.cost: não solta o orçamento e não grava 0.
+    // Sem usage.cost na falha: preço de lista do que já correu, nunca a reserva inteira e nunca 0.
     if (custoDesconhecido()) {
       registrarCustoDesconhecido()
-      await soltarCreditoEGravarOrcamento(db, prepared, prepared.estimate)
+      await soltarCreditoEGravarOrcamento(db, prepared, custoDaFalha())
       return
     }
     await soltarCreditoEGravarOrcamento(db, prepared, valorCusto())
@@ -7934,6 +8065,7 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
       ? provider as Record<string, unknown>
       : undefined
     let gastoTeto = 0
+    let repeticoesPedido = 0
     const llm = {
       async complete(messages: Array<{ role: 'system' | 'user'; content: string }>, opts?: { maxTokens?: number; temperature?: number }) {
         input.signal.throwIfAborted()
@@ -7943,8 +8075,9 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
           throw new OrcamentoRoteiroError()
         }
         ultimaEtapa = etapaDoPrompt(messages[0]?.content ?? '')
-        const maxTokens = Math.min(opts?.maxTokens ?? plano.maxTokens, plano.maxTokens)
-        const enviar = async (modelo: 'avancado' | 'basico', recorteJson: string | null) => {
+        const tetoEtapa = ultimaEtapa === 'investigador' ? plano.maxTokensInvestigador : plano.maxTokens
+        const maxTokens = Math.min(opts?.maxTokens ?? tetoEtapa, tetoEtapa)
+        const enviar = async (modelo: 'avancado' | 'basico', recorteJson: string | null, teto: number) => {
           const preparadas = messages.map((mensagem) => mensagem.role === 'user'
             ? { ...mensagem, content: substituirRecorteUsuario(mensagem.content, recorteJson) }
             : mensagem)
@@ -7954,16 +8087,17 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
             model: MODEL_SLUGS[modelo],
             messages: preparadas,
             temperature: opts?.temperature ?? CHAT_TEMPERATURE,
-            max_tokens: maxTokens,
+            max_tokens: teto,
             stream: true,
             stream_options: { include_usage: true },
             reasoning: CHAT_REASONING[modelo],
           }
           if (provedor) body.provider = provedor
-          const prazo = prazoRoteiro(input.signal, roteiroTimeoutMs())
+          const prazo = prazoRoteiro(input.signal, roteiroTimeoutDaEtapa(ultimaEtapa))
           chamadasIniciadas += 1
           let texto = ''
           let local: OpenRouterUsage | undefined
+          let finishReason = ''
           let conheceuCusto = false
           let saidaUsd = 0
           let promptNaConta = false
@@ -7979,6 +8113,7 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
                 const parte = chunk.usage.cost
                 if (typeof parte === 'number' && Number.isFinite(parte) && parte >= 0) conheceuCusto = true
               }
+              if (typeof chunk.finish_reason === 'string' && chunk.finish_reason) finishReason = chunk.finish_reason
               if (conheceuCusto && typeof local?.cost === 'number' && gastoTeto + local.cost > ROTEIRO_TETO_USD + 1e-9) {
                 estourar()
               }
@@ -8004,14 +8139,16 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
             throw err
           } finally {
             prazo.cancel()
-            if (conheceuCusto && typeof local?.cost === 'number') {
-              custoSoma += local.cost
-              gastoTeto += local.cost
+            const custo = conheceuCusto && typeof local?.cost === 'number' ? local.cost : null
+            if (custo !== null) {
+              custoSoma += custo
+              gastoTeto += custo
             } else {
               chamadasSemCusto += 1
               if (!promptNaConta) gastoTeto += promptUsd
               gastoTeto += saidaUsd
             }
+            chamadasGasto.push({ modelo, body, caracteres: texto.length, custo })
             usage = {
               prompt_tokens: (usage?.prompt_tokens ?? 0) + (local?.prompt_tokens ?? 0),
               completion_tokens: (usage?.completion_tokens ?? 0) + (local?.completion_tokens ?? 0),
@@ -8019,12 +8156,45 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
               cost: valorCusto(),
             }
           }
-          return texto
+          const tokensSaida = local?.completion_tokens
+          const cortou = finishReason === 'length'
+            || finishReason === 'max_tokens'
+            || (typeof tokensSaida === 'number' && tokensSaida === teto)
+          return { texto, cortou }
+        }
+        const aceitar = (resultado: { texto: string; cortou: boolean }): string | null => {
+          if (resultado.cortou || !jsonObjetoFechado(resultado.texto)) return repararTextoJson(resultado.texto)
+          return resultado.texto
         }
         try {
-          const texto = await enviar('avancado', plano.recorteJson)
-          ultimoMotivo = null
-          return texto
+          const primeiro = await enviar('avancado', plano.recorteJson, maxTokens)
+          const reparado = aceitar(primeiro)
+          if (reparado !== null) {
+            ultimoMotivo = null
+            return reparado
+          }
+          const tetoRetry = Math.min(maxTokens, AVANCADO_NARRATIVO_RETRY_MAX_TOKENS)
+          const custoRetry = estimarChamadaComRecorte(messages, 'avancado', tetoRetry, plano.recorteJson)
+          const futuras = (prepared.estimate / ETAPAS_LLM.length) * etapasRoteiroDepois(ultimaEtapa)
+          const tetoGasto = Math.min(prepared.estimate, ROTEIRO_TETO_USD)
+          const cabeRepetir = !input.signal.aborted
+            && !estouroTeto
+            && !custoDesconhecido()
+            && repeticoesPedido < 1
+            && custoSoma + custoRetry + futuras <= tetoGasto + 1e-9
+          if (!cabeRepetir) {
+            ultimoMotivo = 'parse_json'
+            return primeiro.texto
+          }
+          repeticoesPedido += 1
+          const segundo = await enviar('avancado', plano.recorteJson, tetoRetry)
+          const deNovo = aceitar(segundo)
+          if (deNovo !== null) {
+            ultimoMotivo = null
+            return deNovo
+          }
+          ultimoMotivo = 'parse_json'
+          return segundo.texto
         } catch (err) {
           if (estouroTeto || ehOrcamentoRoteiro(err)) {
             estouroTeto = true
@@ -8049,9 +8219,14 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
             throw new OrcamentoRoteiroError()
           }
           try {
-            const texto = await enviar('basico', null)
-            ultimoMotivo = null
-            return texto
+            const fallback = await enviar('basico', null, maxTokens)
+            const util = aceitar(fallback)
+            if (util !== null) {
+              ultimoMotivo = null
+              return util
+            }
+            ultimoMotivo = 'parse_json'
+            return fallback.texto
           } catch (err2) {
             if (estouroTeto || ehOrcamentoRoteiro(err2)) {
               estouroTeto = true
@@ -8209,7 +8384,8 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
  * IDs crus e snake_case fora do mapa saem em limparFalaRoteiro.
  * Fala vazia, ou o que sobra curto demais depois de tirar frase reprovada, devolve o crédito
  * e não debita. O orçamento diário recebe o custo conhecido, nunca acima da reserva.
- * Custo ausente em qualquer chamada liquida a reserva inteira, nunca 0.
+ * Entrega com custo ausente liquida a reserva inteira, nunca 0. Falha sem entrega
+ * (prazo, usuário, JSON) estima pelo preço de lista e não lança a reserva inteira.
  */
 async function streamAvancadoNarrativo(input: EntradaStream): Promise<number> {
   const perguntaIlegal = !!input.prepared.pressure
@@ -8229,14 +8405,17 @@ async function streamAvancadoNarrativo(input: EntradaStream): Promise<number> {
   let avisouCustoDesconhecido = false
   let ultimaEtapa = 'inicio'
   let ultimoMotivo: string | null = null
+  const chamadasGasto: ChamadaGastoLista[] = []
   const custoDesconhecido = () => chamadasIniciadas > 0 && chamadasSemCusto > 0
-  // Commit não passa da reserva. Byte-fallback (~1 token/byte) pode cobrar ~4× na chave.
+  // Entrega com custo ausente liquida a reserva. Falha usa custoDaFalha, no preço de lista.
   const valorCusto = () => {
     if (custoDesconhecido()) return prepared.estimate
     return custoSoma > prepared.estimate ? prepared.estimate : custoSoma
   }
+  const custoDaFalha = () => custoFalhaSemEntregaUsd(chamadasGasto, prepared.estimate)
   const custoParaLog = () => {
     if (chamadasIniciadas === 0) return 0
+    if (custoDesconhecido()) return custoDaFalha()
     return valorCusto()
   }
   const custoConhecido = (): number | null => (custoDesconhecido() || chamadasIniciadas === 0) ? null : valorCusto()
@@ -8254,7 +8433,7 @@ async function streamAvancadoNarrativo(input: EntradaStream): Promise<number> {
     }
     if (custoDesconhecido()) {
       registrarCustoDesconhecido()
-      await soltarCreditoEGravarOrcamento(db, prepared, prepared.estimate)
+      await soltarCreditoEGravarOrcamento(db, prepared, custoDaFalha())
       return
     }
     await soltarCreditoEGravarOrcamento(db, prepared, valorCusto())
@@ -8314,8 +8493,10 @@ async function streamAvancadoNarrativo(input: EntradaStream): Promise<number> {
             ultimoMotivo = input.signal.aborted ? 'abortado' : motivoDeErro(err)
             throw err
           } finally {
-            if (conheceuCusto && typeof local?.cost === 'number') custoSoma += local.cost
+            const custo = conheceuCusto && typeof local?.cost === 'number' ? local.cost : null
+            if (custo !== null) custoSoma += custo
             else chamadasSemCusto += 1
+            chamadasGasto.push({ modelo: 'avancado', body, caracteres: texto.length, custo })
             usage = {
               prompt_tokens: (usage?.prompt_tokens ?? 0) + (local?.prompt_tokens ?? 0),
               completion_tokens: (usage?.completion_tokens ?? 0) + (local?.completion_tokens ?? 0),

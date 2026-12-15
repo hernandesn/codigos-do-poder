@@ -2,8 +2,8 @@
 // verify_jwt no gateway é a trava principal; aqui ainda exigimos sub.
 
 import {
-  CHAT_MODEL_TIMEOUT_MS,
   OPENROUTER_KEY_URL,
+  prazoAbortoChatMs,
   OPENROUTER_URL,
   chatErrorMessage,
   createFetchWebSearch,
@@ -91,6 +91,13 @@ export function resetMemoryForTests(): void {
   pgDb = null
 }
 
+/** O handler guarda o banco em memória. O teste semeia crédito antes do POST. */
+export function memoryDbForTests() {
+  if (readEnv('CHAT_DB') !== 'memory') return null
+  if (!memory) memory = createMemoryDb()
+  return memory
+}
+
 function sse(events: ChatSseEvent[], status: number, extra: Record<string, string>): Response {
   const body = events.map(formatSse).join('')
   return new Response(body, {
@@ -170,7 +177,9 @@ export async function handleChatRequest(req: Request): Promise<Response> {
   if (!prepared.ok) return sse([prepared.event], prepared.httpStatus, headers)
 
   const localAbort = new AbortController()
-  const timeout = AbortSignal.timeout(CHAT_MODEL_TIMEOUT_MS)
+  // prepareChat já devolveu o modo. O sinal nasce aqui, não antes: básico e
+  // avançado legado ficam em 60 s; narrativo e /roteiro em 120 s.
+  const timeout = AbortSignal.timeout(prazoAbortoChatMs(prepared.modoContexto))
   const onUserAbort = () => localAbort.abort('client')
   const onTimeout = () => localAbort.abort('timeout')
   req.signal.addEventListener('abort', onUserAbort)
