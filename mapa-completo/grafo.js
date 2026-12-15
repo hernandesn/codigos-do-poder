@@ -691,12 +691,10 @@
   function swatchLinha(tipo) {
     const i = document.createElement('i');
     i.className = 'grafo-ln grafo-ln-' + tipo;
-    const cor = tipo === 'alta' ? '#d8cbb0' : tipo === 'media' ? '#c49660' : '#b5afc4';
     i.style.display = 'inline-block';
     i.style.width = '28px';
     i.style.marginRight = '6px';
     i.style.verticalAlign = 'middle';
-    i.style.borderTop = '2px ' + (tipo === 'alta' ? 'solid' : tipo === 'media' ? 'dashed' : 'dotted') + ' ' + cor;
     return i;
   }
 
@@ -730,19 +728,25 @@
     for (const item of [linhaNo('ipes', ' ligações'), linhaNo('rf', ''), linhaNo('papacy', ''), linhaNo('kochpac', ', grupo à parte')]) if (item) polos.append(item);
     const cont = contagemConfianca(cena);
     const linhas = document.createElement('ul');
-    for (const [tipo, rotulo] of [['alta', 'confiança alta'], ['media', 'média'], ['baixa', 'baixa']]) {
+    for (const [tipo, rotulo] of [['alta', 'confiança alta'], ['media', 'confiança média'], ['baixa', 'confiança baixa']]) {
       const li = document.createElement('li');
       li.append(swatchLinha(tipo));
       li.append(document.createTextNode(rotulo + ' · ' + fmt(cont[tipo] || 0)));
       linhas.append(li);
     }
+    const estado = document.createElement('p');
+    estado.className = 'grafo-nota';
+    estado.style.gridColumn = '1 / -1';
+    estado.style.margin = '0';
+    estado.style.fontSize = estreita ? '12px' : '13px';
+    estado.textContent = 'Estado (etiqueta, não muda o traço): histórico · anunciado · Pista não corroborada. O traço é a confiança. O estado é a etiqueta.';
     const nota = document.createElement('p');
     nota.className = 'grafo-nota';
     nota.style.gridColumn = '1 / -1';
     nota.style.margin = '0';
     nota.style.fontSize = estreita ? '12px' : '13px';
     nota.textContent = fmt(cena.nos.length) + ' fichas e ' + fmt(cena.ligacoes.length) + ' ligações. Posições por layout de força, sem sentido geográfico. Os grupos que não se ligam ao núcleo principal ficam em volta. O KochPAC forma um grupo à parte, à direita.';
-    box.append(polos, linhas, nota);
+    box.append(polos, linhas, estado, nota);
   }
 
   function garantirPos() {

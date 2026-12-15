@@ -8,9 +8,9 @@ from pathlib import Path
 SCRIPTS = Path(__file__).resolve().parent
 SITE = SCRIPTS.parent.parent
 # index.html da raiz é a landing (#23); o app do atlas foi para mapa/index.html.
-INDEX_SHA = 'a078fa4ef1bf4f55a449a792c259017f7a095450da90a806918bd1accfb09515'
+INDEX_SHA = '6aa78c77a35783a7505c272792a94515186119253e14997fa8fc866bb62ec647'
 # O atlas (app do mural com o grafo) é mapa/index.html, gerado pelo construir_mapa.py da pesquisa.
-MAPA_SHA = '1241e78ff1e053a2dd8666a5c94d89826d49cb827a5157f17389725e42f42cee'
+MAPA_SHA = 'a217e5d0605aba21373304bc11a019945bffd88246f707a0d65ecd965299708a'
 TURNSTILE_STYLE_ATTR = "style-src-attr 'unsafe-hashes' 'sha256-HcrxrymsUfZBh2iqACpi+YzaRtmhmGlNKYCmyB23K2o='"
 
 
