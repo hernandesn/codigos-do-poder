@@ -3,6 +3,7 @@ import {
   CHAT_COST_ESTIMATE_USD,
   chatSpendCeilingUsd,
   CHAT_LEASE_HOLD_MS,
+  CHAT_LEASE_SLOTS,
   CHAT_MODEL_TIMEOUT_MS,
   CHAT_ERROR_STATUS,
   assessInferenceKey,
@@ -52,7 +53,7 @@ import { createFetchOpenRouter, parseOpenRouterBlock } from './openrouter_stream
 
 
 
-import { comLegado } from './chat_env_fixture.ts'
+import { comEnv, comLegado } from './chat_env_fixture.ts'
 
 function testLegado(name: string, fn: () => void | Promise<void>): void {
   Deno.test(name, () => comLegado(fn))
@@ -369,7 +370,9 @@ testLegado('A2 com seleção ainda busca o texto e não limpa pergunta curta', a
     eq(queries[0], primeira, 'consulta o texto')
     assert(!queries.includes(''), 'pergunta curta não dispara a limpeza')
     assert(queries.length <= 8, 'teto de chamadas')
-    eq(store.releaseCalls, 1, 'devolve crédito')
+    // Nome próprio ausente recusa antes da reserva: não há crédito para devolver.
+    eq(store.reserveCalls, 0, 'não reserva')
+    eq(store.releaseCalls, 0, 'não devolve o que não reservou')
   }
   const store = db()
   const queries: (string | null)[] = []
@@ -389,7 +392,8 @@ testLegado('A2 com seleção ainda busca o texto e não limpa pergunta curta', a
   assert(queries.includes('barao maua'), 'limpa uma vez quando o texto longo volta vazio')
   assert(idCalls.includes('ausente'), 'também consulta a seleção')
   assert(queries.length <= 8, 'teto de chamadas')
-  eq(store.releaseCalls, 1, 'devolve crédito')
+  eq(store.reserveCalls, 0, 'nome ausente não reserva')
+  eq(store.releaseCalls, 0, 'não devolve o que não reservou')
 })
 
 testLegado('A2 não repete consulta quando a primeira já tem contexto', async () => {
@@ -1000,6 +1004,66 @@ testLegado('lease não vence no meio do aborto', async () => {
   assert(await store.acquirePaidLease('pedido-2', CHAT_LEASE_HOLD_MS, new Date(start.getTime() + CHAT_LEASE_HOLD_MS)), 'só depois do prazo inteiro')
   await store.releasePaidLease('pedido-2')
   assert(await store.acquirePaidLease('pedido-3', CHAT_LEASE_HOLD_MS, start), 'release devolve')
+})
+
+testLegado('lease por usuário: dois seguem, o mesmo bloqueia, a quinta vaga e o vencido', async () => {
+  eq(CHAT_LEASE_SLOTS, 4, 'quatro vagas')
+  const start = CLOCK()
+  const ids = [
+    USER,
+    OTHER,
+    '33333333-3333-4333-8333-333333333333',
+    '44444444-4444-4444-8444-444444444444',
+    '55555555-5555-4555-8555-555555555555',
+  ]
+  const store = db()
+  assert(await store.acquirePaidLease('a', CHAT_LEASE_HOLD_MS, start, ids[0]), 'usuário 1')
+  assert(await store.acquirePaidLease('b', CHAT_LEASE_HOLD_MS, start, ids[1]), 'usuário 2 ao mesmo tempo')
+  assert(!(await store.acquirePaidLease('a2', CHAT_LEASE_HOLD_MS, start, ids[0])), 'o mesmo usuário fica ocupado')
+  assert(await store.acquirePaidLease('c', CHAT_LEASE_HOLD_MS, start, ids[2]), 'usuário 3')
+  assert(await store.acquirePaidLease('d', CHAT_LEASE_HOLD_MS, start, ids[3]), 'usuário 4')
+  assert(!(await store.acquirePaidLease('e', CHAT_LEASE_HOLD_MS, start, ids[4])), 'a quinta vaga não entra')
+  await store.releasePaidLease('b')
+  assert(await store.acquirePaidLease('e', CHAT_LEASE_HOLD_MS, start, ids[4]), 'vaga liberada')
+  const vencido = db()
+  assert(await vencido.acquirePaidLease('velho', CHAT_LEASE_HOLD_MS, start, USER), 'segura')
+  const noPrazo = new Date(start.getTime() + CHAT_LEASE_HOLD_MS)
+  assert(await vencido.acquirePaidLease('novo', CHAT_LEASE_HOLD_MS, noPrazo, USER), 'lease vencido é reutilizado')
+  assert(await vencido.acquirePaidLease('outro', CHAT_LEASE_HOLD_MS, noPrazo, OTHER), 'o outro usuário não herda o bloqueio')
+})
+
+testLegado('dois usuários passam juntos e a quinta vaga recebe ocupado', async () => {
+  const store = db()
+  const key = acceptedKey()
+  let release: (() => void) | undefined
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  const model = scripted(async function* () {
+    yield { delta: answerJson().slice(0, 20) }
+    await gate
+    yield { delta: answerJson().slice(20) }
+    yield { usage: { cost: 0.0002 } }
+  })
+  const primeiro = chat({ database: store, openrouter: model.client, inferenceKey: key, userId: USER })
+  const segundo = chat({ database: store, openrouter: model.client, inferenceKey: key, userId: OTHER })
+  const limite = Date.now() + 2000
+  while (model.calls.length < 2) {
+    if (Date.now() > limite) throw new Error('os dois usuários não chegaram ao modelo')
+    await new Promise((resolve) => setTimeout(resolve, 15))
+  }
+  const u3 = '33333333-3333-4333-8333-333333333333'
+  const u4 = '44444444-4444-4444-8444-444444444444'
+  const u5 = '55555555-5555-4555-8555-555555555555'
+  assert(await store.acquirePaidLease('extra-3', CHAT_LEASE_HOLD_MS, CLOCK(), u3), 'terceira vaga')
+  assert(await store.acquirePaidLease('extra-4', CHAT_LEASE_HOLD_MS, CLOCK(), u4), 'quarta vaga')
+  const quinto = await chat({ database: store, openrouter: model.client, inferenceKey: key, userId: u5 })
+  eq((quinto.events[0].data as { code: string }).code, 'ocupado', 'quinta vaga')
+  eq((quinto.events[0].data as { message: string }).message, chatErrorMessage('ocupado'), 'mensagem oficial')
+  eq(model.calls.length, 2, 'o quinto não chama o modelo')
+  const deNovo = await chat({ database: store, openrouter: model.client, inferenceKey: key, userId: USER })
+  eq((deNovo.events[0].data as { code: string }).code, 'ocupado', 'o mesmo usuário com pedido em curso')
+  release?.()
+  const ambos = await Promise.all([primeiro, segundo])
+  eq(ambos.filter((item) => item.httpStatus === 200).length, 2, 'os dois entregam')
 })
 
 testLegado('402 e 403 de limite não vazam a chave', async () => {
@@ -1863,6 +1927,67 @@ testLegado('CRED1 pg releaseReserve retorna saldos atuais, lança em ok false e 
   }
 })
 
+testLegado('pg lease cai no singleton quando a função por usuário não existe', async () => {
+  // O runner offline do Node não resolve npm:postgres. O Deno carrega o adaptador sem abrir conexão.
+  if (typeof Deno.version === 'undefined') return
+  const { adapt } = await import('./pg_chat_db.ts')
+  const textoDe = (strings: TemplateStringsArray) => strings.join(' ')
+  const tagDe = (aoVer: (texto: string) => unknown) => {
+    const tag = (strings: TemplateStringsArray, ..._values: unknown[]) => {
+      const saida = aoVer(textoDe(strings))
+      return Promise.resolve(saida)
+    }
+    return tag as never
+  }
+  const ausente = (nome: string, code?: string) => {
+    const err = new Error(`function chat_private.${nome} does not exist`)
+    if (code) (err as { code?: string }).code = code
+    return err
+  }
+  const chamadas: string[] = []
+  const db = adapt(tagDe((texto) => {
+    chamadas.push(texto)
+    if (texto.includes('chat_paid_acquire_usuario')) throw ausente('chat_paid_acquire_usuario', '42883')
+    if (texto.includes('chat_paid_release_usuario')) throw ausente('chat_paid_release_usuario', '42883')
+    if (texto.includes('chat_paid_acquire')) return [{ ok: true }]
+    return []
+  }))
+  assert(await db.acquirePaidLease('pedido', 1500, CLOCK(), USER), 'cai no singleton')
+  assert(chamadas.some((texto) => texto.includes('chat_paid_acquire_usuario')), 'tenta a função nova')
+  assert(chamadas.some((texto) => texto.includes('chat_paid_acquire') && !texto.includes('usuario')), 'usa a antiga')
+  await db.releasePaidLease('pedido')
+  assert(chamadas.some((texto) => texto.includes('chat_paid_release') && !texto.includes('usuario')), 'solta a antiga')
+
+  const porMensagem = adapt(tagDe((texto) => {
+    if (texto.includes('chat_paid_acquire_usuario')) throw new Error('função chat_paid_acquire_usuario não existe')
+    if (texto.includes('chat_paid_acquire')) return [{ ok: true }]
+    return []
+  }))
+  assert(await porMensagem.acquirePaidLease('pedido-2', 1500, CLOCK(), USER), 'mensagem sem código 42883 também cai')
+
+  let estourou = ''
+  try {
+    await adapt(tagDe((texto) => {
+      if (texto.includes('chat_paid_acquire_usuario')) {
+        const err = new Error('unique violation')
+        ;(err as { code?: string }).code = '23505'
+        throw err
+      }
+      return [{ ok: true }]
+    })).acquirePaidLease('pedido-3', 1500, CLOCK(), USER)
+  } catch (err) {
+    estourou = err instanceof Error ? err.message : String(err)
+  }
+  eq(estourou, 'unique violation', 'outro erro do banco não vira fallback')
+
+  const novo = adapt(tagDe((texto) => {
+    if (texto.includes('chat_paid_acquire_usuario')) return [{ ok: true }]
+    if (texto.includes('chat_paid_acquire')) return [{ ok: false }]
+    return []
+  }))
+  assert(await novo.acquirePaidLease('pedido-4', 1500, CLOCK(), USER), 'com a 019 não chama o singleton')
+})
+
 // LAT-FORA: raiz única casada só por palavra genérica vira fora_da_base antes do modelo.
 function raizUnica(id: string, nome: string, tipo = 'empresa'): ChatContextPayload {
   return {
@@ -1875,6 +2000,135 @@ function raizUnica(id: string, nome: string, tipo = 'empresa'): ChatContextPaylo
 const SUL_AMERICA = 'Sul América Companhia Nacional de Seguros de Vida'
 const GS012 = 'qual o sentido da vida?'
 const norm = (text: string) => text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().trim()
+
+function contextoDe(id: string, nome: string, tipo: string, rel: string, fonte: string) {
+  return {
+    raizes: [{ id, nome, tipo }],
+    entidades: [{ id, nome, tipo, grau: 0 }],
+    relacoes: [{
+      id: rel,
+      origem: id,
+      destino: 'vizinho',
+      tipo: 'liga',
+      afirmacao: `${nome} aparece no recorte.`,
+      estado: 'retrato_documental',
+      fontes: [fonte],
+      grau: 1,
+    }],
+    fontes: [{ id: fonte, titulo: `Fonte de ${nome}`, tipo: 'documento', url: `https://exemplo.test/${id}`, citacao: `[${fonte}]` }],
+    casos: [],
+  } as ChatContextPayload
+}
+
+testLegado('homônimo parcial não vira a pessoa pedida e ausente não cobra', async () => {
+  const rothschild = contextoDe('alexandre_rothschild', 'Alexandre de Rothschild', 'pessoa', 'SOE90', 'SO90')
+  const marcos = contextoDe('marcos_moraes', 'Marcos Augusto de Moraes', 'pessoa', 'SOE91', 'SO91')
+  const juntar = (a: ChatContextPayload, b: ChatContextPayload): ChatContextPayload => ({
+    raizes: [...a.raizes, ...b.raizes],
+    entidades: [...a.entidades, ...b.entidades],
+    relacoes: [...(a.relacoes ?? []), ...(b.relacoes ?? [])],
+    fontes: [...a.fontes, ...b.fontes],
+    casos: [],
+  })
+  const homonimos = juntar(rothschild, marcos)
+  const soros = contextoDe('george_soros', 'George Soros', 'pessoa', 'SOE01', 'SO05')
+  const osf = contextoDe('osf', 'Open Society Foundations', 'fundacao', 'SOE02', 'SO06')
+  const rockefeller = contextoDe('rockefeller', 'Rockefeller Foundation', 'fundacao', 'SOE07', 'SO07')
+  const ipes = contextoDe('ipes', 'IPES · Instituto de Pesquisas e Estudos Sociais', 'organizacao', 'E009', 'S1')
+  const banco = (ids: string[], query: string | null): ChatContextPayload => {
+    const q = (query ?? '').toLowerCase()
+    if (ids.includes('george_soros')) return structuredClone(soros)
+    if (ids.includes('osf')) return structuredClone(osf)
+    if (ids.includes('rockefeller')) return structuredClone(rockefeller)
+    if (ids.includes('ipes')) return structuredClone(ipes)
+    if (q.includes('alexandre') || q.includes('moraes')) return structuredClone(homonimos)
+    if (q.includes('george soros') || q === 'soros' || q.includes('sobre soros')) return structuredClone(soros)
+    if (q.includes('osf')) return structuredClone(osf)
+    if (q.includes('rockefeller')) return structuredClone(rockefeller)
+    if (q.includes('ipes')) return structuredClone(ipes)
+    return { raizes: [], entidades: [], relacoes: [], fontes: [] }
+  }
+  const preparar = (espiarGrafo: boolean) => {
+    const store = db()
+    store.setPaid(USER, 40)
+    let grafo = 0
+    let fichas = 0
+    store.chatContext = async (ids, query) => banco(ids, query)
+    if (espiarGrafo) {
+      store.grafoCaminhos = async () => { grafo += 1; return { versao: '016', raizes: [], parametros: { max_saltos: 3, max_caminhos: 40, por_par: 5, max_raizes: 6, max_entrada: 64, vizinhanca_por_raiz: 15, leque_max: 40, hub_grau_max: 150 }, caminhos: [], pontes_documentais: [], vizinhanca: [], relacoes: [], truncado: false } }
+      store.fichasDensas = async () => { fichas += 1; return { fichas: [] } }
+    }
+    return { store, contagem: () => ({ grafo, fichas }) }
+  }
+  const recusa = async (mensagem: string, modelo: 'basico' | 'avancado' = 'basico') => {
+    const { store, contagem } = preparar(true)
+    const model = scripted([{ delta: answerJson() }])
+    const result = await chat({
+      database: store,
+      openrouter: model.client,
+      inferenceKey: acceptedKey(),
+      body: request({ mensagem, modelo, contexto: { entidades: [] } }),
+    })
+    const erro = events(result, 'error')[0]?.data as { code?: string; message?: string }
+    eq(erro?.code, 'fora_da_base', mensagem)
+    assert(!String(erro?.message).includes('Rothschild'), mensagem)
+    assert(!String(erro?.message).includes('Marcos'), mensagem)
+    eq(model.calls.length, 0, `${mensagem}: sem modelo`)
+    eq(store.snapshot(USER, CLOCK()).reserveCalls, 0, `${mensagem}: sem reserva`)
+    eq(store.snapshot(USER, CLOCK()).commitCalls, 0, `${mensagem}: sem débito`)
+    eq(store.budgetOf(saoPauloDay(CLOCK())).reservado, 0, `${mensagem}: sem orçamento`)
+    eq(contagem().grafo, 0, `${mensagem}: sem grafo`)
+    eq(contagem().fichas, 0, `${mensagem}: sem ficha`)
+    return erro?.message
+  }
+  eq(await recusa('Quais as conexões de Alexandre de Moraes?'), 'Alexandre de Moraes não está na base do atlas.', 'caso Moraes')
+  eq(await recusa('Quem é Tereza Cristina?'), 'Tereza Cristina não está na base do atlas.', 'ausente sem homônimo')
+  await comEnv('CHAT_AVANCADO_NARRATIVO', '1', async () => {
+    eq(await recusa('Quais as conexões de Alexandre de Moraes?', 'avancado'), 'Alexandre de Moraes não está na base do atlas.', 'narrativo')
+  })
+  await comEnv('CHAT_ROTEIRO_HABILITADO', '1', async () => {
+    eq(await recusa('/roteiro Quais as conexões de Alexandre de Moraes?', 'avancado'), 'Alexandre de Moraes não está na base do atlas.', 'roteiro')
+  })
+
+  const positivos: Array<[string, string, string, string, string]> = [
+    ['Quais as conexões de Soros?', 'george_soros', 'SOE01', 'SO05', 'George Soros'],
+    ['O que a OSF financiou?', 'osf', 'SOE02', 'SO06', 'Open Society Foundations'],
+    ['Quais as conexões da Fundação Rockefeller?', 'rockefeller', 'SOE07', 'SO07', 'Rockefeller Foundation'],
+    ['O que é o IPES?', 'ipes', 'E009', 'S1', 'IPES'],
+  ]
+  for (const [mensagem, id, rel, fonte, nome] of positivos) {
+    const { store } = preparar(false)
+    const model = scripted([{
+      delta: answerJson({
+        entidades: [id],
+        fontes: [fonte],
+        blocos: [{
+          tipo: 'documentado',
+          texto: `O recorte cita ${nome} [${fonte}].`,
+          entidades: [id],
+          relacoes: [rel],
+          fontes: [fonte],
+        }],
+      }),
+    }, { usage: { cost: 0.0002 } }])
+    const result = await chat({
+      database: store,
+      openrouter: model.client,
+      inferenceKey: acceptedKey(),
+      body: request({ mensagem, contexto: { entidades: [] } }),
+    })
+    eq(result.httpStatus, 200, `${mensagem}: entrega`)
+    assert(model.calls.length >= 1, `${mensagem}: modelo`)
+    const final = finalOf(result)
+    const texto = final.blocos.map((bloco) => bloco.texto).join(' ')
+    assert(texto.includes(nome), `${mensagem}: cita o nome`)
+    assert(texto.includes(`[${fonte}]`) || final.fontes.includes(fonte), `${mensagem}: cita ${fonte}`)
+    assert(!texto.includes('Rothschild') && !texto.includes('Marcos Augusto'), mensagem)
+    const system = String((model.calls[0].messages as Array<{ content: string }>)[0]?.content ?? '')
+    assert(system.includes(nome), `${mensagem}: recorte no prompt`)
+    assert(!system.includes('Alexandre de Rothschild') && !system.includes('Marcos Augusto de Moraes'), `${mensagem}: sem ficha do homônimo`)
+  }
+})
 
 testLegado('LAT-FORA trava: só raiz única casada por palavra genérica do nome', () => {
   eq([...GENERIC_CONTEXT_TOKENS].sort().join(','), 'anos,sentido,vida', 'lista espelha a 009')

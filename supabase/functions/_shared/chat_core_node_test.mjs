@@ -43,6 +43,7 @@ await import('./sec_body_test.ts')
 await import('./sec_logs_test.ts')
 await import('./chat_v3_test.ts')
 await import('./chat_avancado_narrativo_test.ts')
+await import('./chat_filtro_operacional_test.ts')
 
 let passed = 0
 let failed = 0

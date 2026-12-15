@@ -63,15 +63,30 @@ export function adapt(sql: Sql): ChatDb {
         select chat_private.chat_budget_release(${pedidoId}::uuid) as result
       `)
     },
-    async acquirePaidLease(pedidoId, holdMs) {
+    async acquirePaidLease(pedidoId, holdMs, _now, userId) {
       const seconds = Math.ceil(holdMs / 1000)
+      if (userId) {
+        try {
+          const rows = await sql<{ ok: boolean }[]>`
+            select chat_private.chat_paid_acquire_usuario(${userId}::uuid, ${pedidoId}::uuid, (${String(seconds)} || ' seconds')::interval) as ok
+          `
+          return rows[0]?.ok === true
+        } catch (err) {
+          if (!funcaoDeLeaseAusente(err)) throw err
+        }
+      }
       const rows = await sql<{ ok: boolean }[]>`
         select chat_private.chat_paid_acquire(${pedidoId}::uuid, (${String(seconds)} || ' seconds')::interval) as ok
       `
       return rows[0]?.ok === true
     },
     async releasePaidLease(pedidoId) {
-      await sql`select chat_private.chat_paid_release(${pedidoId}::uuid)`
+      try {
+        await sql`select chat_private.chat_paid_release_usuario(${pedidoId}::uuid)`
+      } catch (err) {
+        if (!funcaoDeLeaseAusente(err)) throw err
+        await sql`select chat_private.chat_paid_release(${pedidoId}::uuid)`
+      }
     },
     async reserveCredits(userId, modelo, pedidoId) {
       const result = await one(sql`select chat_private.chat_reserve_credits(${userId}::uuid, ${modelo}, ${pedidoId}::uuid) as result`)
@@ -173,6 +188,14 @@ async function one(query: PromiseLike<{ result?: unknown }[]>): Promise<Record<s
 function numberField(row: Record<string, unknown>, key: string): number {
   const value = Number(row[key] ?? 0)
   return Number.isFinite(value) ? value : 0
+}
+
+/** 42883: a migration 019 ainda não está no banco. Qualquer outro erro sobe. */
+function funcaoDeLeaseAusente(err: unknown): boolean {
+  const code = err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code ?? '') : ''
+  if (code === '42883') return true
+  const message = err instanceof Error ? err.message : ''
+  return /chat_paid_(acquire|release)_usuario/.test(message) && /does not exist|n[aã]o existe/i.test(message)
 }
 
 // A revisão pediu `where id = any(...)`. A PK de public.sources é source_id (001), não id.

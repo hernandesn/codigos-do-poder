@@ -8,6 +8,8 @@ import {
   CHAT_DAILY_BUDGET_USD,
   CHAT_ENTITY_MAX,
   estimarOrcamentoRoteiro,
+  planejarOrcamentoRoteiro,
+  ROTEIRO_TETO_USD,
   type ChatContextCase,
   type ChatContextMode,
   type ChatContextPayload,
@@ -1898,16 +1900,21 @@ Deno.test('roteiro reserva as cinco chamadas do recorte e recusa se o dia não c
   const pergunta = 'Quem segura o cargo?'
   try {
     const cheio = estimarOrcamentoRoteiro(pergunta, 'x'.repeat(120_000), false)
+    const planoCheio = planejarOrcamentoRoteiro(pergunta, 'x'.repeat(120_000), false)
     const stub = chatSpendCeilingUsd('avancado', modelRequestBody('avancado', 'ROTEIRO_INTERNO', pergunta))
-    assert(cheio > 0.3, `recorte de 120 mil cabe no dia: ${cheio}`)
-    assert(cheio < CHAT_DAILY_BUDGET_USD, `um roteiro cheio precisa caber no teto: ${cheio}`)
+    // O recorte de 120 mil não reserva mais o custo cru (> US$ 0,30). O teto nomeado corta max_tokens e o JSON.
+    assert(cheio <= ROTEIRO_TETO_USD, `estimativa acima do teto: ${cheio}`)
+    assert(cheio > 0.05, `teto curto de US$ 0,05 ainda recusa: ${cheio}`)
+    assert(cheio < CHAT_DAILY_BUDGET_USD, `um roteiro cheio precisa caber no dia: ${cheio}`)
+    assert(planoCheio.maxTokens >= 256 && planoCheio.maxTokens <= 4000, String(planoCheio.maxTokens))
+    assert(planoCheio.recorteJson.length < 120_000, 'corta o recorte que não cabe')
     assert(cheio > stub, `a reserva (${cheio}) não usa o stub (${stub})`)
 
     const ctx = recorteCheio()
     const json = apelidarRecorte(ctx, 'roteiro').json
     assert(json.length > 60_000, `recorte curto ${json.length}`)
     const direto = estimarOrcamentoRoteiro(pergunta, json, false)
-    assert(direto > 0.3 && direto < CHAT_DAILY_BUDGET_USD, String(direto))
+    assert(direto <= ROTEIRO_TETO_USD && direto > 0.05, String(direto))
 
     const db = createMemoryDb({ clock: () => now })
     db.setPaid(userId, 20)

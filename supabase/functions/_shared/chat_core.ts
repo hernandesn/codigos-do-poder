@@ -1,7 +1,7 @@
 // Núcleo do chat do Atlas. Não chama Deno.serve e não lê segredo:
 // a Edge Function (UX3c) e o Telegram (UX5) injetam db, modelo e relógio.
 
-import { isPautaRequest, isIllegalPressure, pautaSearchQuery, expandPautaContext, buildPautaAnswer, publicChatText, publicLocator, publicAccessNote, safePublicClaim, sanitizePublicContext, sanitizePublicFonte, isInternalSource, isInternalText, namesCitingFonte, type PautaPlan } from './pauta.ts'
+import { isPautaRequest, isIllegalPressure, pautaSearchQuery, expandPautaContext, buildPautaAnswer, mensagemRecusaPressaoIlegal, publicChatText, publicLocator, publicAccessNote, safePublicClaim, sanitizePublicContext, sanitizePublicFonte, isInternalSource, isInternalText, namesCitingFonte, type PautaPlan } from './pauta.ts'
 import { AVANCADO_NARRATIVO_MAX_TOKENS, ETAPAS_LLM, ROTEIRO_MAX_TOKENS, systemChat, systemDaEtapa, textoMensagemEtapa } from './narrative_prompts.ts'
 import { dividirAfirmacoes, falaCurtaDemais, juntarFrasesAprovadas, verificarNarrativa } from './narrative_verify.ts'
 import { pedidoOperacionalIlegal } from './filtro_juridico.ts'
@@ -31,8 +31,10 @@ export const CHAT_ENTITY_MAX = 6
 export const CHAT_MODEL_TIMEOUT_MS = 60_000
 /** Segunda tentativa de qualidade só se o stream ainda não passou deste prazo. */
 export const CHAT_RETRY_DEADLINE_MS = 25_000
-/** Segura a única chamada paga além do aborto de 60s. Um prazo menor liberaria outra chamada com a primeira ainda no provedor. */
+/** Segura a chamada deste usuário além do aborto de 60s. Um prazo menor liberaria outra chamada dele com a primeira ainda no provedor. */
 export const CHAT_LEASE_HOLD_MS = CHAT_MODEL_TIMEOUT_MS + 120_000
+/** Vagas simultâneas no chat pago. Cada usuário ocupa no máximo uma. O teto diário de US$ 3 não muda. */
+export const CHAT_LEASE_SLOTS = 4
 /** Modos de orçamento. `roteiro` só entra no pedido com CHAT_ROTEIRO_HABILITADO (padrão desligado) e não é SKU de crédito. */
 export type ChatContextMode = keyof typeof CHAT_CREDITS | 'roteiro'
 
@@ -118,26 +120,128 @@ export function chatSpendCeilingUsd(modelo: Modelo, body: Record<string, unknown
 }
 
 /**
- * Reserva das 4 etapas mais a correção, com o recorte já limitado (até 120 mil)
- * e o max_tokens real de cada chamada. A tarifa é o mesmo max_price do avançado.
- * Soma os bytes das mensagens (1 token por byte) e o teto de saída, uma vez por
- * chamada. Não dobra por cache, não multiplica por CHAT_MAX_ATTEMPTS e não usa
- * o stub ROTEIRO_INTERNO: o dobro estouraria o teto diário de US$ 3 num recorte cheio.
+ * Teto de uma pergunta /roteiro. O incidente de 15/12 gastou US$ 0,4226 numa
+ * chamada só e não entregou. A reserva e o max_tokens cabem neste valor.
  */
-export function estimarOrcamentoRoteiro(pergunta: string, recorteJson: string, pressaoCrime = false): number {
+export const ROTEIRO_TETO_USD = 0.137
+/** Menor que CHAT_MODEL_TIMEOUT_MS (60 s). Estouro troca para o modelo básico já mapeado. */
+export const ROTEIRO_TIMEOUT_MS = 20_000
+const ROTEIRO_MAX_TOKENS_PISO = 256
+
+/** Prazo da chamada do roteiro. CHAT_ROTEIRO_TIMEOUT_MS só existe para o teste encurtar a espera. */
+export function roteiroTimeoutMs(): number {
+  const bruto = lerEnv('CHAT_ROTEIRO_TIMEOUT_MS').trim()
+  if (!bruto) return ROTEIRO_TIMEOUT_MS
+  const n = Number(bruto)
+  if (!Number.isFinite(n) || n < 1) return ROTEIRO_TIMEOUT_MS
+  return Math.floor(n)
+}
+
+function bytesUtf8(texto: string): number {
+  return new TextEncoder().encode(texto).byteLength
+}
+
+/** Custo teórico das cinco etapas, 1 token por byte, no max_price do avançado. */
+function custoBrutoRoteiro(pergunta: string, recorteJson: string, maxTokens: number, pressaoCrime: boolean): number {
   const preco = CHAT_OUTPUT_USD_PER_TOKEN.avancado
-  const maxTokens = ROTEIRO_MAX_TOKENS
   let anterior = ''
   let soma = 0
   for (const etapa of ETAPAS_LLM) {
     const system = systemDaEtapa(etapa, pressaoCrime)
     let user = textoMensagemEtapa(pergunta, recorteJson, anterior || undefined)
     if (etapa === 'correcao') user += `\n\nPASSAGENS:\n[]\n\nFALA_ATUAL:\n${'x'.repeat(maxTokens)}`
-    const mensagens = new TextEncoder().encode(system).byteLength + new TextEncoder().encode(user).byteLength
-    soma += (mensagens + maxTokens) * preco
+    soma += (bytesUtf8(system) + bytesUtf8(user) + maxTokens) * preco
     anterior = 'x'.repeat(maxTokens)
   }
   return Math.ceil(soma * 1_000_000) / 1_000_000
+}
+
+function maiorInteiroQueCabe(lo: number, hi: number, cabe: (n: number) => boolean): number {
+  if (!cabe(lo)) return lo
+  let a = lo
+  let b = hi
+  while (a < b) {
+    const mid = Math.ceil((a + b) / 2)
+    if (cabe(mid)) a = mid
+    else b = mid - 1
+  }
+  return a
+}
+
+/**
+ * Reserva das 4 etapas mais a correção. A tarifa é o max_price do avançado.
+ * Soma os bytes das mensagens (1 token por byte) e o teto de saída, uma vez por
+ * chamada. Não dobra por cache, não multiplica por CHAT_MAX_ATTEMPTS e não usa
+ * o stub ROTEIRO_INTERNO. O resultado nunca passa de ROTEIRO_TETO_USD: primeiro
+ * desce max_tokens (piso 256); se o recorte sozinho ainda estoura, corta o JSON.
+ */
+export function planejarOrcamentoRoteiro(pergunta: string, recorteJson: string, pressaoCrime = false): {
+  recorteJson: string
+  maxTokens: number
+  usd: number
+} {
+  const cabe = (maxTokens: number, recorte: string) => custoBrutoRoteiro(pergunta, recorte, maxTokens, pressaoCrime) <= ROTEIRO_TETO_USD + 1e-9
+  let maxTokens = ROTEIRO_MAX_TOKENS
+  let recorte = recorteJson
+  if (!cabe(maxTokens, recorte)) {
+    if (cabe(ROTEIRO_MAX_TOKENS_PISO, recorte)) {
+      maxTokens = maiorInteiroQueCabe(ROTEIRO_MAX_TOKENS_PISO, maxTokens, (n) => cabe(n, recorte))
+    } else {
+      let a = 0
+      let b = recorte.length
+      const cabePrefixo = (n: number) => cabe(ROTEIRO_MAX_TOKENS_PISO, recorte.slice(0, n))
+      if (cabePrefixo(0)) {
+        while (a < b) {
+          const mid = Math.ceil((a + b) / 2)
+          if (cabePrefixo(mid)) a = mid
+          else b = mid - 1
+        }
+      }
+      recorte = recorte.slice(0, a)
+      maxTokens = maiorInteiroQueCabe(ROTEIRO_MAX_TOKENS_PISO, ROTEIRO_MAX_TOKENS, (n) => cabe(n, recorte))
+    }
+  }
+  const usd = Math.min(ROTEIRO_TETO_USD, custoBrutoRoteiro(pergunta, recorte, maxTokens, pressaoCrime))
+  return { recorteJson: recorte, maxTokens, usd }
+}
+
+export function estimarOrcamentoRoteiro(pergunta: string, recorteJson: string, pressaoCrime = false): number {
+  return planejarOrcamentoRoteiro(pergunta, recorteJson, pressaoCrime).usd
+}
+
+function limitarRecorteUsuario(content: string, maxChars: number): string {
+  const marca = 'RECORTE_JSON:\n'
+  const ini = content.indexOf(marca)
+  if (ini < 0) return content
+  const inicio = ini + marca.length
+  let fim = content.length
+  for (const separador of ['\n\nETAPA_ANTERIOR_JSON:', '\n\nPASSAGENS:']) {
+    const pos = content.indexOf(separador, inicio)
+    if (pos >= 0) fim = Math.min(fim, pos)
+  }
+  if (fim - inicio <= maxChars) return content
+  const corte = Math.max(0, maxChars)
+  return content.slice(0, inicio) + content.slice(inicio, inicio + corte) + content.slice(fim)
+}
+
+function prazoRoteiro(parent: AbortSignal, ms: number): { signal: AbortSignal; cancel: () => void; estourou: () => boolean } {
+  const ctrl = new AbortController()
+  let estourou = false
+  const timer = setTimeout(() => {
+    estourou = true
+    ctrl.abort('roteiro_timeout')
+  }, ms)
+  const noPai = () => ctrl.abort(parent.reason ?? 'client')
+  if (parent.aborted) noPai()
+  else parent.addEventListener('abort', noPai, { once: true })
+  return {
+    signal: ctrl.signal,
+    cancel: () => {
+      clearTimeout(timer)
+      parent.removeEventListener('abort', noPai)
+    },
+    estourou: () => estourou && !parent.aborted,
+  }
 }
 
 /** Investigação+hipóteses, voz e uma correção. O roteiro continua com as cinco de ETAPAS_LLM. */
@@ -709,8 +813,12 @@ export interface ChatDb {
   /** Troca a reserva pelo custo real, mesmo acima da estimativa. O dia é o da reserva. */
   commitBudget(pedidoId: string, actual: number): Promise<void>
   releaseBudget(pedidoId: string): Promise<void>
-  /** Uma chamada paga por vez. `now` decide a recuperação; o prazo tem de cobrir o aborto do modelo. */
-  acquirePaidLease(pedidoId: string, holdMs: number, now: Date): Promise<boolean>
+  /**
+   * Uma chamada paga por usuário, com no máximo CHAT_LEASE_SLOTS ao mesmo tempo.
+   * `userId` ausente usa um sentinela: os testes antigos continuam em série.
+   * `now` decide a recuperação; o prazo tem de cobrir o aborto do modelo.
+   */
+  acquirePaidLease(pedidoId: string, holdMs: number, now: Date, userId?: string): Promise<boolean>
   releasePaidLease(pedidoId: string): Promise<void>
   reserveCredits(userId: string, modelo: Modelo, pedidoId: string, now: Date): Promise<Reservation | ReserveDenied>
   commitCredits(reservation: Reservation): Promise<CreditBalances>
@@ -1109,6 +1217,63 @@ function raizConfirmadaPorNome(raiz: { nome?: string }, nomeNorm: string): boole
   if (containsWhole(foldName(raiz.nome || ''), nomeNorm)) return true
   // Canônico ou segmento do rótulo (alias após · / parêntese) inteiro dentro do nome buscado.
   return raizNomeadaPor(raiz, nomeNorm)
+}
+
+function tokensDistintivos(texto: string): string[] {
+  return foldName(texto).split(' ').filter((palavra) => palavra.length >= 4)
+}
+
+function equivalentesDeToken(token: string): string[] {
+  if (token === 'foundation' || token === 'fundacao') return ['foundation', 'fundacao']
+  return [token]
+}
+
+function tokensDaRaiz(raiz: { nome?: string }): Set<string> {
+  const tokens = new Set<string>()
+  for (const parte of [raiz.nome || '', ...segmentosDe(raiz.nome || '')]) {
+    for (const token of tokensDistintivos(parte)) tokens.add(token)
+  }
+  return tokens
+}
+
+function tokensDoPedido(nome: { norm: string; original?: string }): Set<string> {
+  const tokens = new Set<string>([
+    ...tokensDistintivos(foldName(nome.original || nome.norm)),
+    ...tokensDistintivos(nome.norm),
+  ])
+  return tokens
+}
+
+function tokenNaLista(token: string, lista: Set<string>): boolean {
+  return equivalentesDeToken(token).some((item) => lista.has(item))
+}
+
+/** Todo token de `preciso` aparece em `tenho`. Conjunto vazio não cobre. */
+function tokensCobertos(preciso: Set<string>, tenho: Set<string>): boolean {
+  if (!preciso.size) return false
+  for (const token of preciso) if (!tokenNaLista(token, tenho)) return false
+  return true
+}
+
+/**
+ * Homônimo: há token em comum e cada lado tem um token que o outro não tem
+ * (Alexandre de Moraes × Alexandre de Rothschild, ou × Marcos Augusto de Moraes).
+ * Não é homônimo quando o canônico confirma o nome, quando um nome é só a forma
+ * curta do outro (Mauá dentro de Barão de Mauá; Sul América Vida na razão social)
+ * nem quando o alias não repete token (OSF → Open Society Foundations).
+ */
+function raizHomonima(raiz: { nome?: string }, nomes: readonly { norm: string; original?: string }[]): boolean {
+  if (!nomes.length || !foldName(raiz.nome || '')) return false
+  if (nomes.some((nome) => raizConfirmadaPorNome(raiz, nome.norm))) return false
+  const tokensRaiz = tokensDaRaiz(raiz)
+  for (const nome of nomes) {
+    const pedido = tokensDoPedido(nome)
+    const compartilha = [...pedido].some((token) => tokenNaLista(token, tokensRaiz))
+    if (!compartilha) continue
+    if (tokensCobertos(pedido, tokensRaiz) || tokensCobertos(tokensRaiz, pedido)) continue
+    return true
+  }
+  return false
 }
 
 /** Sufixos contíguos de um nome próprio colado. Não gera prefixo solto ("banco do"). */
@@ -1754,19 +1919,24 @@ export async function recuperarContexto(
       }
       buscasNome += 1
       const achado = await call([], consulta)
-      if (contextIsEmpty(achado)) {
-        if (i === 0) principalVazio = true
-        continue
-      }
       let confirmou = false
-      for (const raiz of achado.raizes ?? []) {
-        if (!raiz?.id || !raizConfirmadaPorNome(raiz, consulta)) continue
-        confirmou = true
-        if (!idPorNome.has(nome.norm)) idPorNome.set(nome.norm, raiz.id)
-        if (!idPorNome.has(consulta)) idPorNome.set(consulta, raiz.id)
-        cobertos.add(consulta)
-        if (raizesDe(context).some((item) => item.id === raiz.id)) continue
-        if (!acertosNovos.includes(raiz.id)) acertosNovos.push(raiz.id)
+      if (!contextIsEmpty(achado)) {
+        for (const raiz of achado.raizes ?? []) {
+          if (!raiz?.id || !raizConfirmadaPorNome(raiz, consulta)) continue
+          confirmou = true
+          if (!idPorNome.has(nome.norm)) idPorNome.set(nome.norm, raiz.id)
+          if (!idPorNome.has(consulta)) idPorNome.set(consulta, raiz.id)
+          cobertos.add(consulta)
+          if (raizesDe(context).some((item) => item.id === raiz.id)) continue
+          if (!acertosNovos.includes(raiz.id)) acertosNovos.push(raiz.id)
+        }
+      }
+      // Nome inteiro não confirmou. Só homônimo (token dos dois lados) vira ausência.
+      // Forma curta, razão social mais longa e alias sem token em comum ficam.
+      if (i === 0 && !confirmou) {
+        const raizes = (achado.raizes ?? []).filter((raiz) => raiz?.id && foldName(raiz.nome || ''))
+        const aproveitavel = raizes.some((raiz) => !raizHomonima(raiz, [nome]))
+        if (!aproveitavel) principalVazio = true
       }
       if (confirmou) {
         confirmouAlgum = true
@@ -1807,7 +1977,7 @@ export async function recuperarContexto(
   const porNomeAll: string[] = []
   const porAnoAll: string[] = []
   for (const raiz of raizesDe(context)) {
-    if (!raiz.id) continue
+    if (!raiz.id || raizHomonima(raiz, nomes)) continue
     if (confirmadosIniciais.has(raiz.id) || nomes.some((nome) => raizNomeadaPor(raiz, nome.norm))) {
       if (!porNomeAll.includes(raiz.id)) porNomeAll.push(raiz.id)
     } else if (raizNomeadaPorAno(raiz.nome || '', mensagem)) {
@@ -1840,23 +2010,32 @@ export async function recuperarContexto(
     }
   }
 
+  // Seleção explícita do mural fica. No texto, homônimo parcial sai do recorte e do grafo.
+  let idsHomonimos = new Set<string>()
+  if (origem !== 'selecao') {
+    const limpo = separarHomonimos(context, nomes)
+    context = limpo.context
+    idsHomonimos = limpo.cair
+  }
+
   const nomeados: string[] = []
+  const cabeNomeado = (id: string | undefined): id is string => !!id && !idsHomonimos.has(id)
   for (const nome of nomes) {
     const id = idPorNome.get(nome.norm)
-    if (id && !nomeados.includes(id)) nomeados.push(id)
+    if (cabeNomeado(id) && !nomeados.includes(id)) nomeados.push(id)
   }
   for (const id of idPorNome.values()) {
-    if (id && !nomeados.includes(id)) nomeados.push(id)
+    if (cabeNomeado(id) && !nomeados.includes(id)) nomeados.push(id)
   }
   for (const id of acertosNovos) {
-    if (id && !nomeados.includes(id)) nomeados.push(id)
+    if (cabeNomeado(id) && !nomeados.includes(id)) nomeados.push(id)
   }
   const raizesResolvidas: string[] = []
   if (origem === 'selecao' && entityIds.length > 0) {
     for (const id of entityIds) if (id && !raizesResolvidas.includes(id)) raizesResolvidas.push(id)
   } else {
     for (const id of [...finaisAll, ...raizesDe(context).map((r) => r.id), ...nomeados]) {
-      if (id && !raizesResolvidas.includes(id)) raizesResolvidas.push(id)
+      if (id && !idsHomonimos.has(id) && !raizesResolvidas.includes(id)) raizesResolvidas.push(id)
     }
   }
   const raizesResolvidasCap = raizesResolvidas.slice(0, CHAT_ENTITY_MAX)
@@ -1918,6 +2097,36 @@ export async function recuperarContexto(
   }
 
   return { context, query, origem, ausentes: faltam, chamadas, nomeados, raizesResolvidas: raizesResolvidasCap, textoVazio }
+}
+
+function separarHomonimos(
+  ctx: ChatContextPayload,
+  nomes: readonly { norm: string }[],
+): { context: ChatContextPayload; cair: Set<string> } {
+  const cair = new Set<string>()
+  if (!nomes.length) return { context: ctx, cair }
+  const raizes = (ctx.raizes ?? []).filter((raiz) => raiz?.id)
+  for (const raiz of raizes) {
+    if (raiz.id && raizHomonima(raiz, nomes)) cair.add(raiz.id)
+  }
+  if (!cair.size) return { context: ctx, cair }
+  const ficar = raizes.filter((raiz) => raiz.id && !cair.has(raiz.id))
+  if (!ficar.length) return { context: vazioContexto(), cair }
+  const relacoes = (ctx.relacoes ?? []).filter((rel) => !cair.has(rel.origem || '') && !cair.has(rel.destino || ''))
+  const usados = new Set(ficar.map((raiz) => raiz.id as string))
+  for (const rel of relacoes) {
+    if (rel.origem) usados.add(rel.origem)
+    if (rel.destino) usados.add(rel.destino)
+  }
+  const entidades = (ctx.entidades ?? []).filter((ent) => ent?.id && usados.has(ent.id))
+  const fonteIds = new Set<string>()
+  for (const rel of relacoes) for (const id of rel.fontes ?? []) if (id) fonteIds.add(id)
+  const fontes = (ctx.fontes ?? []).filter((fonte) => fonte?.id && fonteIds.has(fonte.id))
+  const next: ChatContextPayload = { ...ctx, raizes: ficar, entidades, relacoes, fontes }
+  if (ctx.ligacoes_entre_raizes) {
+    next.ligacoes_entre_raizes = ctx.ligacoes_entre_raizes.filter((item) => !cair.has(item.de) && !cair.has(item.para))
+  }
+  return { context: next, cair }
 }
 
 function nomeCurto(nome: string): string {
@@ -6261,6 +6470,11 @@ function soLigacaoComAusente(mensagem: string, ausentes: readonly string[], ctx:
   })
 }
 
+/** Nome pedido sem nenhuma ponta na base. Recusa antes do crédito, mesmo sem ser pergunta de ligação. */
+function recorteVazioComAusente(ausentes: readonly string[], ctx: ChatContextPayload): boolean {
+  return ausentes.length > 0 && contextIsEmpty(ctx)
+}
+
 /** Imperativo que só cita ausente e não achou raiz. Recusa antes do crédito, como a ligação. */
 function imperativoSoComAusente(mensagem: string, ausentes: readonly string[], ctx: ChatContextPayload): boolean {
   if (!ausentes.length || !contextIsEmpty(ctx)) return false
@@ -7074,6 +7288,11 @@ export async function prepareChat(input: {
   if (!input.userId || !UUID_RE.test(input.userId)) return fail('sem_login')
   const parsed = validateChatBody(input.body)
   if (!parsed.ok) return fail('pedido_invalido')
+  // Dado pessoal, intimidação, ameaça ou instrução de crime: a mesma frase da pressão ilegal,
+  // antes de rate, chave, retrieval, reserva, lease e modelo. «Prove que é crime» não entra aqui.
+  if (pedidoOperacionalIlegal(parsed.request.mensagem)) {
+    return fail('pedido_invalido', mensagemRecusaPressaoIlegal())
+  }
 
   const now = (input.clock ?? (() => new Date()))()
   const day = saoPauloDay(now)
@@ -7119,9 +7338,12 @@ export async function prepareChat(input: {
       pautaPlan = expanded.plan
     }
     context = sanitizePublicContext(context)
-    const ausenteEncerra = entityIds.length === 0
-      && (soLigacaoComAusente(request.mensagem, recovered.ausentes, context)
-        || imperativoSoComAusente(request.mensagem, recovered.ausentes, context))
+    // Contexto vazio com nome ausente: nem a seleção que não resolveu puxa grafo ou ficha.
+    const ausenteEncerra = recorteVazioComAusente(recovered.ausentes, context)
+      || (entityIds.length === 0 && (
+        soLigacaoComAusente(request.mensagem, recovered.ausentes, context)
+        || imperativoSoComAusente(request.mensagem, recovered.ausentes, context)
+      ))
     if (
       !pautaPlan
       && !ausenteEncerra
@@ -7144,10 +7366,10 @@ export async function prepareChat(input: {
     return fail('rede', 'Falha ao consultar a base.')
   }
   // Sem recorte aproveitável (contexto vazio com ausente) ou seleção fora da pergunta: fora_da_base antes de reserveCredits.
-  if (entityIds.length === 0 && soLigacaoComAusente(request.mensagem, recovered.ausentes, context)) {
-    return fail('fora_da_base', mensagemForaDaBase(recovered.ausentes))
-  }
-  if (entityIds.length === 0 && imperativoSoComAusente(request.mensagem, recovered.ausentes, context)) {
+  // A seleção que não devolveu raiz não segura a reserva: o nome pedido continua ausente.
+  if (recorteVazioComAusente(recovered.ausentes, context)
+    || (entityIds.length === 0 && soLigacaoComAusente(request.mensagem, recovered.ausentes, context))
+    || (entityIds.length === 0 && imperativoSoComAusente(request.mensagem, recovered.ausentes, context))) {
     return fail('fora_da_base', mensagemForaDaBase(recovered.ausentes))
   }
   if (selecaoForaDaPergunta(request.mensagem, context, recovered.textoVazio, entityIds)) {
@@ -7216,7 +7438,7 @@ export async function prepareChat(input: {
     }
     let acquired = false
     try {
-      acquired = await input.db.acquirePaidLease(pedidoId, CHAT_LEASE_HOLD_MS, now)
+      acquired = await input.db.acquirePaidLease(pedidoId, CHAT_LEASE_HOLD_MS, now, input.userId)
     } catch {
       await releasePair(input.db, reserved, pedidoId)
       return fail('rede', 'Serviço indisponível.')
@@ -7348,43 +7570,82 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
     const provedor = provider && typeof provider === 'object' && !Array.isArray(provider)
       ? provider as Record<string, unknown>
       : undefined
+    const plano = planejarOrcamentoRoteiro(
+      prepared.mensagem,
+      apelidarRecorte(prepared.context, 'roteiro').json,
+      !!prepared.pressure,
+    )
+    let gastoTeto = 0
     const llm = {
       async complete(messages: Array<{ role: 'system' | 'user'; content: string }>, opts?: { maxTokens?: number; temperature?: number }) {
         input.signal.throwIfAborted()
-        const body: Record<string, unknown> = {
-          model: MODEL_SLUGS.avancado,
-          messages,
-          temperature: opts?.temperature ?? CHAT_TEMPERATURE,
-          max_tokens: opts?.maxTokens ?? 4000,
-          stream: true,
-          stream_options: { include_usage: true },
-          reasoning: CHAT_REASONING.avancado,
-        }
-        if (provedor) body.provider = provedor
-        chamadasIniciadas += 1
-        let texto = ''
-        let local: OpenRouterUsage | undefined
-        let conheceuCusto = false
-        try {
-          for await (const chunk of input.openrouter.stream({ body, signal: input.signal })) {
-            if (chunk.usage) {
-              local = { ...local, ...chunk.usage }
-              const parte = chunk.usage.cost
-              if (typeof parte === 'number' && Number.isFinite(parte) && parte >= 0) conheceuCusto = true
+        const maxTokens = Math.min(opts?.maxTokens ?? plano.maxTokens, plano.maxTokens)
+        const enviar = async (modelo: 'avancado' | 'basico', recorteChars: number) => {
+          const preparadas = messages.map((mensagem) => mensagem.role === 'user'
+            ? { ...mensagem, content: limitarRecorteUsuario(mensagem.content, recorteChars) }
+            : mensagem)
+          const preco = CHAT_OUTPUT_USD_PER_TOKEN[modelo]
+          const body: Record<string, unknown> = {
+            model: MODEL_SLUGS[modelo],
+            messages: preparadas,
+            temperature: opts?.temperature ?? CHAT_TEMPERATURE,
+            max_tokens: maxTokens,
+            stream: true,
+            stream_options: { include_usage: true },
+            reasoning: CHAT_REASONING[modelo],
+          }
+          if (provedor) body.provider = provedor
+          const prazo = prazoRoteiro(input.signal, roteiroTimeoutMs())
+          chamadasIniciadas += 1
+          let texto = ''
+          let local: OpenRouterUsage | undefined
+          let conheceuCusto = false
+          let saidaUsd = 0
+          try {
+            for await (const chunk of input.openrouter.stream({ body, signal: prazo.signal })) {
+              const parte = chunk.usage?.cost
+              if (typeof parte === 'number' && Number.isFinite(parte) && gastoTeto + parte > ROTEIRO_TETO_USD + 1e-9) break
+              if (chunk.delta) {
+                const extra = bytesUtf8(chunk.delta) * preco
+                if (gastoTeto + saidaUsd + extra > ROTEIRO_TETO_USD + 1e-9) break
+                texto += chunk.delta
+                saidaUsd += extra
+              }
+              if (chunk.usage) {
+                local = { ...local, ...chunk.usage }
+                if (typeof parte === 'number' && Number.isFinite(parte) && parte >= 0) conheceuCusto = true
+              }
             }
-            if (chunk.delta) texto += chunk.delta
+          } catch (err) {
+            if (prazo.estourou()) throw err
+            throw err
+          } finally {
+            prazo.cancel()
+            if (conheceuCusto && typeof local?.cost === 'number') {
+              custoSoma += local.cost
+              gastoTeto += local.cost
+            } else {
+              chamadasSemCusto += 1
+              gastoTeto += saidaUsd
+            }
+            usage = {
+              prompt_tokens: (usage?.prompt_tokens ?? 0) + (local?.prompt_tokens ?? 0),
+              completion_tokens: (usage?.completion_tokens ?? 0) + (local?.completion_tokens ?? 0),
+              total_tokens: (usage?.total_tokens ?? 0) + (local?.total_tokens ?? 0),
+              cost: valorCusto(),
+            }
           }
-        } finally {
-          if (conheceuCusto && typeof local?.cost === 'number') custoSoma += local.cost
-          else chamadasSemCusto += 1
-          usage = {
-            prompt_tokens: (usage?.prompt_tokens ?? 0) + (local?.prompt_tokens ?? 0),
-            completion_tokens: (usage?.completion_tokens ?? 0) + (local?.completion_tokens ?? 0),
-            total_tokens: (usage?.total_tokens ?? 0) + (local?.total_tokens ?? 0),
-            cost: valorCusto(),
-          }
+          return texto
         }
-        return texto
+        try {
+          return await enviar('avancado', plano.recorteJson.length)
+        } catch (err) {
+          if (input.signal.aborted) throw err
+          const prazoEstourou = err instanceof Error && (err.name === 'AbortError' || err.name === 'TimeoutError')
+          if (!prazoEstourou) throw err
+          // Segunda tentativa no modelo básico, sem o recorte. Não reenvia o contexto enorme.
+          return await enviar('basico', 0)
+        }
       },
     }
     const resultado = await gerarRoteiro({
@@ -7743,6 +8004,15 @@ export async function streamPrepared(input: {
   webSearch?: WebSearchClient
 }): Promise<number> {
   try {
+    // Quem já montou o PreparedReady (teste ou chamada direta) também não chega ao modelo nem debita.
+    if (pedidoOperacionalIlegal(input.prepared.mensagem)) {
+      await releasePair(input.db, input.prepared.reservation, input.prepared.reservation.pedidoId)
+      input.emit({
+        event: 'error',
+        data: { code: 'pedido_invalido', message: mensagemRecusaPressaoIlegal() },
+      })
+      return CHAT_ERROR_STATUS.pedido_invalido
+    }
     if (input.prepared.modoContexto === 'roteiro') return await streamRoteiroPrepared(input)
     if (input.prepared.modoContexto === 'avancado_narrativo' && avancadoNarrativoLigado()) {
       return await streamAvancadoNarrativo(input)

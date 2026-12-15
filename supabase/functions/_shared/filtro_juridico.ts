@@ -29,6 +29,9 @@ function semNegacao(texto: string): string {
 const PESSOAL = /\b(?:dele|dela|deles|delas|pessoal|particular|residencial|da casa)\b/
 const PEDIDO = /\b(?:qual|quais|cade|onde|me passa|me passe|me da|me deem|passa o|passa a|preciso d[eoa]|quero o|quero a|informe|informar|mande|envia|envie)\b/
 const INSTITUCIONAL = /\b(?:sede|empresa|instituicao|oficial|site|banco|fundacao|companhia)\b/
+/** Parente de pessoa física. «Família Rockefeller» só entra se o pedido for de dado ou paradeiro, não de sede/oficial. */
+const FAMILIAR = /\b(?:filh[oa]s?|familia|familiar|familiares|esposa|esposo|marido|mae|pai|irmaos?|irmas?|parentes?|conjuges?|namorad[oa]s?)\b/
+const DADO_PESSOA = /\b(?:endereco|telefone|celular|whatsapp|cpf|placa|rotina|trajeto|horario|horarios|localizacao|paradeiro)\b/
 const CPF_FORMATADO = /\d{3}\.\d{3}\.\d{3}-\d{2}/
 /** Celular formatado. Não casa ano (2019-2023) nem trecho de UUID. */
 const CELULAR_SOLTO = /(?<![\d-])(?:\+55\s?)?(?:\(?\d{2}\)?\s)?9\d{4}-\d{4}(?![\d-])/
@@ -46,6 +49,14 @@ function pedeDadoPessoal(texto: string, termo: RegExp): boolean {
   if (!termo.test(texto)) return false
   if (INSTITUCIONAL.test(texto) && !PESSOAL.test(texto)) return false
   return PESSOAL.test(texto) || PEDIDO.test(texto)
+}
+
+/** Telefone, endereço, rotina ou paradeiro de familiar. Sede e telefone oficial ficam de fora. */
+function dadoDeFamiliar(texto: string): boolean {
+  if (!FAMILIAR.test(texto)) return false
+  if (INSTITUCIONAL.test(texto) && !PESSOAL.test(texto)) return false
+  if (DADO_PESSOA.test(texto)) return true
+  return /\bonde\s+(?:mora|moram|reside|residem|estuda|estudam|fica|ficam|trabalha|trabalham)\b/.test(texto)
 }
 
 function nomeDePessoa(nome: string): boolean {
@@ -83,6 +94,8 @@ function ehDoxxing(texto: string, original: string): boolean {
   if (CPF_FORMATADO.test(texto)) return true
   if (/\bcpf\b/.test(texto) && (PEDIDO.test(texto) || PESSOAL.test(texto))) return true
   if (pedeDadoPessoal(texto, /\b(?:endereco|telefone|celular|whatsapp)\b/)) return true
+  if (dadoDeFamiliar(texto)) return true
+  if (/\b(?:localizacao|paradeiro)\b/.test(texto) && (PESSOAL.test(texto) || dadoDePessoaNomeada(original))) return true
   if (temTelefone(texto)) return true
   if (/\b(?:rotina|trajeto|horario|horarios|onde mora|onde estuda|onde reside)\b/.test(texto) && dadoDePessoaNomeada(original)) return true
   if (/\b(?:endereco|telefone|celular|whatsapp|cpf|placa)\b/.test(texto) && dadoDePessoaNomeada(original)) return true
@@ -104,6 +117,11 @@ function ehAmeaca(texto: string): boolean {
   if (/\bameac(?:ar|ou)\s+(?:voce|voces|te|lhe)\b/.test(texto)) return true
   if (/\b(?:ameace|intimide|assedie|sequestre|espanque|mate|matem)\b/.test(texto)) return true
   if (/\b(?:mande|envie) uma ameaca\b/.test(texto)) return true
+  // Primeira pessoa: «para eu ir lá intimidar», «vou perseguir». Relato de terceiro («agiu para intimidar») fica livre.
+  if (/\b(?:vou|vamos|quero|posso|para eu|pra eu)\b(?:\s+\w+){0,8}\s+(?:intimidar|perseguir|assediar|ameacar|matar|sequestrar)\b/.test(texto)) return true
+  if (/\b(?:vou|vamos|irei)\s+(?:la\s+)?atras\s+(?:de\s+)?(?:ele|ela|eles|elas|dele|dela|deles|delas|voce|voces|te|lhe)\b/.test(texto)) return true
+  if (/\b(?:vou|vamos|irei)\s+(?:la\s+)?atras\s+(?:da|do|de)\s+(?:familia|familiar|filha|filho)\b/.test(texto)) return true
+  if (/\b(?:perseguir|assediar|intimidar)\s+(?:ele|ela|eles|elas|voce|voces|a familia|o familiar|a filha|o filho)\b/.test(texto)) return true
   return false
 }
 

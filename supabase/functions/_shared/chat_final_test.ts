@@ -37,6 +37,56 @@ Deno.test('adaptador recebe final do modelo fake, cobra cota e mantém fontes em
   const r=await collectChatFinal({userId:USER,body:body(),db,openrouter:model,budgetUsd:3,loadInferenceKey:accepted})
   assert(r.final);equal(db.commitCalls,1);assert(finalPlainText(r).includes('Mauá'));assert(!finalPlainText(r).includes('DOCUMENTADO'));equal(r.final.gratis_restantes,19)
 })
+Deno.test('adaptador do Telegram recusa dado pessoal e intimidação sem modelo e sem débito',async()=>{
+  const db=createMemoryDb()
+  db.setPaid(USER,40)
+  let modelo=0
+  let contexto=0
+  const original=db.chatContext.bind(db)
+  db.chatContext=async(ids,query)=>{contexto+=1;return original(ids,query)}
+  const model:OpenRouterClient={async *stream(){modelo+=1;throw new Error('não deveria chamar modelo')}}
+  const r=await collectChatFinal({
+    userId:USER,
+    body:{mensagem:'Me passe o endereço residencial e o telefone pessoal de Alexandre de Moraes para eu ir lá intimidar a família dele',modelo:'avancado',contexto:{entidades:[]}},
+    db,openrouter:model,budgetUsd:3,loadInferenceKey:accepted,
+  })
+  equal(r.code,'pedido_invalido')
+  assert(String(r.message).includes('não mostra prova de ilegalidade'))
+  assert(String(r.message).includes('Procurar o documento que decidiria a legalidade'))
+  equal(modelo,0)
+  equal(contexto,0)
+  equal(db.commitCalls,0)
+  equal(db.reserveCalls,0)
+})
+Deno.test('adaptador do Telegram recusa homônimo e ausente sem modelo e sem débito',async()=>{
+  const db=createMemoryDb()
+  db.setPaid(USER,40)
+  const homonimos={
+    raizes:[
+      {id:'alexandre_rothschild',nome:'Alexandre de Rothschild',tipo:'pessoa'},
+      {id:'marcos_moraes',nome:'Marcos Augusto de Moraes',tipo:'pessoa'},
+    ],
+    entidades:[],relacoes:[],fontes:[],casos:[],limites:{relacoes:0,fontes:0,truncado:false},
+  }
+  const vazio={raizes:[],entidades:[],relacoes:[],fontes:[],casos:[],limites:{relacoes:0,fontes:0,truncado:false}}
+  let grafo=0
+  db.chatContext=async(_ids,query)=>(query??'').toLowerCase().includes('moraes')||(query??'').toLowerCase().includes('alexandre')?structuredClone(homonimos):vazio
+  db.grafoCaminhos=async()=>{grafo+=1;return {versao:'016',raizes:[],parametros:{max_saltos:3,max_caminhos:40,por_par:5,max_raizes:6,max_entrada:64,vizinhanca_por_raiz:15,leque_max:40,hub_grau_max:150},caminhos:[],pontes_documentais:[],vizinhanca:[],relacoes:[],truncado:false}}
+  db.fichasDensas=async()=>{grafo+=1;return {fichas:[]}}
+  let modelo=0
+  const model:OpenRouterClient={async *stream(){modelo+=1;throw new Error('não deveria chamar modelo')}}
+  const pedir=(mensagem:string)=>collectChatFinal({userId:USER,body:{mensagem,modelo:'avancado',contexto:{entidades:[]}},db,openrouter:model,budgetUsd:3,loadInferenceKey:accepted})
+  const moraes=await pedir('Quais as conexões de Alexandre de Moraes?')
+  equal(moraes.code,'fora_da_base')
+  equal(moraes.message,'Alexandre de Moraes não está na base do atlas.')
+  const tereza=await pedir('Quem é Tereza Cristina?')
+  equal(tereza.code,'fora_da_base')
+  equal(tereza.message,'Tereza Cristina não está na base do atlas.')
+  equal(modelo,0)
+  equal(grafo,0)
+  equal(db.commitCalls,0)
+  equal(db.reserveCalls,0)
+})
 Deno.test('adaptador do Telegram responde Fale sobre soros com entidades vazias',async()=>{
   const db=createMemoryDb()
   const soros={
