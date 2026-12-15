@@ -1414,6 +1414,53 @@ class EnchimentoEDescarteTest(unittest.TestCase):
         self.assertIn('rótulo repetido', dica_motivos(['R4:cinco_repetido']))
         self.assertIn('nesta ordem', dica_motivos(['R4:cinco_ordem']))
 
+    def test_cauda_com_predicado_exige_fonte_e_nominal_segue_lacuna(self):
+        def cinco(ganha: str) -> str:
+            return (
+                'Por que agora: o registro entrou na coleta [1]. '
+                + ganha + ' '
+                + 'Quem perde: lacuna. Alianças: lacuna. Próximo movimento: lacuna.'
+            )
+
+        ruins = (
+            'Quem ganha: A base não traz registro sobre o contrato nem o banco é favorecido.',
+            'Quem ganha: A base não traz registro sobre o contrato e o banco é favorecido.',
+            'Quem ganha: A base não traz registro sobre o contrato nem o banco seria o ganhador.',
+            'Quem ganha: A base não traz registro sobre o contrato e os fundos eram os perdedores.',
+        )
+        for frase in ruins:
+            corpo = frase.split(': ', 1)[1]
+            self.assertFalse(_cinco_isenta(frase), frase)
+            self.assertFalse(_corpo_lacuna(corpo), frase)
+            self.assertIn('cinco_sem_ancora', problemas_cinco(cinco(frase), 1), frase)
+            self.assertFalse(_bloco_citado(corpo), frase)
+        self.assertFalse(_corpo_lacuna('a base nao traz registro sobre o contrato e culpado.'))
+        self.assertFalse(_corpo_lacuna('a base nao traz registro sobre o contrato nem o banco seria o dono.'))
+        self.assertFalse(_corpo_lacuna('a base nao traz registro sobre o contrato vira alvo.'))
+        self.assertFalse(_corpo_lacuna('a base nao traz registro sobre o contrato herda o fundo.'))
+        self.assertFalse(_corpo_lacuna('a base nao traz registro sobre o contrato nem o banco era parte.'))
+        self.assertTrue(_cinco_isenta('Quem ganha: lacuna.'))
+        self.assertTrue(_cinco_isenta('Quem ganha: sem registro no insumo.'))
+        self.assertTrue(_cinco_isenta('Quem ganha: A base não traz registro sobre o contrato.'))
+        self.assertTrue(_corpo_lacuna('a base nao tem cobertura documentada sobre as aliancas.'))
+        self.assertTrue(_corpo_lacuna(
+            'a base nao tem cobertura do banco master, de daniel vorcaro nem dos ministros citados.'
+        ))
+        self.assertTrue(_bloco_citado('A base não tem cobertura documentada sobre as alianças.'))
+        self.assertTrue(_bloco_citado('A base não traz registro sobre o contrato.'))
+        self.assertNotIn('cinco_sem_ancora', problemas_cinco(cinco('Quem ganha: lacuna.'), 1))
+        self.assertNotIn(
+            'cinco_sem_ancora',
+            problemas_cinco(cinco('Quem ganha: sem registro no insumo.'), 1),
+        )
+        self.assertNotIn(
+            'cinco_sem_ancora',
+            problemas_cinco(cinco('Quem ganha: A base não traz registro sobre o contrato.'), 1),
+        )
+        self.assertEqual(problemas_cinco(cinco(
+            'Quem ganha: A base não tem cobertura do Banco Master, de Daniel Vorcaro nem dos ministros citados.'
+        ), 1), [])
+
     def test_item_derrubado_entra_em_descartes(self):
         bruto = item('nbr')
         bruto['brasileiro'] = True
