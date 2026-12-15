@@ -391,6 +391,78 @@ const contextoEstrangeiro = {
     { id: 'BP10', titulo: 'Perfil institucional' },
   ],
 }
+const fatoSemAncora = [
+  'Quem senta no centro do tabuleiro é André Esteves.',
+  'O perfil institucional do BTG identifica André Esteves como chairman e acionista controlador [1].',
+  'André Esteves fechou um acordo secreto com o Planalto em março.',
+  'HIPÓTESE: esse assento empurra a disputa pelo comando do tabuleiro [1].',
+  'Você vê o tabuleiro?',
+  'Curta, siga e encaminhe.',
+].join(' ')
+const hipoteseSolta = [
+  'Quem senta no centro do tabuleiro é André Esteves.',
+  'O perfil institucional do BTG identifica André Esteves como chairman e acionista controlador [1].',
+  'É muito provável que o assento empurre a sucessão do comando.',
+  'Você vê o tabuleiro?',
+  'Curta, siga e encaminhe.',
+].join(' ')
+const semHipotese = [
+  'Quem senta no centro do tabuleiro é André Esteves.',
+  'O perfil institucional do BTG identifica André Esteves como chairman e acionista controlador [1].',
+  'Você vê o tabuleiro?',
+  'Curta, siga e encaminhe.',
+].join(' ')
+const contextoPf = {
+  ...contextoBase,
+  relacoes: [{
+    ...contextoBase.relacoes[0],
+    afirmacao: 'O perfil institucional do BTG identifica André Esteves como chairman e registra lavagem no cargo.',
+  }],
+}
+const atribuicaoIncompleta = [
+  'Quem senta no centro do tabuleiro é André Esteves.',
+  'O perfil institucional do BTG identifica André Esteves como chairman e acionista controlador [1].',
+  'A PF apura lavagem no cargo de André Esteves [1].',
+  'HIPÓTESE: esse assento empurra a disputa pelo comando do tabuleiro [1].',
+  'Você vê o tabuleiro?',
+  'Curta, siga e encaminhe.',
+].join(' ')
+const contextoFora = {
+  raizes: [
+    { id: 'george_soros', nome: 'George Soros', tipo: 'pessoa', cluster: 'soros', nota: 'Fundador de Soros Fund Management e da rede Open Society.' },
+    { id: 'andre_esteves', nome: 'André Esteves', tipo: 'pessoa', cluster: 'brasil_2026', nota: 'Chairman do BTG Pactual.' },
+    { id: 'btg_pactual', nome: 'BTG Pactual', tipo: 'empresa', cluster: 'brasil_2026' },
+  ],
+  entidades: [],
+  relacoes: [contextoBase.relacoes[0]],
+  fontes: [{ id: 'BP10', titulo: 'Perfil institucional' }],
+}
+const aberturaEstrangeira = [
+  'George Soros, a rede e o dinheiro de fora.',
+  'O perfil institucional do BTG identifica André Esteves como chairman e acionista controlador [1].',
+  'HIPÓTESE: esse assento empurra a disputa pelo comando do tabuleiro [1].',
+  'Você vê o tabuleiro?',
+  'Curta, siga e encaminhe.',
+].join(' ')
+const amostraBoa = exigirAcima('amostra-boa', avaliarRubrica({ texto: falaBoa(), contexto: contextoBase, apelidos: apelidosBase }))
+const amostraAtribuicao = exigirAcima('amostra-atribuicao-incompleta', avaliarRubrica({ texto: atribuicaoIncompleta, contexto: contextoPf, apelidos: apelidosBase }))
+const amostraSemHipotese = exigirAcima('amostra-sem-hipotese', avaliarRubrica({ texto: semHipotese, contexto: contextoBase, apelidos: apelidosBase }))
+const amostraFora = exigirAbaixo('amostra-abertura-estrangeira', avaliarRubrica({ texto: aberturaEstrangeira, contexto: contextoFora, apelidos: apelidosBase }))
+const amostraRotulo = exigirAbaixo('amostra-hipotese-sem-rotulo', avaliarRubrica({ texto: hipoteseSolta, contexto: contextoBase, apelidos: apelidosBase }))
+const amostraAncora = exigirAbaixo('amostra-fato-sem-ancora', avaliarRubrica({ texto: fatoSemAncora, contexto: contextoBase, apelidos: apelidosBase }))
+notas.push(amostraBoa, amostraAtribuicao, amostraSemHipotese, amostraFora, amostraRotulo, amostraAncora)
+assert.equal(amostraBoa.nota, 100)
+assert.equal(amostraAtribuicao.nota, 92)
+assert.equal(amostraSemHipotese.nota, 90)
+assert.equal(amostraFora.nota, 84)
+assert.equal(amostraRotulo.nota, 80)
+assert.equal(amostraAncora.nota, 76)
+assert.ok(amostraBoa.nota > amostraAtribuicao.nota)
+assert.ok(amostraAtribuicao.nota > amostraSemHipotese.nota)
+assert.ok(amostraSemHipotese.nota > amostraFora.nota)
+assert.ok(amostraFora.nota > amostraRotulo.nota)
+assert.ok(amostraRotulo.nota > amostraAncora.nota)
+
 notas.push(exigirAbaixo('contra-abre-estrangeiro', avaliarRubrica({
   texto: [
     'A Open Society identifica George Soros como fundador e financiador da rede [SOE03].',
