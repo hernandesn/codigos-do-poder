@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; font-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <!-- Premissa Richard (SEO, PLANO.md §4): title e description vendem a promessa; o título deixa de ser só "Mural investigativo". -->
+  <title>Códigos do Poder — o mapa que a manchete não monta</title>
+  <meta name="description" content="Famílias, capital e instituições, com as ligações documentadas. Fato fica fato. Hipótese fica pergunta.">
+  <meta property="og:title" content="Códigos do Poder — o mapa que a manchete não monta">
+  <meta property="og:description" content="Pergunte quem está por trás e veja o caminho, com o documento de cada ligação.">
+  <meta property="og:image" content="/img/mapa-brasil-desk.png">
+  <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="icon" href="/favicon-16.png" type="image/png" sizes="16x16">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180">
+  <link rel="manifest" href="/site.webmanifest">
+  <meta name="theme-color" content="#0a0706">
+  <link rel="stylesheet" href="/landing.css">
+  <script src="/inicio/redirecionar-app.js"></script>
+</head>
+<body>
+  <div class="atmos" aria-hidden="true"></div>
+
+  <!-- Premissa Richard: preço e CTA sempre a um clique (lição 4: sem "fale com vendas"); a navegação aponta para Exemplos e Planos, não para features. -->
+  <header class="topo">
+    <a class="marca" href="/">
+      <img class="marca-selo" src="/img/selo-cp-96.png" width="44" height="44" alt="">
+      <span>Códigos do Poder<small>atlas documental</small></span>
+    </a>
+    <nav class="topo-nav" aria-label="Seções">
+      <a href="#exemplos">Exemplos</a><a href="#como">Como funciona</a><a href="#planos">Planos</a><a href="#faq">Perguntas</a>
+    </nav>
+    <div class="topo-acoes">
+      <a class="btn btn-quieto" href="/mapa/">Entrar</a>
+      <a class="btn btn-sangue btn-pq" href="/mapa/">Abrir o mural</a>
+    </div>
+  </header>
+
+  <main>
+    <!-- Premissa Richard (v3): sem promessa sobre confirmação de e-mail até a decisão 8. Premissa Richard: hero vende a transformação, não a tecnologia (lição 1 e 8). O microtexto diz a oferta de hoje: mural aberto sem conta; conta grátis com 20 perguntas por dia ao AION no modelo Básico; nenhum cartão e nenhuma cobrança. Decisão em 30 segundos: para quem é + o que muda + tela real + CTA (lições 2, 3 e 4). Headline = Opção A do PLANO.md. -->
+    <section class="hero" aria-labelledby="hero-t">
+      <div class="hero-txt">
+        <p class="rubrica">Para quem quer saber quem está por trás da notícia</p>
+        <h1 id="hero-t">O mapa que a manchete não monta.</h1>
+        <p class="hero-sub">Pergunte quem está por trás de um banco, de uma campanha de saúde ou de um golpe, e veja o caminho: família, dinheiro e instituição, com o documento de cada ligação.</p>
+        <p class="hero-regra"><span class="ev-fato-t">Fato fica fato.</span> <span class="ev-hip-t">Hipótese fica pergunta.</span></p>
+        <div class="hero-ctas">
+          <a class="btn btn-sangue btn-gr" href="/mapa/">Explorar o mural, aberto e sem conta</a>
+          <a class="btn btn-relevo btn-gr" href="#planos">Ver os planos</a>
+        </div>
+        <p class="micro micro-teste">O mural é aberto, sem conta. Para perguntar ao AION, crie uma conta grátis: 20 perguntas por dia no modelo Básico. Nenhum cartão é pedido e não há cobrança.</p>
+      </div>
+      <figure class="hero-tela">
+        <a class="ir-mapa" href="/mapa/#mapa-mundi"><img class="hero-mapa" src="/img/mapa-brasil-recorte.png" width="1058" height="812" alt="Mapa-múndi do atlas com o Brasil selecionado e linhas para os países ligados"></a>
+        <img class="hero-ficha" src="/img/ficha-brother-sam-topo.png" width="342" height="560" alt="Ficha do caso Brasil 1964 · decisões Brother Sam, com atores, mecanismo e fonte">
+        <img class="hero-lacre" src="/img/selo-cp-240.png" width="240" height="240" alt="">
+        <figcaption>Tela real do atlas: Brasil → Estados Unidos → a ficha do caso, com o telegrama de 31/03/1964 como fonte.</figcaption>
+      </figure>
+    </section>
+
+    <!-- Premissa Richard: prova concreta logo abaixo da hero, com números que já existem (PLANO.md §4, item 2); sem depoimento inventado (§4, Prova social). -->
+    <section class="prova" aria-label="O tamanho da base">
+      <ul>
+        <li><b>1.833</b> fichas</li>
+        <li><b>2.744</b> ligações</li>
+        <li><b>997</b> fontes</li>
+        <li><b>49</b> casos investigados</li>
+      </ul>
+      <p>Contagem exibida no site em 07/12/2026. Cada ligação aponta para um documento.</p>
+    </section>
+
+
+    <!-- Premissa Richard: prova por demonstração, "uma demonstração é uma explicação que não pede confiança" (lição 3); prova concreta com números que já existem (PLANO.md §4, item 2). Imagem gerada só com os dados reais que o site carrega (dados-nucleo.json, v2.2, 17/11/2026): todos os nós e todas as ligações. -->
+    <section class="base" id="base" aria-labelledby="base-t">
+      <div class="base-cab">
+        <p class="rubrica">A base inteira</p>
+        <h2 id="base-t">Todas as ligações num mapa só</h2>
+        <p>Cada ponto é uma ficha e cada linha, uma ligação com fonte. Quanto mais ligações, maior o ponto. Em vermelho, três polos do núcleo histórico: IPES (166), Rockefeller Foundation (52) e Papado / Santa Sé (88).</p>
+      </div>
+      <figure class="base-fig">
+        <picture>
+          <source media="(max-width: 820px)" srcset="/img/grafo-recorte-720.png 720w, /img/grafo-recorte-1080.png 1080w" sizes="calc(100vw - 32px)">
+          <img src="/img/grafo-base-1200.png" srcset="/img/grafo-base-1200.png 1x, /img/grafo-base-2400.png 2x" width="1200" height="750" alt="Grafo da base inteira do atlas: 1.644 fichas como pontos cor de osso e 2.417 ligações como linhas finas, com IPES, Rockefeller Foundation e Papado / Santa Sé em vermelho">
+        </picture>
+        <p class="base-recorte-nota">Recorte ampliado do núcleo: a região do IPES, da Rockefeller Foundation, da Ford Foundation e de David Rockefeller. A base inteira está na miniatura abaixo.</p>
+        <img class="base-mini" src="/img/grafo-base-mini-1080.png" width="1080" height="675" alt="Miniatura do grafo da base inteira">
+        <figcaption>
+          <ul class="base-leg">
+            <li><i class="pt pt-polo"></i><b>IPES · Instituto de Pesquisas e Estudos Sociais</b> 166 ligações</li>
+            <li><i class="pt pt-polo"></i><b>Rockefeller Foundation</b> 52</li>
+            <li><i class="pt pt-polo"></i><b>Papado / Santa Sé</b> 88</li>
+            <li><i class="pt pt-osso"></i><b>KochPAC · C00236489</b> 523, grupo à parte, à direita</li>
+          </ul>
+          <ul class="base-leg base-leg-linhas">
+            <li><i class="ln ln-alta"></i>confiança alta · 2.080</li>
+            <li><i class="ln ln-media"></i>média · 320</li>
+            <li><i class="ln ln-baixa"></i>baixa · 17</li>
+          </ul>
+          <p class="base-fonte">Imagem de arquivo de 17/11/2026. 1.644 fichas e 2.417 ligações desenhadas a partir de <code>dados-nucleo.json</code> (versão 2.2), o arquivo que o site carrega, baixado em 17/11/2026. Posições por layout de força, sem sentido geográfico. Os grupos que não se ligam ao núcleo principal ficam em volta. O maior polo nos dados, o KochPAC (523 ligações), forma um grupo à parte, à direita, que reúne 514 registros de contribuições eleitorais feitas pelo comitê. Base de hoje: 1.833 fichas, 2.744 ligações e 997 fontes; as contagens por polo e por confiança acima são as da imagem.</p>
+        </figcaption>
+      </figure>
+      <div class="base-cta"><a class="btn btn-relevo btn-gr" href="/mapa/#all">Explorar a base inteira</a></div>
+    </section>
+
+    <!-- Premissa Richard: bloco de discussão depois da hero, um parágrafo (texto do PLANO.md §4); estrutura de copy de resposta direta sem promessa vazia (lição 10). -->
+    <section class="tese" aria-label="Por que existe">
+      <p>A manchete entrega o nome. Raramente entrega o caminho do dinheiro, da família e da instituição até aquele nome. Aqui o caminho está desenhado, com fonte. Onde a fonte não fecha, a pergunta fica pergunta.</p>
+    </section>
+
+    <!-- Premissa Richard: "uma demonstração é uma explicação que não pede confiança" (lição 3); colocar na página o pitch que já fecha na conversa, com o produto de verdade. Exemplos reais: pergunta, o que se descobre, a fonte. -->
+    <section class="exemplos" id="exemplos" aria-labelledby="ex-t">
+      <p class="rubrica">Exemplos de uso</p>
+      <h2 id="ex-t">Perguntas reais. Respostas com a fonte ao lado.</h2>
+      <p class="intro">Exemplos do que a consulta à base responde, cada um com as fontes ao lado. Quando a ligação tem confiança baixa, vem de relato de imprensa ou de fonte secundária, o texto diz. Os de Soros/Lula e IBEC/IBAD foram reescritos a partir das fichas da base e conferidos em 14/12/2026.</p>
+
+      <div class="ex-grade">
+        <article class="ex">
+          <p class="ex-perg"><span>Pergunta</span>«qual a relação dos rockefellers com o itau?»</p>
+          <div class="ex-desc">
+            <p class="ev-tag ev-fato">■ fato documentado</p>
+            <blockquote>«Em 1936, segundo o Instituto Moreira Salles, a American Coffee Company era empresa do grupo Rockefeller e fechou com a Casa Bancária Moreira Salles um contrato exclusivo de compra e venda de cafés finos, desfeito por iniciativa da casa em novembro de 1937.»</blockquote>
+            <p class="ev-tag ev-inf">◆ confiança baixa, fontes divergentes</p>
+            <blockquote>«Segundo o texto «Unibanco | História da Marca», reproduzido num blog, o Unibanco assumiu o controle do BIB em 1972, comprando as participações da Deltec (20%) e do Ibec (19%). A cronologia de Walther Moreira Salles do Instituto Moreira Salles diz que Deltec e Ibec venderam suas posições em 1968. A base marca a ligação com confiança baixa e não localizou fonte primária dos percentuais.»</blockquote>
+            <p class="ex-res">A resposta segue quatro caminhos da base: o café de 1936–37, o IBEC, fundado em 1947, e o BIB (a data da saída do IBEC, 1968 ou 1972, é disputada), o conselho da Americas Society em 2007 e a Rockefeller Capital Management de 2018 a 2026.</p>
+          </div>
+          <ul class="ex-fontes" aria-label="Fontes">
+            <li>B01 — Walther Moreira Salles: 1912–1940</li>
+            <li>B03 — Walther Moreira Salles, um perfil</li>
+            <li>PR2-NF05 — Novas alianças (cap.5, Itaú Unibanco 90 anos)</li>
+            <li>PR2-NF06 — Unibanco | História da Marca</li>
+            <li>PR2-NF16 — Cronologia de Walther Moreira Salles 1961–1970</li>
+          </ul>
+        </article>
+
+        <article class="ex">
+          <p class="ex-perg"><span>Pergunta</span>«qual o papel dos Rockefeller na saúde do Brasil?»</p>
+          <div class="ex-desc">
+            <p class="ev-tag ev-fato">■ fato documentado</p>
+            <blockquote>«Pelo acordo, a campanha contra a febre amarela no Norte do país correu entre 1923 e 1939 com o International Health Board, a unidade sanitária internacional da Fundação, atuando como agência executora, com o Departamento Nacional de Saúde Pública participando da estrutura de cooperação e fiscalização.»</blockquote>
+            <p class="ev-tag ev-inf">◆ inferência, com a fonte que a sustenta</p>
+            <blockquote>«O texto formal falava em comissão conjunta, mas estudo historiográfico de 1999 atribui à Fundação forte direção de fato no Norte.»</blockquote>
+            <p class="ev-tag ev-hip">○ fica como pergunta</p>
+            <blockquote class="q-hip">«O que a abertura dos contratos e relatórios operacionais completos da campanha de febre amarela revelaria sobre quem aprovava cada decisão sanitária no Norte do Brasil?»</blockquote>
+          </div>
+          <ul class="ex-fontes" aria-label="Fontes">
+            <li>BP03 — Representação e intervenção em saúde pública: vírus, mosquitos e especialistas da Fundação Rockefeller no Brasil</li>
+            <li>BP04 — Um laboratório da Fundação Rockefeller: interação médica e produção de conhecimento científico na saúde internacional</li>
+          </ul>
+        </article>
+
+        <article class="ex" data-ligacoes="E229 PR4-E014 PR4-E015">
+          <p class="ex-perg"><span>Pergunta</span>«Existe ligação documentada entre o IBEC e o IPES ou o IBAD antes do golpe de 1964?»</p>
+          <div class="ex-desc">
+            <p class="ev-tag ev-fato">■ fato documentado</p>
+            <blockquote>«O IBAD teve as atividades suspensas pelo Decreto 52.425, de 31 de agosto de 1963.»</blockquote>
+            <p class="ev-tag ev-inf">◆ relato de fonte secundária, confiança média</p>
+            <blockquote>«Segundo Dreifuss, a lista de contribuintes do IPES (c. 1962–1965) inclui «Comp. Distribuidora de Valores IBEC … Richard Aldrich». A ficha ressalva que o OCR é truncado, que a contribuição passa por uma subsidiária e que o valor não é informado.»</blockquote>
+            <p class="ev-tag ev-inf">◆ relato de fonte secundária, confiança baixa</p>
+            <blockquote>«Segundo Dreifuss, o IBEC aparece entre os depositantes da rede IBAD (c. 1962–1963). Em outra passagem, o autor escreve que o IBAD «teria contato» com o IBEC como um de seus principais benfeitores. A redação é condicional e o rótulo «grupo Rockefeller» é do autor.»</blockquote>
+            <p class="ev-tag ev-nao">— o que a base não demonstra</p>
+            <blockquote class="q-nao">«A referência disponível não basta para confirmar cada depósito, nem para concluir que houve coordenação entre IBEC, IBAD e IPES.»</blockquote>
+            <p class="ex-res">Conferido na base (versão 2.2) em 14/12/2026 · ligações E229, PR4-E014, PR4-E015.</p>
+          </div>
+          <ul class="ex-fontes" aria-label="Fontes">
+            <li>PR1-NF22 — 1964: A Conquista do Estado. Ação política, poder e golpe de classe (3ª ed., Vozes, 1981)</li>
+            <li>B18 — Decreto nº 52.425, de 31/08/1963</li>
+          </ul>
+        </article>
+
+        <article class="ex" data-ligacoes="SL01 SL03 SL04 SL14 SL15">
+          <p class="ex-perg"><span>Pergunta</span>«qual a ligação de Soros e Lula? pq Soros comemorou a vitória de Lula?»</p>
+          <div class="ex-desc">
+            <p class="ev-tag ev-fato">■ relato de imprensa, confiança média, atribuído</p>
+            <blockquote>«A base tem a ficha de Luiz Inácio Lula da Silva e separa dois Soros. George Soros: segundo a Folha de S.Paulo, em junho de 2002 avaliou que os mercados apostavam contra o real diante da possibilidade de eleição de Lula; em dezembro de 2002, com Lula eleito, disse que a crise seria «um problemão» e se mostrou pessimista quanto à capacidade de Lula de reabrir créditos para o Brasil; e em 26/1/2003 encontrou Lula em Davos. Alex Soros: segundo a Folha de S.Paulo, disse em 24/8/2025 que sanções, tarifas e ameaças de Trump contra o Brasil «vão sair pela culatra» e que a tentativa de desestabilizar o governo Lula o estaria tornando «mais popular».»</blockquote>
+            <p class="ev-tag ev-inf">◆ relato de imprensa, confiança média</p>
+            <blockquote>«Sobre a comemoração: segundo a Gazeta do Povo, após o segundo turno de 25/10/2026, uma publicação atribuída a Alex Soros no X dizia: «Lula, Lula, Lula! Parabéns ao Brasil por se posicionar contra o autoritarismo mais uma vez!». A base conhece o texto pela transcrição em português da Gazeta do Povo; a publicação original não está entre as fontes.»</blockquote>
+            <p class="ev-tag ev-nao">— limite</p>
+            <blockquote class="q-nao">«As ligações diretas entre George ou Alex Soros e Lula na base são declarações públicas relatadas pela imprensa e um encontro. Nenhuma é doação, ordem ou ação sobre a eleição: declaração pública não demonstra isso.»</blockquote>
+            <p class="ex-res">Conferido na base (versão 2.2) em 14/12/2026 · ligações SL01, SL03, SL04, SL14, SL15.</p>
+          </div>
+          <ul class="ex-fontes" aria-label="Fontes consultadas">
+            <li>SL-F16 — Filho de Soros comemora vitória de Lula no Brasil</li>
+            <li>SL-F13 — Tentativa de Trump de desestabilizar governo Lula vai sair pela culatra, diz Alex Soros</li>
+            <li>SL-F06 — Em Davos, Lula propõe fundo internacional contra a fome</li>
+            <li>SL-F05 — George Soros afirma agora que governo do PT «tem de dar certo»</li>
+            <li>SL-F04 — Soros diz que crise será um «problemão»</li>
+            <li>SL-F03 — Soros diz lamentar uso de suas «ponderações»</li>
+            <li>SL-F01 — Soros diz que EUA irão impor Serra e que Lula seria o caos</li>
+          </ul>
+        </article>
+      </div>
+
+      <!-- Premissa Richard: first-value em um verbo, "abrir uma conexão e ler a ficha" (lição 6 e 9); mostrar a tela de verdade, não ilustração (lição 3). Percurso real da base: entidade → ligação → ficha com fonte. -->
+      <article class="percurso" aria-labelledby="perc-t">
+        <h3 id="perc-t">No mapa e no mural: do país ao documento em três toques</h3>
+        <ol class="passos">
+          <li class="passo">
+            <p class="passo-n">1 · Escolha um país</p>
+            <p>Brasil: 570 fichas, 7 países ligados. As linhas mostram para onde as ligações vão.</p>
+            <figure class="tela">
+              <a class="ir-mapa" href="/mapa/#mapa-mundi"><picture><source media="(max-width: 820px)" srcset="/img/mapa-brasil-mob-recorte.png"><img src="/img/mapa-brasil-recorte.png" width="1058" height="812" alt="Mapa-múndi com o Brasil selecionado e linhas para Estados Unidos, Europa e China"></picture></a>
+              <figcaption>Captura de arquivo, 17/11/2026: mostra a base de então, com menos fichas.</figcaption>
+            </figure>
+          </li>
+          <li class="passo">
+            <p class="passo-n">2 · Abra uma ligação</p>
+            <p>Estados Unidos: 17 ligações, 12 de confiança alta, 4 de média, 1 de baixa, anunciada ou rascunho. Uma delas: «Brasil 1964 · decisões Brother Sam · órgão que emite a decisão · Departamento de Estado dos EUA».</p>
+            <figure class="tela"><a class="ir-mapa" href="/mapa/#mapa-mundi"><img src="/img/mapa-painel-brasil.png" width="380" height="520" alt="Lista de países ligados ao Brasil, com Estados Unidos e a ligação Brasil 1964 · decisões Brother Sam"></a><figcaption>Captura de arquivo, 17/11/2026: o painel mostra a base de então (447 fichas; Estados Unidos com 10 ligações, 6 documentadas, 3 inferências e 1 hipótese). O texto acima é a base de hoje.</figcaption></figure>
+          </li>
+          <li class="passo">
+            <p class="passo-n">3 · Leia a ficha e a fonte</p>
+            <p>«Decisão estatal concreta de preparar assistência demonstrada. Não cria automaticamente ligação de financiamento com IPES, Moreira Salles ou Marinho.»</p>
+            <p class="fonte-doc"><b>I20 — FRUS, vol.XXXI, documento 198</b><br>Department of State / National Archives · telegrama de 31/03/1964, 14h29 · confiança alta</p>
+            <figure class="tela"><img src="/img/ficha-brother-sam.png" width="342" height="842" alt="Ficha Brasil 1964 · decisões Brother Sam no mural, com atores, mecanismo e resultado observado"><figcaption>Captura de arquivo do mural, 17/11/2026 (ficha ENT-CASOOP13).</figcaption></figure>
+          </li>
+        </ol>
+      </article>
+
+      <div class="ex-cta">
+        <a class="btn btn-sangue btn-gr" href="/mapa/">Fazer a minha pergunta · conta grátis</a>
+      </div>
+    </section>
+
+    <!-- Premissa Richard: "como funciona" em 3 passos, cada um com um verbo, sem tour de features (PLANO.md §4, item 3; lição 9). -->
+    <section class="como" id="como" aria-labelledby="como-t">
+      <p class="rubrica">Como funciona</p>
+      <h2 id="como-t">Três verbos</h2>
+      <ol class="como-grade">
+        <li><span class="num">01</span><b>Explore o mural</b><span>Abra um caso pronto e veja quem se liga a quem.</span></li>
+        <li><span class="num">02</span><b>Pergunte à base</b><span>Escreva como falaria. A resposta cita as fichas.</span></li>
+        <li><span class="num">03</span><b>Siga a fonte</b><span>Cada ligação leva ao documento: relatório, decreto, telegrama.</span></li>
+      </ol>
+    </section>
+
+    <!-- Premissa Richard: anual fora por decisão do Hernandes em 17/11 (lição 4); sem "fale com vendas". Preços tirados da vitrine por decisão do Hernandes em 14/12 até os pagamentos abrirem. Oferta de hoje: mural aberto sem conta e, com conta grátis, 20 perguntas por dia ao AION no modelo Básico. Nenhum cartão é pedido e não há cobrança. Básico e Plus são planos pagos em preparação: o card diz que ainda não está à venda e leva à conta grátis, sem botão de assinar. -->
+    <section class="planos" id="planos" aria-labelledby="pl-t">
+      <p class="rubrica">Planos</p>
+      <h2 id="pl-t">Planos pagos em preparação</h2>
+      <p>Grátis hoje: mural aberto, sem conta; com conta grátis, 20 perguntas por dia ao AION no modelo Básico.</p>
+      <div class="pl-grade">
+        <article class="pl">
+          <h3>Básico</h3>
+          <p class="pl-teste">Ainda não à venda · o valor será publicado aqui antes de qualquer cobrança</p>
+          <ul><li>Mural</li><li>Perguntas ao AION</li></ul>
+          <a class="btn btn-relevo btn-md" href="/mapa/">Usar a conta grátis</a>
+        </article>
+        <article class="pl pl-destaque">
+          <p class="pl-selo">Em preparação</p>
+          <h3>Plus</h3>
+          <p class="pl-teste">Ainda não à venda · o valor será publicado aqui antes de qualquer cobrança</p>
+          <ul><li>Em breve, com o modo Avançado</li></ul>
+          <a class="btn btn-osso btn-md" href="/mapa/">Usar a conta grátis</a>
+        </article>
+      </div>
+      <p class="pl-rodape">Quando os planos abrirem, preço, forma de pagamento e cancelamento estarão aqui antes de qualquer cobrança.</p>
+    </section>
+
+    <!-- Premissa Richard: a IA entra só no FAQ (lição 1); o FAQ responde a quem já ficou: o que a AION faz e não faz, fato x hipótese, e o que está aberto hoje sem pagamento (PLANO.md §4, item 7). Sem urgência falsa. -->
+    <section class="faq" id="faq" aria-labelledby="faq-t">
+      <p class="rubrica">Perguntas frequentes</p>
+      <h2 id="faq-t">Antes de começar</h2>
+      <details><summary>Quem responde às perguntas?</summary><p>A AION, a consulta à base do atlas. Ela responde só com o que está nas fichas, cita as fontes e diz quando não há documento.</p></details>
+      <details><summary>Como sei o que é fato e o que é interpretação?</summary><p>Fato documentado, inferência e hipótese aparecem marcados de jeitos diferentes, no mapa, no mural e nas respostas. Hipótese aparece como pergunta.</p></details>
+      <details open><summary>Preciso de cartão?</summary><p>Não. Hoje não há cobrança: o mural é aberto e a conta grátis dá 20 perguntas por dia ao AION no modelo Básico.</p></details>
+      <details><summary>Como cancelo?</summary><p>Não há assinatura para cancelar. Os planos pagos ainda não abriram.</p></details>
+      <details><summary>Posso pagar com Pix?</summary><p>Ainda não há pagamento no site.</p></details>
+      <details><summary>O que posso ver sem assinar?</summary><p>O mural inteiro, sem conta e sem pagamento. Com uma conta grátis, 20 perguntas por dia ao AION no modelo Básico. Os planos pagos ainda não estão à venda.</p></details>
+    </section>
+
+    <!-- CTA final: não há endpoint same-origin de cadastro. O botão abre o mural (/mapa/), onde a conta grátis é criada. Nenhum cartão é pedido e não há cobrança. -->
+    <section class="final" id="comecar" aria-labelledby="fin-t">
+      <img class="final-selo" src="/img/selo-cp-96.png" width="84" height="84" alt="">
+      <h2 id="fin-t">O mapa que a manchete não monta.</h2>
+      <a class="btn btn-osso btn-gr" href="/mapa/">Criar conta grátis</a>
+      <p class="micro micro-osso">E-mail e senha, com verificação anti-robô. A conta grátis dá 20 perguntas por dia no modelo Básico. Nenhum cartão é pedido e não há cobrança.</p>
+    </section>
+  </main>
+
+  <footer class="rodape">
+    <div class="marca marca-pq"><img class="marca-selo" src="/img/selo-cp-96.png" width="28" height="28" alt=""><span>Códigos do Poder</span></div>
+    <nav aria-label="Rodapé"><a href="#exemplos">Exemplos</a><a href="#planos">Planos</a><a href="#faq">Perguntas</a><a href="/metodo/">Método</a><a href="/privacidade/">Privacidade</a></nav>
+    <p>Atlas documental de <a href="https://hernandesnogueira.com.br/" rel="noreferrer">Hernandes Nogueira</a></p>
+  </footer>
+</body>
+</html>

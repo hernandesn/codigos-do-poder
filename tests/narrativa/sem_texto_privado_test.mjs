@@ -48,12 +48,18 @@ for (const caminho of arquivos(repo, [])) {
   for (const gram of gramas(tokens(texto))) doRepo.add(gram)
 }
 
+// Cargos e títulos factuais que já estavam no dado público do site (main) antes do merge.
+// Não são trecho de transcrição; ficam permitidos um a um, nunca por padrão.
+const PERMITIDOS = new Set([
+  'presidente do conselho de administração do bradesco',
+])
+
 const hits = []
 for (const caminho of arquivos(privado, [])) {
   let texto = ''
   try { texto = readFileSync(caminho, 'utf8') } catch { continue }
   for (const gram of gramas(tokens(texto))) {
-    if (doRepo.has(gram)) hits.push(gram)
+    if (doRepo.has(gram) && !PERMITIDOS.has(gram)) hits.push(gram)
   }
 }
 

@@ -30,3 +30,14 @@ Nada aqui tem chave, senha ou URL de banco: tudo isso fica nos secrets da funç�
 
 Na v8, quando a pergunta cita dois temas sem ligação documentada e o modelo diz que não há base,
 a função responde com o que a base tem sobre cada tema e avisa que a ligação direta não está documentada.
+
+## Numeração das migrations (merge de históricos, 2026-12-15)
+
+Este repositório juntou duas linhagens sem histórico comum (`main` do site e a linhagem do backend AION). Por isso existem **duas migrations 015 diferentes**, ambas válidas e com nomes distintos:
+
+- `015_telegram_session_reopen.sql`: reabertura de sessão do mini app do Telegram (linhagem da `main`).
+- `015_radar_telegram.sql`: tabelas e RPCs do Radar no Telegram (linhagem AION).
+
+As duas já existem em produção (tabelas presentes), embora `public.schema_migrations` não registre 013/015. As seguintes são `016_chat_grafo_multisalto.sql`, `017_chat_context_casos_completos.sql` e `018_narrativa_hipoteses.sql`, registradas em `schema_migrations` ao serem aplicadas. Novas migrations começam em 019.
+
+A edge `telegram` em produção corresponde ao código da `main` mais `supabase/patches/telegram-v6-radar.patch`, já aplicado em `supabase/functions/telegram/handler.ts` e `_shared/telegram_runtime.ts`.
