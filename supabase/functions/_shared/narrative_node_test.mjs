@@ -36,6 +36,7 @@ globalThis.fetch = () => { throw new Error('Network disabled in offline tests') 
 await import('./narrative_prompts_test.ts')
 await import('./narrative_verify_test.ts')
 await import('./narrative_engine_test.ts')
+await import('./narrative_rubrica_test.ts')
 
 let passed = 0
 let failed = 0
