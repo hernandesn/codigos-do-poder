@@ -30,6 +30,7 @@ from radar_redigir import (
     ausencia_generica,
     impacto_vago,
     problemas_atribuicao,
+    problemas_cinco,
     prompt_dia,
     segunda_frase_meta,
     prompt_redacao,
@@ -81,7 +82,15 @@ def prosa_br(ins):
     ctx_ligs = (ctx.get("ligacoes") or []) if isinstance(ctx, dict) else []
     if vazio and not ligs and not ctx_ligs:
         analise += f" A base não traz registro sobre {vazio[0]}."
-    return resumo + "\n\n" + analise
+    bloco = resumo + "\n\n" + analise
+    if ins.get("_curto") is True:
+        return bloco
+    return (
+        bloco
+        + f"\n\nPor que agora: o registro do dia entrou na coleta [{n1}]. "
+        + "Quem ganha: lacuna. Quem perde: lacuna. Alianças: lacuna. "
+        + "Próximo movimento: lacuna."
+    )
 
 def prosa(ins):
     if ins["id"] == ruim:
@@ -830,7 +839,10 @@ _BOM_MASTER = (
     'O Valor registrou o projeto de venda do BRB [4]. '
     'O ministro da Justiça falou da ordem de Fachin para complementar os relatórios [5]. '
     'O caminho pode ir de Fachin à PGR e, a hipótese, não comprovada, é que haja pedido de inquérito no foro do STF [1]. '
-    'Fachin pode encaminhar o material à PGR, que decide se pede inquérito [1].'
+    'Fachin pode encaminhar o material à PGR, que decide se pede inquérito [1].\n\n'
+    'Por que agora: a Folha publicou os relatórios da PF sobre o caso [1]. '
+    'Quem ganha: lacuna. Quem perde: lacuna. Alianças: lacuna. '
+    'Próximo movimento: Fachin pode encaminhar o material à PGR, que decide se pede inquérito [1].'
 )
 
 
@@ -1007,7 +1019,10 @@ _BOM_CTX = (
     'O STF noticiou a prisão na fase 4 [7]. '
     'Fachin deu dez dias e o material segue à PGR [10].\n\n'
     'Fachin pode encaminhar o material à PGR, que decide se pede inquérito, e o foro pode ser o do STF [1]. '
-    'A PF enquadrou esse caminho na lei orgânica da magistratura, segundo a Folha [1].'
+    'A PF enquadrou esse caminho na lei orgânica da magistratura, segundo a Folha [1].\n\n'
+    'Por que agora: a Folha publicou os relatórios da PF sobre o caso [1]. '
+    'Quem ganha: lacuna. Quem perde: lacuna. Alianças: lacuna. '
+    'Próximo movimento: Fachin pode encaminhar o material à PGR, que decide se pede inquérito [1].'
 )
 
 
@@ -1252,6 +1267,31 @@ class EnchimentoEDescarteTest(unittest.TestCase):
             'encurte para até 2200 caracteres sem perder datas, fontes e divergências',
         )
         self.assertEqual(
+            dica_motivos(['R4:450']),
+            'o item inteiro fica em até 450 palavras',
+        )
+        self.assertIn('cinco linhas', dica_motivos(['R4:cinco_ausente']))
+        self.assertIn('lacuna', dica_motivos(['R4:cinco_sem_ancora']))
+
+    def test_cinco_perguntas_ancora_leitura_lacuna_e_teto(self):
+        ok = (
+            'Por que agora: o registro entrou na coleta [1]. '
+            'Quem ganha: a hipótese, não comprovada, é que o ganho fica no banco [1]. '
+            'Quem perde: leitura: a perda recai sobre o outro banco [1]. '
+            'Alianças: lacuna. '
+            'Próximo movimento: sem registro no insumo.'
+        )
+        self.assertEqual(problemas_cinco(ok, 1), [])
+        self.assertIn('cinco_ausente', problemas_cinco(ok.replace('Alianças: lacuna. ', ''), 1))
+        solta = ok.replace(
+            'Quem ganha: a hipótese, não comprovada, é que o ganho fica no banco [1].',
+            'Quem ganha: o banco lucra.',
+        )
+        self.assertIn('cinco_sem_ancora', problemas_cinco(solta, 1))
+        n = len(ok.split())
+        self.assertNotIn('450', problemas_cinco(('palavra ' * (450 - n)) + ok, 1))
+        self.assertIn('450', problemas_cinco(('palavra ' * (451 - n)) + ok, 1))
+        self.assertEqual(
             dica_motivos(['R9:troca']),
             'não ligue o contrato aos relatórios nem sugira troca',
         )
@@ -1283,6 +1323,13 @@ class FormaRealTest(unittest.TestCase):
         texto = prompt_redacao([insumo_de(item('n1'))])
         self.assertIn('{"itens":[{"id":"...","resumo":"...","analise":"..."}]}', texto)
         self.assertIn('DOIS campos, resumo e analise', texto)
+        self.assertIn('Por que agora:', texto)
+        self.assertIn('Quem ganha:', texto)
+        self.assertIn('Quem perde:', texto)
+        self.assertIn('Alianças:', texto)
+        self.assertIn('Próximo movimento:', texto)
+        self.assertIn('450 palavras', texto)
+        self.assertIn('lacuna', texto)
         junto = montar_redacao_modelo({'resumo': 'Um fato [1].', 'analise': 'Outro fato [1].'}, True)
         self.assertEqual(junto, 'Um fato [1].\n\nOutro fato [1].')
 
