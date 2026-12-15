@@ -121,7 +121,8 @@ export function parseOpenRouterBlock(block: string): { done: true } | { error: t
   if (typeof content === 'string' && content) chunk.delta = content
   if (usage) chunk.usage = usage
   if (typeof choice?.finish_reason === 'string' && choice.finish_reason) chunk.finish_reason = choice.finish_reason
-  if (!chunk.delta && !chunk.usage && !chunk.finish_reason) return null
+  if (typeof json.provider === 'string' && json.provider.trim()) chunk.provider = json.provider.trim()
+  if (!chunk.delta && !chunk.usage && !chunk.finish_reason && !chunk.provider) return null
   return { chunk }
 }
 

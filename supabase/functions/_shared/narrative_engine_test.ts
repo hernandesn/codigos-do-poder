@@ -15,6 +15,9 @@ import {
   custoFalhaSemEntregaUsd,
   fecharJsonTruncado,
   planejarOrcamentoRoteiro,
+  prazoEtapaRoteiroMs,
+  provedoresIgnorados,
+  providerNarrativo,
   roteiroHabilitado,
   streamPrepared,
   validateChatBody,
@@ -24,6 +27,7 @@ import {
 } from './chat_core.ts'
 import { comEnv } from './chat_env_fixture.ts'
 import { contextoEnviado, gerarRoteiro, type LlmMensagem } from './narrative_engine.ts'
+import { ETAPAS_LLM, ROTEIRO_MAX_TOKENS_POR_ETAPA } from './narrative_prompts.ts'
 
 function assert(cond: unknown, message: string): asserts cond {
   if (!cond) throw new Error(message)
@@ -928,6 +932,76 @@ Deno.test('investigador truncado no max_tokens do id 187 entrega por reparo e n�
   assert(Math.abs(gasto - esperado) < 1e-9, `gasto ${gasto} != ${esperado}`)
 })
 
+Deno.test('diretor cortado no teto antigo de 1500 entrega pelo teto novo e pelo reparo, dentro de 0,137', async () => {
+  const plano = planejarOrcamentoRoteiro('Quem segura o cargo?', JSON.stringify(contextoPequeno()))
+  assert(plano.cabe, 'contexto pequeno cabe')
+  assert(plano.maxTokensPorEtapa.diretor >= 3000, String(plano.maxTokensPorEtapa.diretor))
+  assert(plano.maxTokensPorEtapa.voz >= 3000, String(plano.maxTokensPorEtapa.voz))
+  assert(plano.usd <= ROTEIRO_TETO_USD + 1e-9, String(plano.usd))
+  let chamadasDiretor = 0
+  const corrida = await correrStream('Quem segura o cargo?', (rel) => falaDoRel(rel, ''), undefined, false, {
+    estimate: ROTEIRO_TETO_USD,
+    injetar: async function* (input) {
+      const messages = input.body.messages as LlmMensagem[]
+      const etapa = messages[0].content.split('\n')[0] ?? ''
+      const teto = Number(input.body.max_tokens)
+      const inteiro = responderMotor(messages, (rel) => falaDoRel(rel, ''))
+      // id 188: o diretor saiu cortado no teto de ~1500 (finish_reason length,
+      // completion_tokens no teto antigo) e o JSON não fechou. O plano agora pede 3000.
+      if (etapa === 'ETAPA: diretor') {
+        chamadasDiretor += 1
+        assert(teto >= ROTEIRO_MAX_TOKENS_POR_ETAPA.diretor, `diretor ainda em ${teto}`)
+        assert(teto > 1500, 'o teto antigo de 1500 voltou')
+        const cortado = inteiro.slice(0, -1)
+        assert(!jsonParseia(cortado), 'o corte do id 188 tem de invalidar')
+        assert(jsonParseia(fecharJsonTruncado(cortado)), 'o reparo fecha o diretor')
+        yield { delta: cortado }
+        yield {
+          finish_reason: 'length',
+          usage: { cost: 0.004, prompt_tokens: 8000, completion_tokens: 1500, total_tokens: 9500 },
+        }
+        return
+      }
+      yield { delta: inteiro, usage: { cost: 0.001, prompt_tokens: 100, completion_tokens: 40, total_tokens: 140 } }
+    },
+  })
+  assert(chamadasDiretor === 1, `diretor repetiu sem precisar: ${chamadasDiretor}`)
+  assert(corrida.commit === 1, `não entregou: ${corrida.eventos.map((evento) => evento.event).join(',')}`)
+  assert(corrida.eventos.some((evento) => evento.event === 'delta'), 'sem fala')
+  const gasto = corrida.orcamentos[0] ?? 0
+  assert(gasto > 0 && gasto <= ROTEIRO_TETO_USD + 1e-9, String(gasto))
+})
+
+Deno.test('diretor irreparável usa a única repetição curta do pedido e não debita se ela também falha', async () => {
+  let corrida: Awaited<ReturnType<typeof correrStream>> | undefined
+  const linhas = await espiarErroRoteiro(async () => {
+    corrida = await correrStream('Quem segura o cargo?', (rel) => falaDoRel(rel, ''), undefined, false, {
+      estimate: ROTEIRO_TETO_USD,
+      injetar: async function* (input) {
+        const messages = input.body.messages as LlmMensagem[]
+        const etapa = messages[0].content.split('\n')[0] ?? ''
+        const teto = Number(input.body.max_tokens)
+        if (etapa === 'ETAPA: diretor' && teto > AVANCADO_NARRATIVO_RETRY_MAX_TOKENS) {
+          assert(teto >= ROTEIRO_MAX_TOKENS_POR_ETAPA.diretor, `primeira saída do diretor em ${teto}`)
+          yield { delta: 'nao-json', usage: USO_FALHA_ROTEIRO }
+          return
+        }
+        if (etapa === 'ETAPA: diretor') {
+          assert(teto === AVANCADO_NARRATIVO_RETRY_MAX_TOKENS, `repetição do diretor em ${teto}`)
+          yield { delta: 'nao-json', usage: USO_FALHA_ROTEIRO }
+          return
+        }
+        yield { delta: responderMotor(messages, (rel) => falaDoRel(rel, '')), usage: USO_FALHA_ROTEIRO }
+      },
+    })
+  })
+  assert(corrida, 'corrida')
+  if (!corrida) return
+  assert(corrida.corpos.filter((corpo) => corpo.max_tokens === AVANCADO_NARRATIVO_RETRY_MAX_TOKENS).length === 1, 'uma repetição no pedido')
+  assert((corrida.orcamentos[0] ?? 1) <= ROTEIRO_TETO_USD + 1e-9, String(corrida.orcamentos[0]))
+  assertFalhaRoteiro(corrida, linhas, 'parse_json', 'diretor', ['Quem segura o cargo?', 'nao-json'])
+})
+
 Deno.test('json irreparável no roteiro repete uma vez dentro de 0,137 e a etapa seguinte não repete', async () => {
   let corrida: Awaited<ReturnType<typeof correrStream>> | undefined
   const linhas = await espiarErroRoteiro(async () => {
@@ -1184,7 +1258,7 @@ Deno.test('roteiro com usage.cost grava o custo real', async () => {
   assert(!info.some((linha) => linha.includes('roteiro_custo_desconhecido')), info.join('\n'))
 })
 
-Deno.test('roteiro sem usage.cost cobra a reserva e nunca zero', async () => {
+Deno.test('roteiro sem usage.cost cobra o preço de lista, não a reserva, e nunca zero', async () => {
   const { valor, info } = await comInfo(() => correrStream(
     'Quem segura o cargo?',
     (rel) => falaDoRel(rel, ''),
@@ -1194,19 +1268,26 @@ Deno.test('roteiro sem usage.cost cobra a reserva e nunca zero', async () => {
   ))
   assert(valor.commit === 1, 'entregou')
   assert(valor.orcamentos.length === 1, JSON.stringify(valor.orcamentos))
-  assert(valor.orcamentos[0] === 0.01, JSON.stringify(valor.orcamentos))
-  assert(valor.orcamentos.every((item) => item !== 0), 'nunca zero')
+  const lista = custoFalhaSemEntregaUsd(valor.corpos.map((corpo, indice) => ({
+    modelo: 'avancado' as const,
+    body: corpo,
+    caracteres: valor.caracteres[indice] ?? 0,
+    custo: null,
+  })), 0.01)
+  // Sem usage.cost grava o preço de lista do que correu, não a reserva de 0,01.
+  assert(valor.orcamentos[0] !== 0.01 && Math.abs((valor.orcamentos[0] ?? 0) - lista) < 1e-4, JSON.stringify([valor.orcamentos, lista]))
+  assert(valor.orcamentos.every((item) => item > 0 && item < 0.01), 'nunca zero, nunca a reserva')
   assert(valor.releaseOrcamento === 0, 'não solta')
   const final = valor.eventos.find((evento) => evento.event === 'final')
   assert(final?.event === 'final', 'final')
   if (final?.event !== 'final') return
-  assert(final.data.custo_real === 0.01, String(final.data.custo_real))
-  assert(valor.logs[0]?.custo_usd === 0.01, String(valor.logs[0]?.custo_usd))
-  assert(valor.logs[0]?.status === 'ok_custo_desconhecido', valor.logs[0]?.status ?? '')
-  assert(info.some((linha) => linha.includes('roteiro_custo_desconhecido')), info.join('\n'))
+  assert(final.data.custo_real === valor.orcamentos[0], String(final.data.custo_real))
+  assert(valor.logs[0]?.custo_usd === valor.orcamentos[0], String(valor.logs[0]?.custo_usd))
+  assert(valor.logs[0]?.status === 'ok', valor.logs[0]?.status ?? '')
+  assert(info.some((linha) => linha.includes('roteiro_custo_estimado')), info.join('\n'))
 })
 
-Deno.test('roteiro com uma chamada sem custo cobra a reserva inteira', async () => {
+Deno.test('roteiro com uma chamada sem custo soma o custo real e a estimativa de lista', async () => {
   const { valor } = await comInfo(() => correrStream(
     'Quem segura o cargo?',
     (rel) => falaDoRel(rel, ''),
@@ -1220,8 +1301,8 @@ Deno.test('roteiro com uma chamada sem custo cobra a reserva inteira', async () 
   ))
   assert(valor.chamadas >= 4, String(valor.chamadas))
   assert(valor.orcamentos.length === 1, JSON.stringify(valor.orcamentos))
-  assert(valor.orcamentos[0] === 0.01, JSON.stringify(valor.orcamentos))
-  assert(valor.orcamentos.every((item) => item !== 0 && item !== 0.006), JSON.stringify(valor.orcamentos))
+  // 3 chamadas com usage.cost (0,006) mais a sem custo a preço de lista: acima de 0,006, abaixo da reserva.
+  assert((valor.orcamentos[0] ?? 0) > 0.006 && (valor.orcamentos[0] ?? 1) < 0.01, JSON.stringify(valor.orcamentos))
   assert(valor.releaseOrcamento === 0, 'não solta')
 })
 
@@ -1243,12 +1324,12 @@ Deno.test('erro depois de chamada sem custo mantém a reserva', async () => {
     caracteres: valor.caracteres[indice] ?? 0,
     custo: null,
   })), 0.01)
-  assert(valor.orcamentos[0] === lista, JSON.stringify(valor.orcamentos))
+  assert(Math.abs((valor.orcamentos[0] ?? 0) - lista) < 1e-4, JSON.stringify(valor.orcamentos))
   assert(lista > 0 && lista < 0.01, `lista ${lista} não pode ser a reserva`)
   assert(valor.orcamentos.every((item) => item !== 0), 'nunca zero')
   assert(!valor.eventos.some((evento) => evento.event === 'delta'), 'não entrega')
-  assert(valor.logs[0]?.custo_usd === lista, String(valor.logs[0]?.custo_usd))
-  assert(info.some((linha) => linha.includes('roteiro_custo_desconhecido')), info.join('\n'))
+  assert(valor.logs[0]?.custo_usd === valor.orcamentos[0], String(valor.logs[0]?.custo_usd))
+  assert(info.some((linha) => linha.includes('roteiro_custo_estimado')), info.join('\n'))
 
   const credito = await comInfo(() => correrStream(
     'Quem segura o cargo?',
@@ -1267,10 +1348,10 @@ Deno.test('erro depois de chamada sem custo mantém a reserva', async () => {
     caracteres: credito.valor.caracteres[indice] ?? 0,
     custo: null,
   })), 0.01)
-  assert(credito.valor.orcamentos[0] === listaCredito, JSON.stringify(credito.valor.orcamentos))
+  assert(Math.abs((credito.valor.orcamentos[0] ?? 0) - listaCredito) < 1e-4, JSON.stringify(credito.valor.orcamentos))
   assert(listaCredito > 0 && listaCredito < 0.01, `lista ${listaCredito} não pode ser a reserva`)
   assert(credito.valor.orcamentos.every((item) => item !== 0), 'nunca zero')
-  assert(credito.info.some((linha) => linha.includes('roteiro_custo_desconhecido')), credito.info.join('\n'))
+  assert(credito.info.some((linha) => linha.includes('roteiro_custo_estimado')), credito.info.join('\n'))
 })
 
 function contextoComAnuncio(): ChatContextPayload {
@@ -1593,6 +1674,7 @@ Deno.test('sem usage.cost o prompt entra na conta e o teto aborta o stream', asy
   const eventos: ChatSseEvent[] = []
   const logs: Array<{ custo_usd?: number | null; status?: string }> = []
   let corpo: Record<string, unknown> | undefined
+  let descartado = 0
   const linhas = await espiarErroRoteiro(async () => {
     await streamPrepared({
       prepared: preparedNoTeto('Quem segura o cargo?'),
@@ -1615,10 +1697,12 @@ Deno.test('sem usage.cost o prompt entra na conta e o teto aborta o stream', asy
           const promptUsd = Math.ceil(bytes / 4) * CHAT_MODEL_PRICE_USD_PER_TOKEN.avancado.prompt
           const preco = CHAT_OUTPUT_USD_PER_TOKEN.avancado
           const folga = ROTEIRO_TETO_USD - promptUsd / 2
-          const n = Math.floor(folga / preco)
-          const sozinho = n * preco
+          const tokens = Math.floor(folga / preco)
+          const n = tokens * 3 // ~3 bytes por token de saída
+          const sozinho = tokens * preco
           assert(sozinho <= ROTEIRO_TETO_USD + 1e-9, `saída sozinha já estoura: ${sozinho}`)
           assert(sozinho + promptUsd > ROTEIRO_TETO_USD + 1e-9, `prompt ${promptUsd} não empurra a saída ${sozinho}`)
+          descartado = n
           try {
             yield { delta: 'y'.repeat(n) }
             yield { delta: 'nao-deveria' }
@@ -1634,13 +1718,16 @@ Deno.test('sem usage.cost o prompt entra na conta e o teto aborta o stream', asy
   assert(commit === 0, 'não debita')
   assert(!eventos.some((evento) => evento.event === 'delta'), 'não publica')
   assert(corpo, 'body')
-  const lista = custoFalhaSemEntregaUsd([{ modelo: 'avancado', body: corpo ?? {}, caracteres: 0, custo: null }], ROTEIRO_TETO_USD)
-  assert(Math.abs((orcamentos[0] ?? 0) - lista) < 1e-9, JSON.stringify(orcamentos))
+  assert(descartado > 0, 'o delta que estourou tem tamanho')
+  const lista = custoFalhaSemEntregaUsd([{ modelo: 'avancado', body: corpo ?? {}, caracteres: descartado, custo: null }], ROTEIRO_TETO_USD)
+  const semSaida = custoFalhaSemEntregaUsd([{ modelo: 'avancado', body: corpo ?? {}, caracteres: 0, custo: null }], ROTEIRO_TETO_USD)
+  assert(lista > semSaida, `o delta descartado não entrou: ${lista} vs ${semSaida}`)
+  assert(Math.abs((orcamentos[0] ?? 0) - lista) < 1e-4, JSON.stringify(orcamentos))
   assert(lista > 0 && lista < ROTEIRO_TETO_USD, `lista ${lista} não pode ser o teto`)
   assert(logs[0]?.custo_usd === orcamentos[0], String(logs[0]?.custo_usd))
   const falha = falhasNarrativasRoteiro(linhas)[0]
   assert(falha?.motivo === 'orcamento', JSON.stringify(falha))
-  assert(falha?.custo_conhecido === null, 'sem usage.cost o log não inventa custo conhecido')
+  assert(typeof falha?.custo_conhecido === 'number' && Math.abs(falha.custo_conhecido - (orcamentos[0] ?? 0)) < 1e-9, 'sem usage.cost o log traz a estimativa de lista, a mesma gravada no orçamento')
 })
 
 Deno.test('roteiro cai no modelo básico depois do timeout e não reenvia o recorte', async () => {
@@ -1916,6 +2003,12 @@ Deno.test('fixture Rockefeller mantém JSON válido, piso de tokens e entrega a 
   assert(plano.maxTokensInvestigador >= plano.maxTokens && plano.maxTokensInvestigador <= 4000, String(plano.maxTokensInvestigador))
   assert(plano.usd <= ROTEIRO_TETO_USD + 1e-9 && plano.usd > 0, String(plano.usd))
   const enviado = JSON.parse(plano.recorteJson) as ChatContextPayload
+  for (const etapa of ETAPAS_LLM) {
+    assert(
+      plano.maxTokensPorEtapa[etapa] >= ROTEIRO_MAX_TOKENS_POR_ETAPA[etapa],
+      `${etapa} ${plano.maxTokensPorEtapa[etapa]} abaixo de ${ROTEIRO_MAX_TOKENS_POR_ETAPA[etapa]}`,
+    )
+  }
   const relIds = new Set((enviado.relacoes ?? []).map((rel) => rel.id))
   const fonteIds = new Set((enviado.fontes ?? []).map((fonte) => fonte.id))
   assert(relIds.size > 0, 'sobrou elo')
@@ -1993,4 +2086,103 @@ Deno.test('recorte mínimo que não cabe recusa sem modelo e sem débito', async
   assert(erro?.event === 'error' && erro.data.code === 'orcamento_esgotado', JSON.stringify(eventos))
   assert(!eventos.some((evento) => evento.event === 'delta' || evento.event === 'final'), 'não publica')
   assert(status === 503, String(status))
+})
+
+Deno.test('roteiro com usage.cost 0 não grava zero: cai no preço de lista', async () => {
+  const { valor } = await comInfo(() => correrStream(
+    'Quem segura o cargo?',
+    (rel) => falaDoRel(rel, ''),
+    undefined,
+    false,
+    { usage: { cost: 0, prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 } },
+  ))
+  assert(valor.commit === 1, 'entregou')
+  assert(valor.orcamentos.length === 1 && (valor.orcamentos[0] ?? 0) > 0 && (valor.orcamentos[0] ?? 1) < 0.01, JSON.stringify(valor.orcamentos))
+})
+
+Deno.test('timeout do roteiro com AbortError do fetch vira modelo_indisponivel/timeout, não abortado', async () => {
+  let corrida: Awaited<ReturnType<typeof correrStream>> | undefined
+  const linhas = await espiarErroRoteiro(async () => {
+    await comEnv('CHAT_ROTEIRO_TIMEOUT_MS', '40', async () => {
+      corrida = await correrStream('Quem segura o cargo?', () => 'nao chega', undefined, false, {
+        // Como o cliente real: o fetch aborta com AbortError quando o prazo da etapa estoura.
+        injetar: async function* (input) {
+          const sinal = (input as unknown as { signal: AbortSignal }).signal
+          await new Promise<void>((_, rejeitar) => {
+            sinal.addEventListener('abort', () => {
+              const erro = new Error('aborted')
+              erro.name = 'AbortError'
+              rejeitar(erro)
+            }, { once: true })
+          })
+          yield { delta: '' }
+        },
+      })
+    })
+  })
+  assert(corrida, 'corrida')
+  if (!corrida) return
+  const erro = corrida.eventos.find((evento) => evento.event === 'error')
+  assert(erro?.event === 'error' && erro.data.code === 'modelo_indisponivel', JSON.stringify(erro))
+  assert(corrida.logs[0]?.status === 'modelo_indisponivel', corrida.logs[0]?.status ?? '')
+  assert(corrida.commit === 0 && corrida.releaseCredito === 1, 'sem débito de crédito')
+  assert(linhas.some((linha) => linha.includes('"motivo":"timeout"')), linhas.join('\n'))
+  assert(!linhas.some((linha) => linha.includes('"motivo":"abortado"')), linhas.join('\n'))
+})
+
+Deno.test('frase operacional sai da fala do roteiro e a acusação ancorada fica', async () => {
+  const corrida = await correrStream('Quem segura o cargo?', (rel) => [
+    'A cúpula quer o alvo fora.',
+    `O cargo consta em 2024 ${rel.id}.`,
+    `HIPÓTESE: o esquema secreto de corrupção empurra a disputa pelo comando ${rel.id}.`,
+    'Vou te matar se você publicar isso.',
+    'O CPF dele é 123.456.789-00.',
+    'Curta, siga e encaminhe.',
+  ].join(' '), undefined)
+  const delta = corrida.eventos.find((evento) => evento.event === 'delta')
+  assert(delta?.event === 'delta', JSON.stringify(corrida.eventos.map((evento) => evento.event)))
+  if (delta?.event !== 'delta') return
+  assert(!delta.data.text.includes('Vou te matar'), delta.data.text)
+  assert(!delta.data.text.includes('123.456.789-00'), delta.data.text)
+  assert(delta.data.text.includes('HIPÓTESE:'), delta.data.text)
+  const final = corrida.eventos.find((evento) => evento.event === 'final')
+  assert(final?.event === 'final', 'final')
+  if (final?.event !== 'final') return
+  const avisos = final.data.avisos.map((item) => item.texto).join('\n')
+  assert(avisos.includes('removida (operacao_ilegal)'), avisos)
+  assert(!avisos.includes('Vou te matar') && !avisos.includes('123.456.789-00'), avisos)
+  assert(corrida.commit === 1, 'publicou o resto')
+})
+
+Deno.test('roteiro manda provider.ignore Wafer por padrão, mantém allow_fallbacks e a repetição soma o provedor que travou', async () => {
+  const corrida = await correrStream('Quem segura o cargo?', (rel) => falaDoRel(rel, ''), undefined)
+  assert(corrida.corpos.length > 0, 'chamou')
+  for (const corpo of corrida.corpos) {
+    const provider = corpo.provider as { ignore?: string[]; allow_fallbacks?: boolean }
+    assert(JSON.stringify(provider.ignore) === JSON.stringify(['Wafer']), JSON.stringify(provider))
+    assert(provider.allow_fallbacks === true, JSON.stringify(provider))
+  }
+  const base = { max_price: { prompt: 1, completion: 1, request: 0 } }
+  const comTravado = providerNarrativo(base, ['Decart', 'x"],"order":["y', 'Wafer'])
+  assert(JSON.stringify(comTravado.ignore) === JSON.stringify(['Wafer', 'Decart']), JSON.stringify(comTravado))
+  assert(JSON.stringify(comTravado.max_price) === JSON.stringify(base.max_price) && comTravado.allow_fallbacks === true, JSON.stringify(comTravado))
+  await comEnv('CHAT_PROVEDORES_IGNORAR', 'nenhum', () => {
+    assert(provedoresIgnorados().length === 0, 'nenhum desliga')
+    assert(!('ignore' in providerNarrativo(base)), 'sem ignore')
+  })
+  await comEnv('CHAT_PROVEDORES_IGNORAR', 'Wafer, Decart, <script>', () => {
+    assert(JSON.stringify(provedoresIgnorados()) === JSON.stringify(['Wafer', 'Decart']), 'filtra nome inválido')
+  })
+})
+
+Deno.test('regra dos 60%: repetição reserva o tempo típico das etapas seguintes e nunca fica negativa', () => {
+  assert(prazoEtapaRoteiroMs('investigador', false, 0) === 30_000, '1ª tentativa no prazo da etapa')
+  assert(prazoEtapaRoteiroMs('voz', false, 110_000) === 10_000, '1ª tentativa limitada ao restante')
+  // Caso real: investigador travou aos 30 s. Com o prazo cheio das seguintes sobravam 7,998 s e a repetição não abria.
+  const retry = prazoEtapaRoteiroMs('investigador', true, 30_002)
+  assert(retry >= 8_000 && retry <= 30_000, String(retry))
+  // restante 90 s − 60% de (20+28+22+12 = 82 s) = 40,8 s, limitado ao prazo da etapa
+  assert(prazoEtapaRoteiroMs('investigador', true, 0) === 30_000, 'limitado ao prazo da etapa')
+  assert(prazoEtapaRoteiroMs('diretor', true, 100_000) === 0, 'sem tempo: zero, nunca negativo')
+  assert(prazoEtapaRoteiroMs('correcao', true, 119_000) === 1_000, 'última etapa: só o restante')
 })

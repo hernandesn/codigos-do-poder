@@ -203,7 +203,7 @@ testLegado('slugs e teto', () => {
   eq(qwen.reason, 'tokenizer_sem_teto', 'Qwen sem prova de tokens')
   eq(proveProviderSpend({ pricing: null }).reason, 'preco_ausente', 'sem preço')
   eq(proveProviderSpend({ pricing: { prompt: '0.1', completion: '0.2', sobretaxa: '1' } }).reason, 'componente_desconhecido', 'campo novo')
-  eq(proveProviderSpend({ pricing: { prompt: '0.0000000699', completion: '0.0000014' }, tokenizer: 'Other' }).reason, 'tokenizer_sem_teto', 'GLM')
+  eq(proveProviderSpend({ pricing: { prompt: '0.0000000697', completion: '0.0000014' }, tokenizer: 'Other' }).reason, 'tokenizer_sem_teto', 'GLM')
   const unicode = 'é'.repeat(1) + '😀'
   assert(unicode.length < new TextEncoder().encode(unicode).length, 'Unicode não é 1 token por caractere')
   eq(proveProviderSpend({ pricing: { prompt: '1', completion: '1' }, tokenizer: unicode }).reason, 'tokenizer_sem_teto', 'texto não vira teto')

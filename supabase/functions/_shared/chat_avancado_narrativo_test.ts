@@ -2,7 +2,11 @@
 import {
   AVANCADO_NARRATIVO_ALVO_USD,
   AVANCADO_NARRATIVO_CHAMADAS,
+  AVANCADO_NARRATIVO_PRAZO_CORRECAO_MS,
+  AVANCADO_NARRATIVO_PRAZO_INVESTIGACAO_MS,
+  AVANCADO_NARRATIVO_PRAZO_VOZ_MS,
   AVANCADO_NARRATIVO_RETRY_MAX_TOKENS,
+  AVANCADO_PROVEDOR_CONHECIDO,
   apelidarRecorte,
   assessInferenceKey,
   avancadoNarrativoLigado,
@@ -26,8 +30,12 @@ import {
   modelRequestBody,
   OpenRouterError,
   modoDoPedidoParaPrazo,
+  NOME_PROVEDOR_VALIDO,
   prazoAbortoChatMs,
+  prazoDaEtapaAvancado,
   prepareChat,
+  ROTEIRO_PRAZO_MIN_REPETICAO_MS,
+  ROTEIRO_PRAZO_POR_ETAPA_MS,
   ROTEIRO_TIMEOUT_INVESTIGADOR_MS,
   ROTEIRO_TIMEOUT_MS,
   roteiroHabilitado,
@@ -59,7 +67,7 @@ function eq(actual: unknown, expected: unknown, message: string) {
 
 const USER = '11111111-1111-4111-8111-111111111111'
 const PERGUNTA = 'Quem segura o cargo?'
-const RESERVA_60K_USD = 0.146112
+const RESERVA_60K_USD = 0.152778
 
 function chave(): KeyAssessment {
   return assessInferenceKey({
@@ -634,6 +642,29 @@ Deno.test('sobra curta devolve o crédito; sem custo, a reserva fica', async () 
 
 const USO_FALHA: Uso = { cost: 0.001, prompt_tokens: 2, completion_tokens: 1, total_tokens: 3 }
 
+Deno.test('id 190: duas chamadas com ~18409 de entrada e 2779 de saída ficam entre 0,0063 e 0,0065', () => {
+  eq(CHAT_MODEL_PRICE_USD_PER_TOKEN.avancado.prompt, 0.0000000697, 'entrada de lista do GLM em 15/12')
+  eq(CHAT_MODEL_PRICE_USD_PER_TOKEN.avancado.completion, 0.0000014, 'saída de lista')
+  const body = { m: 'x'.repeat(73628) }
+  eq(Math.ceil(new TextEncoder().encode(JSON.stringify(body)).byteLength / 4), 18409, 'tokens de entrada por chamada')
+  const caracteres = 2779 * 3
+  eq(Math.ceil(caracteres / 3), 2779, 'tokens de saída')
+  const soEntrada = chatPartialSpendUsd('avancado', body, 1, 0, 1)
+  const comSaida = chatPartialSpendUsd('avancado', body, 1, caracteres, 1)
+  eq(soEntrada, 0.001284, 'ceil da entrada')
+  eq(comSaida, 0.005174, 'ceil da entrada mais a saída')
+  const lista = custoFalhaSemEntregaUsd([
+    { modelo: 'avancado', body, caracteres: 0, custo: null },
+    { modelo: 'avancado', body, caracteres, custo: null },
+  ], 1)
+  // O log 190 somou 18409 de entrada e 2779 de saída e gravou US$ 0,006439.
+  // A faixa 0,0063–0,0065 sai quando as duas chamadas levam ~18409 na entrada e a saída soma 2779.
+  // O prompt 0,0000000699 nessa mesma conta passava de 0,006464.
+  assert(lista >= 0.0063 && lista <= 0.0065, String(lista))
+  eq(lista, 0.006458, 'preço de lista sem usage.cost')
+  assert(lista < 1, 'abaixo da reserva deste teste')
+})
+
 function falhasNarrativas(linhas: string[]) {
   return linhas.flatMap((linha) => {
     try {
@@ -770,8 +801,49 @@ Deno.test('timeout no avançado loga timeout e grava o custo sem débito', async
     })
     assert(corrida, 'corrida')
     if (!corrida) return
-    eq(corrida.chamadas, 1, 'avançado não cai no básico')
+    // TimeoutError é retentável. A reserva de 0,2 cabe a repetição no mesmo teto.
+    // A segunda também estoura: o pedido só tem uma, e não desce ao básico.
+    eq(corrida.chamadas, 2, 'uma repetição no prazo da etapa; não cai no básico')
+    eq(corrida.corpos[0]?.model, MODEL_SLUGS.avancado, 'continua no GLM')
+    eq(corrida.corpos[1]?.model, MODEL_SLUGS.avancado, 'a repetição não é o básico')
+    eq(corrida.corpos[1]?.max_tokens, corrida.corpos[0]?.max_tokens, 'mesmo teto, não é a curta de JSON')
+    const troca = corrida.corpos[1]?.provider as { ignore?: string[]; allow_fallbacks?: boolean; max_price?: unknown }
+    assert(troca.ignore?.includes(AVANCADO_PROVEDOR_CONHECIDO) === true, JSON.stringify(troca))
+    eq(troca.allow_fallbacks, true, 'fallback')
+    eq(JSON.stringify(troca.max_price), JSON.stringify((corrida.corpos[0]?.provider as { max_price?: unknown }).max_price), 'mesmo max_price')
+    eq(JSON.stringify(corrida.corpos[1]?.reasoning), JSON.stringify(CHAT_REASONING.avancado), 'mesmo reasoning')
     assertFalhaAvancado(corrida, linhas, 'timeout', 'investigacao', [PERGUNTA])
+  })
+})
+
+Deno.test('http 429 no avançado troca o provedor uma vez e o json ruim dessa troca não chama de novo', async () => {
+  await semKillSwitch(async () => {
+    let corrida: Awaited<ReturnType<typeof correr>> | undefined
+    const linhas = await espiarErro(async () => {
+      let viu429 = false
+      corrida = await correr(PERGUNTA, (rel) => falaAprovada(rel), {
+        injetar: async function* (input) {
+          const messages = input.body.messages as Array<{ content: string }>
+          const etapa = messages[0].content.split('\n')[0]
+          if (etapa === 'ETAPA: investigacao' && !viu429) {
+            viu429 = true
+            yield { delta: '', usage: USO_FALHA }
+            throw new OpenRouterError('modelo_ocupado', 'http 429')
+          }
+          yield { delta: '{"fala_limpa":', usage: USO_FALHA }
+        },
+      })
+    })
+    assert(corrida, 'corrida')
+    if (!corrida) return
+    eq(corrida.chamadas, 2, '429 gasta a única repetição; o JSON ruim não abre a terceira')
+    eq(corrida.corpos[1]?.max_tokens, AVANCADO_NARRATIVO_MAX_TOKENS_INVESTIGACAO, 'troca no teto cheio, não nos 800')
+    eq(corrida.corpos.filter((corpo) => corpo.max_tokens === AVANCADO_NARRATIVO_RETRY_MAX_TOKENS).length, 0, 'sem repetição curta')
+    const troca = corrida.corpos[1]?.provider as { ignore?: string[]; allow_fallbacks?: boolean }
+    assert(troca.ignore?.includes(AVANCADO_PROVEDOR_CONHECIDO) === true, JSON.stringify(troca))
+    eq(troca.allow_fallbacks, true, 'fallback')
+    eq(corrida.corpos[1]?.model, MODEL_SLUGS.avancado, 'não cai no básico')
+    assertFalhaAvancado(corrida, linhas, 'parse_json', 'investigacao', [PERGUNTA])
   })
 })
 
@@ -795,6 +867,11 @@ Deno.test('finish_reason length chega no chunk mesmo sem delta', () => {
   eq(comUso.chunk.delta, undefined, 'delta vazio não vira texto')
   const nulo = parseOpenRouterBlock('data: {"choices":[{"finish_reason":null}]}\n')
   eq(nulo, null, 'finish nulo sem uso não vira chunk')
+  const nomeado = parseOpenRouterBlock('data: {"provider":"DeepInfra","choices":[{"delta":{"content":"a"}}]}\n')
+  assert(nomeado && 'chunk' in nomeado, JSON.stringify(nomeado))
+  if (nomeado && 'chunk' in nomeado) eq(nomeado.chunk.provider, 'DeepInfra', 'provedor do chunk')
+  const soProvedor = parseOpenRouterBlock('data: {"provider":" z-ai "}\n')
+  assert(soProvedor && 'chunk' in soProvedor && soProvedor.chunk.provider === 'z-ai', JSON.stringify(soProvedor))
 })
 
 Deno.test('fecharJsonTruncado fecha lista cortada e não inventa string pela metade', () => {
@@ -1253,6 +1330,15 @@ async function truncadoNoTetoDoFixture(nome: string, ctx: ChatContextPayload, pe
   })
   eq(corrida.corpos[0]?.max_tokens, AVANCADO_NARRATIVO_MAX_TOKENS_INVESTIGACAO, `${nome} investigação não fica em 2400`)
   assert(corrida.corpos[0]?.max_tokens !== 2400, nome)
+  if (!reparavel) {
+    // Saída cortada no teto e sem reparo: a repetição de 800 tokens cortaria de novo, então não abre.
+    eq(corrida.corpos.filter((corpo) => corpo.max_tokens === AVANCADO_NARRATIVO_RETRY_MAX_TOKENS).length, 0, nome + ' sem repetição curta')
+    eq(corrida.chamadas, 1, nome + ' chamadas')
+    assert(!corrida.eventos.some((evento) => evento.event === 'delta' || evento.event === 'final'), 'não entrega')
+    eq(corrida.commit, 0, nome)
+    eq(corrida.releaseCredito, 1, nome)
+    return
+  }
   eq(corrida.corpos.filter((corpo) => corpo.max_tokens === AVANCADO_NARRATIVO_RETRY_MAX_TOKENS).length, reparavel ? 0 : 1, `${nome} repetição`)
   eq(corrida.chamadas, reparavel ? 3 : 4, `${nome} chamadas`)
   const voz = corrida.corpos.find((corpo) => {
@@ -1271,7 +1357,7 @@ async function truncadoNoTetoDoFixture(nome: string, ctx: ChatContextPayload, pe
   assert((corrida.orcamentos[0] ?? estimate + 1) <= estimate + 1e-9, `${nome} ${corrida.orcamentos[0]} > ${estimate}`)
 }
 
-Deno.test('fixture de 78 KB corta a investigação em max_tokens exatos e repete uma vez', async () => {
+Deno.test('fixture de 78 KB corta a investigação em max_tokens exatos e não repete em 800', async () => {
   await semKillSwitch(async () => {
     const bruto = await Deno.readTextFile(new URL('../chat/fixtures/ctx_rockefeller_golpe64.json', import.meta.url))
     const ctx = JSON.parse(bruto) as ChatContextPayload
@@ -1281,7 +1367,7 @@ Deno.test('fixture de 78 KB corta a investigação em max_tokens exatos e repete
   })
 })
 
-Deno.test('contexto Soros corta a investigação em max_tokens exatos e repete uma vez', async () => {
+Deno.test('contexto Soros corta a investigação em max_tokens exatos e não repete em 800', async () => {
   await semKillSwitch(async () => {
     const bruto = await Deno.readTextFile(new URL('./fixtures_v3_soros_lula.json', import.meta.url))
     const ctx = JSON.parse(bruto) as ChatContextPayload
@@ -1544,12 +1630,21 @@ Deno.test('prazo narrativo é 120s com folga sob 150s; o básico fica em 60s; a 
   eq(ROTEIRO_TIMEOUT_MS, 20_000, 'etapas curtas')
   eq(ROTEIRO_TIMEOUT_INVESTIGADOR_MS, 30_000, 'investigador')
   eq(roteiroTimeoutDaEtapa('investigador'), 30_000, 'etapa investigador')
-  eq(roteiroTimeoutDaEtapa('voz'), 20_000, 'voz')
+  eq(roteiroTimeoutDaEtapa('voz'), 22_000, 'voz')
+  eq(roteiroTimeoutDaEtapa('diretor'), 28_000, 'diretor')
+  eq(roteiroTimeoutDaEtapa('correcao'), 12_000, 'correção')
   eq(roteiroTimeoutDaEtapa('hipoteses'), 20_000, 'hipóteses')
-  eq(roteiroTimeoutDaEtapa('diretor'), 20_000, 'diretor')
-  eq(roteiroTimeoutDaEtapa('correcao'), 20_000, 'correção')
-  const soma = ROTEIRO_TIMEOUT_INVESTIGADOR_MS + ROTEIRO_TIMEOUT_MS * 4
+  const soma = Object.values(ROTEIRO_PRAZO_POR_ETAPA_MS).reduce((a, b) => a + b, 0)
+  assert(soma + ROTEIRO_PRAZO_MIN_REPETICAO_MS <= CHAT_NARRATIVO_TIMEOUT_MS, 'soma das 1ªs tentativas deixa espaço para uma repetição mínima')
   assert(soma < CHAT_NARRATIVO_TIMEOUT_MS, `soma ${soma} passa do prazo global`)
+  eq(AVANCADO_NARRATIVO_PRAZO_VOZ_MS, 45_000, 'voz do avançado em 45s')
+  eq(prazoDaEtapaAvancado('investigacao'), AVANCADO_NARRATIVO_PRAZO_INVESTIGACAO_MS, 'investigação')
+  eq(prazoDaEtapaAvancado('voz'), AVANCADO_NARRATIVO_PRAZO_VOZ_MS, 'voz')
+  eq(prazoDaEtapaAvancado('correcao'), AVANCADO_NARRATIVO_PRAZO_CORRECAO_MS, 'correção')
+  const somaAvancado = AVANCADO_NARRATIVO_PRAZO_INVESTIGACAO_MS + AVANCADO_NARRATIVO_PRAZO_VOZ_MS + AVANCADO_NARRATIVO_PRAZO_CORRECAO_MS
+  assert(somaAvancado < CHAT_NARRATIVO_TIMEOUT_MS, `soma do avançado ${somaAvancado} passa de 120s`)
+  assert(AVANCADO_NARRATIVO_PRAZO_INVESTIGACAO_MS < CHAT_NARRATIVO_TIMEOUT_MS, 'investigação abaixo do global')
+  assert(CHAT_NARRATIVO_TIMEOUT_MS - somaAvancado >= 10_000, 'folga de 10s no avançado')
   // 12 s / 2400 tokens ≈ 5 ms/token. 1500 tokens ≈ 7,5 s, abaixo dos 20 s. 3000 ≈ 15 s, abaixo dos 30 s.
   assert(20_000 > Math.ceil(12_000 * 1500 / 2400), '20s cobre etapa de 1500 tokens')
   assert(30_000 > Math.ceil(12_000 * 3000 / 2400), '30s cobre investigador de 3000 tokens')
@@ -1560,6 +1655,245 @@ function erroAbortado(): Error {
   err.name = 'AbortError'
   return err
 }
+
+/** O prazo de 45 s não pode dormir de verdade. Atraso ≥ 1 s vira macrotask de 0. */
+async function comPrazosCurtos<T>(fn: (armados: number[]) => Promise<T>): Promise<T> {
+  const armados: number[] = []
+  const originalSet = globalThis.setTimeout
+  const originalClear = globalThis.clearTimeout
+  const reais = new Map<number, ReturnType<typeof setTimeout>>()
+  let seq = 1
+  const setStub = ((handler: TimerHandler, ms?: number, ...args: unknown[]) => {
+    const atraso = ms ?? 0
+    if (atraso >= 1000) {
+      armados.push(atraso)
+      const id = seq++
+      const real = originalSet(() => {
+        reais.delete(id)
+        if (typeof handler === 'function') handler(...(args as []))
+      }, 0)
+      reais.set(id, real)
+      return id as unknown as ReturnType<typeof setTimeout>
+    }
+    return originalSet(handler as () => void, atraso, ...(args as []))
+  }) as typeof setTimeout
+  const clearStub = ((id?: ReturnType<typeof setTimeout>) => {
+    const chave = id as number
+    if (reais.has(chave)) {
+      originalClear(reais.get(chave))
+      reais.delete(chave)
+      return
+    }
+    originalClear(id)
+  }) as typeof clearTimeout
+  const definir = (nome: 'setTimeout' | 'clearTimeout', valor: unknown) => {
+    Object.defineProperty(globalThis, nome, { configurable: true, writable: true, value: valor })
+  }
+  definir('setTimeout', setStub)
+  definir('clearTimeout', clearStub)
+  try {
+    return await fn(armados)
+  } finally {
+    for (const real of reais.values()) originalClear(real)
+    reais.clear()
+    definir('setTimeout', originalSet)
+    definir('clearTimeout', originalClear)
+  }
+}
+
+function pendurarNoSinal(signal: AbortSignal): Promise<never> {
+  return new Promise((_resolve, reject) => {
+    const falhar = () => {
+      const err = new Error('aborted')
+      err.name = 'AbortError'
+      reject(err)
+    }
+    if (signal.aborted) falhar()
+    else signal.addEventListener('abort', falhar, { once: true })
+  })
+}
+
+function dbContado() {
+  const box = {
+    commit: 0,
+    releaseCredito: 0,
+    releaseLease: 0,
+    orcamentos: [] as number[],
+    logs: [] as Array<{ custo_usd: number | null; status: string }>,
+  }
+  const db = {
+    async commitCredits() {
+      box.commit += 1
+      return { gratis_restantes: 3, pago: 4 }
+    },
+    async commitBudget(_pedido: string, actual: number) { box.orcamentos.push(actual) },
+    async releaseReserve() { box.releaseCredito += 1; return null },
+    async releaseBudget() {},
+    async releasePaidLease() { box.releaseLease += 1 },
+    async insertLog(row: { custo_usd?: number | null; status?: string }) {
+      box.logs.push({ custo_usd: row.custo_usd ?? null, status: row.status ?? '' })
+    },
+  }
+  return { box, db: db as unknown as ChatDb }
+}
+
+Deno.test('voz travada aborta aos 45s, ignora o provedor e entrega sem abortar o pedido', async () => {
+  await semKillSwitch(() => comPrazosCurtos(async (armados) => {
+    const ctrl = new AbortController()
+    const corpos: Record<string, unknown>[] = []
+    const sinais: AbortSignal[] = []
+    const eventos: ChatSseEvent[] = []
+    const { box, db } = dbContado()
+    let voz = 0
+    await streamPrepared({
+      prepared: preparedDe(PERGUNTA, contextoPequeno(), 0.2),
+      db,
+      signal: ctrl.signal,
+      emit: (evento) => { eventos.push(evento) },
+      openrouter: {
+        async *stream(input: { body: Record<string, unknown>; signal: AbortSignal }) {
+          corpos.push(input.body)
+          sinais.push(input.signal)
+          const messages = input.body.messages as Array<{ content: string }>
+          const etapa = messages[0].content.split('\n')[0]
+          if (etapa === 'ETAPA: voz') {
+            voz += 1
+            if (voz === 1) {
+              yield { provider: 'DeepInfra', delta: 'x'.repeat(30), usage: { cost: 0.002, prompt_tokens: 4, completion_tokens: 10, total_tokens: 14 } }
+              await pendurarNoSinal(input.signal)
+              return
+            }
+          }
+          yield {
+            delta: respostaDaEtapa(messages[0].content, messages[1].content, (rel) => falaAprovada(rel)),
+            usage: { cost: 0.001, prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 },
+          }
+        },
+      },
+    })
+    assert(!ctrl.signal.aborted, 'o prazo de 120s do pedido continua de pé')
+    assert(sinais[0] && !sinais[0].aborted, 'a investigação não foi abortada')
+    assert(sinais[1]?.aborted === true, 'só a voz travada abortou')
+    assert(sinais[2] && !sinais[2].aborted, 'a repetição concluiu')
+    assert(armados.includes(AVANCADO_NARRATIVO_PRAZO_VOZ_MS), `prazos ${armados.join(',')}`)
+    eq(corpos.length, 3, 'investigação, voz travada, voz noutro provedor')
+    eq(corpos[1]?.model, MODEL_SLUGS.avancado, 'não cai no básico')
+    eq(corpos[2]?.max_tokens, corpos[1]?.max_tokens, 'mesmo teto da voz')
+    const troca = corpos[2]?.provider as { ignore?: string[]; allow_fallbacks?: boolean; order?: string[]; max_price?: unknown }
+    assert(troca.ignore?.includes('DeepInfra') === true, JSON.stringify(troca))
+    eq(troca.allow_fallbacks, true, 'fallback')
+    assert(!(troca.order ?? []).includes('DeepInfra'), JSON.stringify(troca.order))
+    eq(JSON.stringify(troca.max_price), JSON.stringify((corpos[0]?.provider as { max_price?: unknown }).max_price), 'mesmo max_price')
+    eq(JSON.stringify(corpos[2]?.reasoning), JSON.stringify(CHAT_REASONING.avancado), 'mesmo reasoning')
+    assert(eventos.some((evento) => evento.event === 'final'), 'entregou')
+    eq(box.commit, 1, 'debitou a entrega')
+    eq(box.releaseLease, 1, 'lease no finally')
+    eq(box.orcamentos[0], 0.004, 'soma os usage.cost, inclusive o da voz que travou depois do chunk')
+  }))
+})
+
+Deno.test('voz que trava de novo grava o custo estimado, não debita e solta o lease', async () => {
+  await semKillSwitch(() => comPrazosCurtos(async (armados) => {
+    const ctrl = new AbortController()
+    const corpos: Record<string, unknown>[] = []
+    const eventos: ChatSseEvent[] = []
+    const { box, db } = dbContado()
+    const parcial = 'x'.repeat(90)
+    const linhas = await espiarErro(async () => {
+      await streamPrepared({
+        prepared: preparedDe(PERGUNTA, contextoPequeno(), 0.2),
+        db,
+        signal: ctrl.signal,
+        emit: (evento) => { eventos.push(evento) },
+        openrouter: {
+          async *stream(input: { body: Record<string, unknown>; signal: AbortSignal }) {
+            corpos.push(input.body)
+            const messages = input.body.messages as Array<{ content: string }>
+            const etapa = messages[0].content.split('\n')[0]
+            if (etapa === 'ETAPA: voz') {
+              const nome = corpos.length === 2 ? 'DeepInfra' : 'Novita'
+              yield { provider: nome, delta: parcial }
+              await pendurarNoSinal(input.signal)
+              return
+            }
+            yield {
+              delta: respostaDaEtapa(messages[0].content, messages[1].content, (rel) => falaAprovada(rel)),
+              usage: { cost: 0.001, prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 },
+            }
+          },
+        },
+      })
+    })
+    assert(!ctrl.signal.aborted, 'o pedido não foi abortado no prazo global')
+    assert(armados.includes(AVANCADO_NARRATIVO_PRAZO_VOZ_MS), `prazos ${armados.join(',')}`)
+    eq(corpos.length, 3, 'investigação e duas vozes; a segunda trava encerra')
+    eq(corpos.filter((corpo) => corpo.max_tokens === AVANCADO_NARRATIVO_RETRY_MAX_TOKENS).length, 0, 'não é a repetição curta')
+    const troca = corpos[2]?.provider as { ignore?: string[] }
+    assert(troca.ignore?.includes('DeepInfra') === true, JSON.stringify(troca))
+    eq(box.commit, 0, 'não debita')
+    eq(box.releaseCredito, 1, 'devolve o crédito')
+    eq(box.releaseLease, 1, 'lease no finally')
+    const lista = custoFalhaSemEntregaUsd([
+      { modelo: 'avancado', body: corpos[0], caracteres: 1, custo: 0.001 },
+      { modelo: 'avancado', body: corpos[1], caracteres: parcial.length, custo: null },
+      { modelo: 'avancado', body: corpos[2], caracteres: parcial.length, custo: null },
+    ], 0.2)
+    eq(box.orcamentos[0], lista, 'preço de lista dos parciais, não a reserva')
+    assert(lista > 0 && lista < 0.2, String(lista))
+    eq(box.logs[0]?.status, 'modelo_indisponivel', box.logs[0]?.status ?? '')
+    eq(box.logs[0]?.custo_usd, lista, 'log do estimado')
+    const erro = eventos.find((evento) => evento.event === 'error')
+    assert(erro?.event === 'error' && erro.data.code === 'modelo_indisponivel', JSON.stringify(erro))
+    assert(!eventos.some((evento) => evento.event === 'delta' || evento.event === 'final'), 'não entrega')
+    const falha = falhasNarrativas(linhas)[0]
+    eq(falha?.motivo, 'timeout', JSON.stringify(falha))
+    eq(falha?.etapa, 'voz', 'morre na voz')
+    eq(falha?.chamadas, 3, 'chamadas')
+    eq(falha?.custo_conhecido, null, 'sem usage.cost na voz o custo conhecido fica nulo')
+  }))
+})
+
+Deno.test('sem tempo restante a voz travada não troca de provedor', async () => {
+  await semKillSwitch(() => comPrazosCurtos(async () => {
+    const ctrl = new AbortController()
+    const corpos: Record<string, unknown>[] = []
+    const { box, db } = dbContado()
+    const linhas = await espiarErro(async () => {
+      await streamPrepared({
+        prepared: preparedDe(PERGUNTA, contextoPequeno(), 0.2),
+        db,
+        signal: ctrl.signal,
+        startedAt: Date.now() - (CHAT_NARRATIVO_TIMEOUT_MS - 30_000),
+        emit: () => {},
+        openrouter: {
+          async *stream(input: { body: Record<string, unknown>; signal: AbortSignal }) {
+            corpos.push(input.body)
+            const messages = input.body.messages as Array<{ content: string }>
+            const etapa = messages[0].content.split('\n')[0]
+            if (etapa === 'ETAPA: voz') {
+              yield { delta: 'x'.repeat(12) }
+              await pendurarNoSinal(input.signal)
+              return
+            }
+            yield {
+              delta: respostaDaEtapa(messages[0].content, messages[1].content, (rel) => falaAprovada(rel)),
+              usage: { cost: 0.001, prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 },
+            }
+          },
+        },
+      })
+    })
+    eq(corpos.length, 2, 'não repete: restam 30s e a voz pede 45s')
+    assert(corpos.every((corpo) => {
+      const provider = corpo.provider as { ignore?: unknown } | undefined
+      return JSON.stringify(provider?.ignore) === JSON.stringify(['Wafer'])
+    }), 'nenhuma chamada manda ignore além do padrão Wafer')
+    eq(box.commit, 0, 'não debita')
+    eq(box.releaseLease, 1, 'lease no finally')
+    eq(falhasNarrativas(linhas)[0]?.motivo, 'timeout', linhas.join('\n'))
+    assert(!ctrl.signal.aborted, 'não é o aborto global')
+  }))
+})
 
 /** Relógio fake: a chamada dura `duracaoMs`. O AbortSignal dispara no prazo do modo, sem esperar parede. */
 async function simularDuracao(modo: 'basico' | 'avancado_narrativo', duracaoMs: number) {
@@ -1740,4 +2074,9 @@ Deno.test('handler e o Telegram criam o sinal do modo', async () => {
     resetMemoryForTests()
     for (const nome of Object.keys(envAntes) as Array<keyof typeof envAntes>) restaurarEnv(nome)
   }
+})
+
+Deno.test('nome de provedor do stream só entra em provider.ignore se for slug curto', () => {
+  for (const ok of ['Wafer', 'Sail Research', 'z-ai', 'DeepInfra', 'Novita.ai']) assert(NOME_PROVEDOR_VALIDO.test(ok), ok)
+  for (const ruim of ['', ' ', 'a'.repeat(65), 'x"],"order":["y', 'a\nb', '<script>', '../x', '-x']) assert(!NOME_PROVEDOR_VALIDO.test(ruim), JSON.stringify(ruim))
 })
