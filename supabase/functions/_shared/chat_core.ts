@@ -171,6 +171,12 @@ export const ROTEIRO_TIMEOUT_MS = 20_000
 export const ROTEIRO_TIMEOUT_INVESTIGADOR_MS = 30_000
 /** Piso de saída por etapa. Abaixo disso o JSON do roteiro nasce truncado e a fala não sai. */
 const ROTEIRO_MAX_TOKENS_PISO = 1500
+/**
+ * Investigador. O /roteiro Soros (chat_logs 187) morreu com 1648 tokens de saída
+ * cortados no teto de ~1500. 3000 cabe esse JSON e continua acima das outras etapas
+ * quando o plano precisa descer até o piso de 1500.
+ */
+export const ROTEIRO_MAX_TOKENS_INVESTIGADOR = 3000
 
 /** Prazo da chamada do roteiro. CHAT_ROTEIRO_TIMEOUT_MS só existe para o teste encurtar a espera. */
 export function roteiroTimeoutMs(): number {
@@ -196,19 +202,27 @@ function bytesUtf8(texto: string): number {
 /**
  * Custo teórico das cinco etapas, no mesmo preço e na mesma conta do avançado narrativo:
  * ceil(bytes/4) na entrada, max_tokens na saída, etapa anterior e FALA_ATUAL no teto
- * (max_tokens × 4 caracteres). Pessimista: não usa o preço de lista, que é menor.
+ * (max_tokens × 4 caracteres). O investigador pode ter teto próprio. Pessimista:
+ * não usa o preço de lista, que é menor.
  */
-function custoBrutoRoteiro(pergunta: string, recorteJson: string, maxTokens: number, pressaoCrime: boolean): number {
+function custoBrutoRoteiro(
+  pergunta: string,
+  recorteJson: string,
+  maxTokens: number,
+  pressaoCrime: boolean,
+  maxTokensInvestigador = maxTokens,
+): number {
   const preco = CHAT_OUTPUT_USD_PER_TOKEN.avancado
   let anterior = ''
   let soma = 0
   for (const etapa of ETAPAS_LLM) {
+    const teto = etapa === 'investigador' ? maxTokensInvestigador : maxTokens
     const system = systemDaEtapa(etapa, pressaoCrime)
     let user = textoMensagemEtapa(pergunta, recorteJson, anterior || undefined)
     if (etapa === 'correcao') user += `\n\nPASSAGENS:\n[]\n\nFALA_ATUAL:\n${'x'.repeat(maxTokens * 4)}`
     const inputTokens = Math.ceil((bytesUtf8(system) + bytesUtf8(user)) / 4)
-    soma += (inputTokens + maxTokens) * preco
-    anterior = 'x'.repeat(maxTokens * 4)
+    soma += (inputTokens + teto) * preco
+    anterior = 'x'.repeat(teto * 4)
   }
   return Math.ceil(soma * 1_000_000) / 1_000_000
 }
@@ -227,7 +241,13 @@ function maiorInteiroQueCabe(lo: number, hi: number, cabe: (n: number) => boolea
 
 export interface PlanoOrcamentoRoteiro {
   recorteJson: string
+  /** Saída das etapas que não são o investigador. */
   maxTokens: number
+  /**
+   * Saída do investigador. Alvo 3000, acima das outras quando o teto aperta.
+   * Sobe junto com elas até ROTEIRO_MAX_TOKENS se a reserva inteira couber.
+   */
+  maxTokensInvestigador: number
   /** Nunca passa de ROTEIRO_TETO_USD, mesmo quando `cabe` é false. */
   usd: number
   /** False: nem o recorte mínimo válido cabe no piso de tokens. Não chamar o modelo. */
@@ -366,29 +386,47 @@ function montarRecorteReduzido(payload: ChatContextPayload, nRel: number, nCasos
  * a mesma de estimarOrcamentoAvancadoNarrativo: ceil(bytes/4) + max_tokens.
  * Não dobra por cache, não multiplica por CHAT_MAX_ATTEMPTS e não usa o stub
  * ROTEIRO_INTERNO. O resultado nunca passa de ROTEIRO_TETO_USD. O piso de
- * max_tokens é 1500 e o teto de cada etapa é ROTEIRO_MAX_TOKENS. Se o recorte
- * inteiro não cabe nesse piso, saem relações, casos, fontes e entidades do
- * fim das listas, com as âncoras restantes ainda consistentes. Não há corte
- * no meio do JSON. Se nem o mínimo (raízes e listas vazias) cabe, `cabe` é false.
+ * max_tokens é 1500 e o teto de cada etapa é ROTEIRO_MAX_TOKENS. O investigador
+ * mira 3000 e não fica abaixo das outras. Se o recorte inteiro não cabe com
+ * esse investigador e as outras no piso, saem relações, casos, fontes e entidades
+ * do fim das listas, com as âncoras restantes ainda consistentes. Não há corte
+ * no meio do JSON. No recorte mínimo, o investigador desce até 1500. Se nem
+ * isso cabe, `cabe` é false.
  */
 export function planejarOrcamentoRoteiro(pergunta: string, recorteJson: string, pressaoCrime = false): PlanoOrcamentoRoteiro {
-  const cabeEm = (maxTokens: number, recorte: string) =>
-    custoBrutoRoteiro(pergunta, recorte, maxTokens, pressaoCrime) <= ROTEIRO_TETO_USD + 1e-9
-  const fechar = (recorte: string, reduzido: boolean): PlanoOrcamentoRoteiro | null => {
-    if (!cabeEm(ROTEIRO_MAX_TOKENS_PISO, recorte)) return null
-    const maxTokens = cabeEm(ROTEIRO_MAX_TOKENS, recorte)
-      ? ROTEIRO_MAX_TOKENS
-      : maiorInteiroQueCabe(ROTEIRO_MAX_TOKENS_PISO, ROTEIRO_MAX_TOKENS, (n) => cabeEm(n, recorte))
-    const usd = Math.min(ROTEIRO_TETO_USD, custoBrutoRoteiro(pergunta, recorte, maxTokens, pressaoCrime))
-    return { recorteJson: recorte, maxTokens, usd, cabe: true, reduzido }
-  }
-  const recusar = (recorte: string, reduzido: boolean): PlanoOrcamentoRoteiro => ({
+  const invAlvo = Math.min(ROTEIRO_MAX_TOKENS, ROTEIRO_MAX_TOKENS_INVESTIGADOR)
+  const cabeCom = (maxOutros: number, maxInv: number, recorte: string) =>
+    custoBrutoRoteiro(pergunta, recorte, maxOutros, pressaoCrime, maxInv) <= ROTEIRO_TETO_USD + 1e-9
+  const montar = (recorte: string, maxTokens: number, maxInv: number, cabe: boolean, reduzido: boolean): PlanoOrcamentoRoteiro => ({
     recorteJson: recorte,
-    maxTokens: ROTEIRO_MAX_TOKENS_PISO,
-    usd: Math.min(ROTEIRO_TETO_USD, custoBrutoRoteiro(pergunta, recorte, ROTEIRO_MAX_TOKENS_PISO, pressaoCrime)),
-    cabe: false,
+    maxTokens,
+    maxTokensInvestigador: maxInv,
+    usd: Math.min(ROTEIRO_TETO_USD, custoBrutoRoteiro(pergunta, recorte, maxTokens, pressaoCrime, maxInv)),
+    cabe,
     reduzido,
   })
+  const fechar = (recorte: string, reduzido: boolean): PlanoOrcamentoRoteiro | null => {
+    if (!cabeCom(ROTEIRO_MAX_TOKENS_PISO, invAlvo, recorte)) return null
+    const maxTokens = maiorInteiroQueCabe(ROTEIRO_MAX_TOKENS_PISO, ROTEIRO_MAX_TOKENS, (n) => {
+      const inv = Math.min(ROTEIRO_MAX_TOKENS, Math.max(n, invAlvo))
+      return cabeCom(n, inv, recorte)
+    })
+    const maxInv = Math.min(ROTEIRO_MAX_TOKENS, Math.max(maxTokens, invAlvo))
+    if (!cabeCom(maxTokens, maxInv, recorte)) return null
+    return montar(recorte, maxTokens, maxInv, true, reduzido)
+  }
+  const recusar = (recorte: string, reduzido: boolean): PlanoOrcamentoRoteiro =>
+    montar(recorte, ROTEIRO_MAX_TOKENS_PISO, ROTEIRO_MAX_TOKENS_PISO, false, reduzido)
+  const baixarInvestigador = (recorte: string): PlanoOrcamentoRoteiro => {
+    if (!cabeCom(ROTEIRO_MAX_TOKENS_PISO, ROTEIRO_MAX_TOKENS_PISO, recorte)) return recusar(recorte, true)
+    const maxInv = maiorInteiroQueCabe(
+      ROTEIRO_MAX_TOKENS_PISO,
+      invAlvo,
+      (n) => cabeCom(ROTEIRO_MAX_TOKENS_PISO, n, recorte),
+    )
+    const maxTokens = maiorInteiroQueCabe(ROTEIRO_MAX_TOKENS_PISO, maxInv, (n) => cabeCom(n, maxInv, recorte))
+    return montar(recorte, maxTokens, maxInv, true, true)
+  }
 
   const cheio = fechar(recorteJson, false)
   if (cheio) return cheio
@@ -405,15 +443,16 @@ export function planejarOrcamentoRoteiro(pergunta: string, recorteJson: string, 
   const totalRel = Array.isArray(payload.relacoes) ? payload.relacoes.length : 0
   const totalCasos = Array.isArray(payload.casos) ? payload.casos.length : 0
   const jsonDe = (nRel: number, nCasos: number) => JSON.stringify(montarRecorteReduzido(payload, nRel, nCasos))
-  if (!cabeEm(ROTEIRO_MAX_TOKENS_PISO, jsonDe(0, 0))) return recusar(jsonDe(0, 0), true)
+  const minimo = jsonDe(0, 0)
+  if (!cabeCom(ROTEIRO_MAX_TOKENS_PISO, invAlvo, minimo)) return baixarInvestigador(minimo)
 
-  const nRel = maiorInteiroQueCabe(0, totalRel, (n) => cabeEm(ROTEIRO_MAX_TOKENS_PISO, jsonDe(n, 0)))
-  const nCasos = totalCasos > 0 && cabeEm(ROTEIRO_MAX_TOKENS_PISO, jsonDe(nRel, 1))
-    ? maiorInteiroQueCabe(0, totalCasos, (n) => cabeEm(ROTEIRO_MAX_TOKENS_PISO, jsonDe(nRel, n)))
+  const nRel = maiorInteiroQueCabe(0, totalRel, (n) => cabeCom(ROTEIRO_MAX_TOKENS_PISO, invAlvo, jsonDe(n, 0)))
+  const nCasos = totalCasos > 0 && cabeCom(ROTEIRO_MAX_TOKENS_PISO, invAlvo, jsonDe(nRel, 1))
+    ? maiorInteiroQueCabe(0, totalCasos, (n) => cabeCom(ROTEIRO_MAX_TOKENS_PISO, invAlvo, jsonDe(nRel, n)))
     : 0
   const json = jsonDe(nRel, nCasos)
   const plano = fechar(json, true)
-  if (!plano) return recusar(json, true)
+  if (!plano) return baixarInvestigador(json)
   return plano
 }
 
@@ -600,6 +639,13 @@ function etapasAindaVaoRodar(etapa: string): number {
   if (etapa === 'investigacao') return 2
   if (etapa === 'voz') return 1
   return 0
+}
+
+/** Etapas do roteiro depois da que está na mesa. Investigador deixa quatro. */
+function etapasRoteiroDepois(etapa: string): number {
+  const indice = (ETAPAS_LLM as readonly string[]).indexOf(etapa)
+  if (indice < 0) return ETAPAS_LLM.length
+  return ETAPAS_LLM.length - indice - 1
 }
 
 /**
@@ -8019,6 +8065,7 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
       ? provider as Record<string, unknown>
       : undefined
     let gastoTeto = 0
+    let repeticoesPedido = 0
     const llm = {
       async complete(messages: Array<{ role: 'system' | 'user'; content: string }>, opts?: { maxTokens?: number; temperature?: number }) {
         input.signal.throwIfAborted()
@@ -8028,8 +8075,9 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
           throw new OrcamentoRoteiroError()
         }
         ultimaEtapa = etapaDoPrompt(messages[0]?.content ?? '')
-        const maxTokens = Math.min(opts?.maxTokens ?? plano.maxTokens, plano.maxTokens)
-        const enviar = async (modelo: 'avancado' | 'basico', recorteJson: string | null) => {
+        const tetoEtapa = ultimaEtapa === 'investigador' ? plano.maxTokensInvestigador : plano.maxTokens
+        const maxTokens = Math.min(opts?.maxTokens ?? tetoEtapa, tetoEtapa)
+        const enviar = async (modelo: 'avancado' | 'basico', recorteJson: string | null, teto: number) => {
           const preparadas = messages.map((mensagem) => mensagem.role === 'user'
             ? { ...mensagem, content: substituirRecorteUsuario(mensagem.content, recorteJson) }
             : mensagem)
@@ -8039,7 +8087,7 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
             model: MODEL_SLUGS[modelo],
             messages: preparadas,
             temperature: opts?.temperature ?? CHAT_TEMPERATURE,
-            max_tokens: maxTokens,
+            max_tokens: teto,
             stream: true,
             stream_options: { include_usage: true },
             reasoning: CHAT_REASONING[modelo],
@@ -8049,6 +8097,7 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
           chamadasIniciadas += 1
           let texto = ''
           let local: OpenRouterUsage | undefined
+          let finishReason = ''
           let conheceuCusto = false
           let saidaUsd = 0
           let promptNaConta = false
@@ -8064,6 +8113,7 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
                 const parte = chunk.usage.cost
                 if (typeof parte === 'number' && Number.isFinite(parte) && parte >= 0) conheceuCusto = true
               }
+              if (typeof chunk.finish_reason === 'string' && chunk.finish_reason) finishReason = chunk.finish_reason
               if (conheceuCusto && typeof local?.cost === 'number' && gastoTeto + local.cost > ROTEIRO_TETO_USD + 1e-9) {
                 estourar()
               }
@@ -8106,12 +8156,45 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
               cost: valorCusto(),
             }
           }
-          return texto
+          const tokensSaida = local?.completion_tokens
+          const cortou = finishReason === 'length'
+            || finishReason === 'max_tokens'
+            || (typeof tokensSaida === 'number' && tokensSaida === teto)
+          return { texto, cortou }
+        }
+        const aceitar = (resultado: { texto: string; cortou: boolean }): string | null => {
+          if (resultado.cortou || !jsonObjetoFechado(resultado.texto)) return repararTextoJson(resultado.texto)
+          return resultado.texto
         }
         try {
-          const texto = await enviar('avancado', plano.recorteJson)
-          ultimoMotivo = null
-          return texto
+          const primeiro = await enviar('avancado', plano.recorteJson, maxTokens)
+          const reparado = aceitar(primeiro)
+          if (reparado !== null) {
+            ultimoMotivo = null
+            return reparado
+          }
+          const tetoRetry = Math.min(maxTokens, AVANCADO_NARRATIVO_RETRY_MAX_TOKENS)
+          const custoRetry = estimarChamadaComRecorte(messages, 'avancado', tetoRetry, plano.recorteJson)
+          const futuras = (prepared.estimate / ETAPAS_LLM.length) * etapasRoteiroDepois(ultimaEtapa)
+          const tetoGasto = Math.min(prepared.estimate, ROTEIRO_TETO_USD)
+          const cabeRepetir = !input.signal.aborted
+            && !estouroTeto
+            && !custoDesconhecido()
+            && repeticoesPedido < 1
+            && custoSoma + custoRetry + futuras <= tetoGasto + 1e-9
+          if (!cabeRepetir) {
+            ultimoMotivo = 'parse_json'
+            return primeiro.texto
+          }
+          repeticoesPedido += 1
+          const segundo = await enviar('avancado', plano.recorteJson, tetoRetry)
+          const deNovo = aceitar(segundo)
+          if (deNovo !== null) {
+            ultimoMotivo = null
+            return deNovo
+          }
+          ultimoMotivo = 'parse_json'
+          return segundo.texto
         } catch (err) {
           if (estouroTeto || ehOrcamentoRoteiro(err)) {
             estouroTeto = true
@@ -8136,9 +8219,14 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
             throw new OrcamentoRoteiroError()
           }
           try {
-            const texto = await enviar('basico', null)
-            ultimoMotivo = null
-            return texto
+            const fallback = await enviar('basico', null, maxTokens)
+            const util = aceitar(fallback)
+            if (util !== null) {
+              ultimoMotivo = null
+              return util
+            }
+            ultimoMotivo = 'parse_json'
+            return fallback.texto
           } catch (err2) {
             if (estouroTeto || ehOrcamentoRoteiro(err2)) {
               estouroTeto = true

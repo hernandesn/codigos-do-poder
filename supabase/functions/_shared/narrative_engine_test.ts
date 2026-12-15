@@ -10,8 +10,10 @@ import {
   estimarOrcamentoRoteiro,
   limparFalaRoteiro,
   perguntaSemComandoRoteiro,
+  AVANCADO_NARRATIVO_RETRY_MAX_TOKENS,
   OpenRouterError,
   custoFalhaSemEntregaUsd,
+  fecharJsonTruncado,
   planejarOrcamentoRoteiro,
   roteiroHabilitado,
   streamPrepared,
@@ -606,7 +608,7 @@ Deno.test('id cortado pelo teto de 120 mil não ancora fato', async () => {
   assert(resultado.verificacao.erros.every((frase) => !frase.motivos.includes('ancora_inexistente')), 'token fora do recorte não vira âncora')
 })
 
-function preparedDe(mensagem: string, pressure = false, context?: ChatContextPayload) {
+function preparedDe(mensagem: string, pressure = false, context?: ChatContextPayload, estimate = 0.01) {
   return {
     ok: true as const,
     userId: '00000000-0000-4000-8000-0000000000a1',
@@ -628,13 +630,13 @@ function preparedDe(mensagem: string, pressure = false, context?: ChatContextPay
     meta: {
       conversa_id: '00000000-0000-4000-8000-0000000000b1',
       modelo: 'avancado' as const,
-      custo_estimado: 0.01,
+      custo_estimado: estimate,
       n_entidades: 2,
       n_fontes: 1,
       gratis_restantes: 3,
       saldo_pago: 12,
     },
-    estimate: 0.01,
+    estimate,
     entityIds: [] as string[],
     mensagem,
     origem: 'texto' as const,
@@ -653,7 +655,9 @@ type OpcoesCorrida = {
   quebrar?: boolean
   falharCredito?: boolean
   tese?: string
-  injetar?: (input: { body: Record<string, unknown> }, chamada: number) => AsyncGenerator<{ delta?: string; usage?: UsoChamada }>
+  /** Reserva do pedido. O padrão 0,01 deixa a repetição do investigador de fora do teto. */
+  estimate?: number
+  injetar?: (input: { body: Record<string, unknown> }, chamada: number) => AsyncGenerator<{ delta?: string; usage?: UsoChamada; finish_reason?: string }>
 }
 
 const USO_COM_CUSTO: UsoChamada = { cost: 0.001, prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 }
@@ -695,7 +699,7 @@ async function correrStream(
     },
   }
   const status = await streamPrepared({
-    prepared: preparedDe(mensagem, pressure, opcoes?.context),
+    prepared: preparedDe(mensagem, pressure, opcoes?.context, opcoes?.estimate),
     db: db as unknown as ChatDb,
     signal: new AbortController().signal,
     emit: (evento) => { eventos.push(evento) },
@@ -861,6 +865,98 @@ Deno.test('json truncado no roteiro loga parse_json e grava o custo sem débito'
   if (!corrida) return
   assert(corrida.chamadas === 1, String(corrida.chamadas))
   assertFalhaRoteiro(corrida, linhas, 'parse_json', 'investigador', ['Quem segura o cargo?', 'parcial', 'fala_limpa'])
+})
+
+function jsonParseia(texto: string): boolean {
+  try {
+    JSON.parse(texto)
+    return true
+  } catch {
+    return false
+  }
+}
+
+Deno.test('investigador truncado no max_tokens do id 187 entrega por reparo e não passa de 0,137', async () => {
+  const plano = planejarOrcamentoRoteiro('Quem segura o cargo?', JSON.stringify(contextoPequeno()))
+  assert(plano.cabe, 'contexto pequeno cabe')
+  assert(plano.maxTokensInvestigador > 1500, String(plano.maxTokensInvestigador))
+  assert(plano.maxTokensInvestigador >= 3000, String(plano.maxTokensInvestigador))
+  assert(plano.maxTokensInvestigador >= plano.maxTokens, `${plano.maxTokensInvestigador} abaixo de ${plano.maxTokens}`)
+  assert(plano.maxTokensInvestigador <= 4000, String(plano.maxTokensInvestigador))
+  assert(plano.usd <= ROTEIRO_TETO_USD + 1e-9, String(plano.usd))
+  const porEtapa = new Map<string, number>()
+  const corrida = await correrStream('Quem segura o cargo?', (rel) => falaDoRel(rel, ''), undefined, false, {
+    injetar: async function* (input) {
+      const messages = input.body.messages as LlmMensagem[]
+      const etapa = messages[0].content.split('\n')[0] ?? ''
+      porEtapa.set(etapa, (porEtapa.get(etapa) ?? 0) + 1)
+      const teto = Number(input.body.max_tokens)
+      const inteiro = responderMotor(messages, (rel) => falaDoRel(rel, ''))
+      // id 187: investigador, 10.922 de entrada, custo conhecido US$ 0,004262, saída de 1.648
+      // cortada no teto de ~1.500 (finish_reason length / completion_tokens == max_tokens).
+      // O plano agora pede mais de 1.648 de saída. O fake ainda corta a chave final.
+      if (etapa === 'ETAPA: investigador' || etapa === 'ETAPA: hipoteses') {
+        if (etapa === 'ETAPA: investigador') {
+          assert(teto > 1648, `teto ${teto} ainda corta as 1648 tokens do id 187`)
+        }
+        const cortado = inteiro.slice(0, -1)
+        assert(!jsonParseia(cortado), `${etapa} nasceu válido`)
+        assert(jsonParseia(fecharJsonTruncado(cortado)), `${etapa} não fecha`)
+        yield { delta: cortado }
+        yield {
+          finish_reason: 'length',
+          usage: {
+            cost: etapa === 'ETAPA: investigador' ? 0.004262 : 0.001,
+            prompt_tokens: etapa === 'ETAPA: investigador' ? 10922 : 3,
+            completion_tokens: teto,
+            total_tokens: (etapa === 'ETAPA: investigador' ? 10922 : 3) + teto,
+          },
+        }
+        return
+      }
+      yield { delta: inteiro, usage: USO_FALHA_ROTEIRO }
+    },
+  })
+  assert(porEtapa.get('ETAPA: investigador') === 1, `investigador repetiu: ${porEtapa.get('ETAPA: investigador')}`)
+  assert(porEtapa.get('ETAPA: hipoteses') === 1, `hipoteses repetiu: ${porEtapa.get('ETAPA: hipoteses')}`)
+  assert(corrida.commit === 1, `não entregou: ${corrida.eventos.map((evento) => evento.event).join(',')}`)
+  assert(corrida.eventos.some((evento) => evento.event === 'delta'), 'sem fala')
+  const gasto = corrida.orcamentos[0] ?? 0
+  const esperado = 0.004262 + 0.001 * (corrida.chamadas - 1)
+  assert(gasto > 0 && gasto <= ROTEIRO_TETO_USD + 1e-9, String(gasto))
+  assert(gasto <= 0.01 + 1e-9, `passou da reserva do teste: ${gasto}`)
+  assert(Math.abs(gasto - esperado) < 1e-9, `gasto ${gasto} != ${esperado}`)
+})
+
+Deno.test('json irreparável no roteiro repete uma vez dentro de 0,137 e a etapa seguinte não repete', async () => {
+  let corrida: Awaited<ReturnType<typeof correrStream>> | undefined
+  const linhas = await espiarErroRoteiro(async () => {
+    corrida = await correrStream('Quem segura o cargo?', (rel) => falaDoRel(rel, ''), undefined, false, {
+      estimate: ROTEIRO_TETO_USD,
+      injetar: async function* (input) {
+        const messages = input.body.messages as LlmMensagem[]
+        const etapa = messages[0].content.split('\n')[0] ?? ''
+        const teto = Number(input.body.max_tokens)
+        if (etapa === 'ETAPA: investigador' && teto > AVANCADO_NARRATIVO_RETRY_MAX_TOKENS) {
+          yield { delta: '{"fala_limpa":"parcial', usage: USO_FALHA_ROTEIRO }
+          return
+        }
+        if (etapa === 'ETAPA: investigador') {
+          assert(teto === AVANCADO_NARRATIVO_RETRY_MAX_TOKENS, `repetição em ${teto}`)
+          yield { delta: responderMotor(messages, (rel) => falaDoRel(rel, '')), usage: USO_FALHA_ROTEIRO }
+          return
+        }
+        yield { delta: '{"fala_limpa":"parcial', usage: USO_FALHA_ROTEIRO }
+      },
+    })
+  })
+  assert(corrida, 'corrida')
+  if (!corrida) return
+  assert(corrida.chamadas === 3, `chamadas ${corrida.chamadas}`)
+  assert(corrida.corpos[1]?.max_tokens === AVANCADO_NARRATIVO_RETRY_MAX_TOKENS, String(corrida.corpos[1]?.max_tokens))
+  assert(corrida.corpos.filter((corpo) => corpo.max_tokens === AVANCADO_NARRATIVO_RETRY_MAX_TOKENS).length === 1, 'uma repetição no pedido')
+  assertFalhaRoteiro(corrida, linhas, 'parse_json', 'hipoteses', ['Quem segura o cargo?', 'parcial', 'fala_limpa'])
+  assert((corrida.orcamentos[0] ?? 1) <= ROTEIRO_TETO_USD + 1e-9, String(corrida.orcamentos[0]))
 })
 
 Deno.test('fala vazia no roteiro loga fala_vazia e grava o custo sem débito', async () => {
@@ -1817,6 +1913,7 @@ Deno.test('fixture Rockefeller mantém JSON válido, piso de tokens e entrega a 
   const plano = planejarOrcamentoRoteiro('Qual o papel da família Rockefeller?', json, false)
   assert(plano.cabe, 'cabe no teto')
   assert(plano.maxTokens >= 1500 && plano.maxTokens <= 4000, String(plano.maxTokens))
+  assert(plano.maxTokensInvestigador >= plano.maxTokens && plano.maxTokensInvestigador <= 4000, String(plano.maxTokensInvestigador))
   assert(plano.usd <= ROTEIRO_TETO_USD + 1e-9 && plano.usd > 0, String(plano.usd))
   const enviado = JSON.parse(plano.recorteJson) as ChatContextPayload
   const relIds = new Set((enviado.relacoes ?? []).map((rel) => rel.id))
