@@ -327,7 +327,8 @@ try {
       await bundle.db.exec('RESET ROLE')
     }
     assert.equal(prepared.ok, true, `${caso.id} ${prepared.ok ? '' : prepared.event?.data?.code}`)
-    assert.equal(prepared.modoContexto, undefined)
+    // Dia 3: o avançado usa o motor narrativo por padrão (kill switch CHAT_AVANCADO_NARRATIVO).
+    assert.equal(prepared.modoContexto, 'avancado_narrativo')
     const resultado = await gerarRoteiro({
       pergunta: caso.pergunta,
       context: prepared.context,
