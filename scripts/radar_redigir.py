@@ -859,7 +859,9 @@ def _rotulo_cinco(frase: str) -> bool:
     return _ROTULO_CINCO.match(_baixo(frase).strip()) is not None
 
 
-# Verbo, gerúndio ou «há» na cauda. «esta»/«sao» entram: na dúvida a frase exige [n].
+# Verbo, gerúndio, «há» ou cópula na cauda. «esta»/«sao» entram: na dúvida a frase exige [n].
+# «é» vira «e» e não entra aqui. Cópulas fechadas: seja, sejam, seria, seriam, era, eram,
+# foi, foram, vira, viram, herda, recebe, leva, fica.
 _VERBO_ORACAO = re.compile(
     r'\b(?:esta|sao|ha|houve|havia|ficando|estando|sendo|havendo|ganhando|perdendo|levando|tendo|'
     r'favorecendo|recebendo|confirmando|deixando|gerando|mantendo|ocupando|assumindo|apontando|'
@@ -867,6 +869,7 @@ _VERBO_ORACAO = re.compile(
     r'fica|ficam|ficou|ficar|ganha|ganham|ganhou|ganhar|perde|perdem|perdeu|perder|'
     r'confirma|confirmam|confirmou|confirmar|recebe|recebem|recebeu|receber|leva|levam|levou|levar|'
     r'lucra|lucram|lucrou|obtem|obteve|obtiveram|tem|tinha|tinham|estao|estava|estavam|sera|serao|'
+    r'seja|sejam|seria|seriam|era|eram|vira|viram|herda|'
     r'vai|vao|foi|foram|pode|podem|podia|podera|poderia|deve|devem|deveria|faz|fazem|fez|'
     r'diz|dizem|disse|afirma|afirmam|afirmou|mostra|mostram|mostrou|indica|indicam|indicou|'
     r'aponta|apontam|apontou|segue|seguem|seguiu|continua|continuam|mantem|detem|controla|controlam|'
@@ -897,6 +900,16 @@ _ORDEM_CINCO = ('agora', 'ganha', 'perde', 'aliancas', 'movimento')
 
 # Até ~10 palavras depois do prefixo. A fórmula do Master cabe em 10.
 _LIMITE_CAUDA_AUSENCIA = 10
+# Particípio ou predicativo de ganho, perda ou favorecimento. Na cauda, exige [n].
+_PREDICATIVO_CAUDA = re.compile(
+    r'\b(?:favorecid|ganhador|perdedor|beneficiad|prejudicad)\w*'
+)
+# «é» vira «e». Só é cópula com predicativo: particípio/adjetivo ou artigo + substantivo + particípio.
+_E_COPULA = re.compile(
+    r'\be\s+(?:(?:o|a|os|as|um|uma)\s+[a-z]+\s+)?'
+    r'(?:favorecid\w*|ganhador\w*|perdedor\w*|beneficiad\w*|prejudicad\w*|'
+    r'\w*(?:ado|ada|ados|adas|ido|ida|idos|idas))\b'
+)
 
 
 def _palavras_cauda(trecho: str) -> list[str]:
@@ -921,11 +934,11 @@ def _cauda_ausencia(t: str) -> str | None:
 
 
 def _trecho_nominal(trecho: str) -> bool:
-    """SN curto: sem verbo e sem fronteira de oração. Vazio não conta."""
+    """SN curto, sem predicado e sem fronteira de oração. Vazio não conta."""
     p = trecho.strip()
     if not p or re.search(r'[;:.]', p):
         return False
-    if _VERBO_ORACAO.search(p):
+    if _VERBO_ORACAO.search(p) or _PREDICATIVO_CAUDA.search(p) or _E_COPULA.search(p):
         return False
     if re.search(r'\b(?:que|porque|pois|quando|embora|enquanto)\b', p):
         return False
@@ -934,9 +947,10 @@ def _trecho_nominal(trecho: str) -> bool:
 
 
 def _cauda_nominal(cauda: str) -> bool:
-    """Vírgula só liga nome ou adjunto. «nem» + SN da fórmula fica; «nem» + predicado não.
+    """Cauda só é lacuna se for sintagma nominal, sem predicado. Na dúvida, exige [n].
 
-    «e o/a» também é «é o/a»: o acento sai em _baixo. A fórmula junta nomes com «nem».
+    Vírgula só liga nome ou adjunto. «nem» + predicado não: o pedaço passa pelo mesmo
+    teste. «nem dos ministros citados» fica. «e o/a» também é «é o/a»: o acento sai em _baixo.
     """
     c = cauda.strip()
     if not _trecho_nominal(c):
