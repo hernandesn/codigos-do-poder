@@ -528,7 +528,7 @@ function estimarChamadaComRecorte(
   return (Math.ceil(bytes / 4) + maxTokens) * CHAT_OUTPUT_USD_PER_TOKEN[modelo]
 }
 
-function prazoRoteiro(parent: AbortSignal, ms: number): {
+function prazoDaChamada(parent: AbortSignal, ms: number, motivo: string): {
   signal: AbortSignal
   cancel: () => void
   abortar: () => void
@@ -539,7 +539,7 @@ function prazoRoteiro(parent: AbortSignal, ms: number): {
   let orcamento = false
   const timer = setTimeout(() => {
     estourou = true
-    if (!ctrl.signal.aborted) ctrl.abort('roteiro_timeout')
+    if (!ctrl.signal.aborted) ctrl.abort(motivo)
   }, ms)
   const noPai = () => {
     if (!ctrl.signal.aborted) ctrl.abort(parent.reason ?? 'client')
@@ -560,10 +560,53 @@ function prazoRoteiro(parent: AbortSignal, ms: number): {
   }
 }
 
+function prazoRoteiro(parent: AbortSignal, ms: number): {
+  signal: AbortSignal
+  cancel: () => void
+  abortar: () => void
+  estourou: () => boolean
+} {
+  return prazoDaChamada(parent, ms, 'roteiro_timeout')
+}
+
 /** Investigação+hipóteses, voz e uma correção. O roteiro continua com as cinco de ETAPAS_LLM. */
 export const AVANCADO_NARRATIVO_CHAMADAS = 3
 /** Repetição curta de uma etapa cujo JSON veio cortado. Não é uma etapa nova. */
 export const AVANCADO_NARRATIVO_RETRY_MAX_TOKENS = 800
+/**
+ * Prazo de cada chamada do avançado narrativo. O id 190 ficou 121,5 s na voz
+ * e o prazo global de 120 s abortou o pedido inteiro; às 14:48 o mesmo pedido
+ * passou em 51 s. 60+45+30 somam 135 s e não cabem. A soma com folga é
+ * 50+45+15 = 110 s, no mesmo desenho do roteiro (110 s sob 120 s).
+ * A voz fica em 45 s: é o corte que o teste de regressão trava.
+ */
+export const AVANCADO_NARRATIVO_PRAZO_INVESTIGACAO_MS = 50_000
+export const AVANCADO_NARRATIVO_PRAZO_VOZ_MS = 45_000
+export const AVANCADO_NARRATIVO_PRAZO_CORRECAO_MS = 15_000
+/**
+ * Quem hospeda o GLM no OpenRouter. A primeira chamada não manda `order`:
+ * fica o provider do pedido, que só traz max_price. A repetição ignora quem
+ * travou. O id 190 não devolveu o nome no stream; o slug é z-ai/glm-5.3.
+ */
+export const AVANCADO_PROVEDOR_CONHECIDO = 'z-ai'
+export const AVANCADO_PROVEDORES_ORDEM = ['z-ai', 'DeepInfra', 'Novita', 'AtlasCloud'] as const
+
+export function prazoDaEtapaAvancado(etapa: string): number {
+  if (etapa === 'voz') return AVANCADO_NARRATIVO_PRAZO_VOZ_MS
+  if (etapa === 'correcao') return AVANCADO_NARRATIVO_PRAZO_CORRECAO_MS
+  return AVANCADO_NARRATIVO_PRAZO_INVESTIGACAO_MS
+}
+
+function providerDaRetentativa(base: Record<string, unknown> | undefined, ignorar: string): Record<string, unknown> {
+  const order = AVANCADO_PROVEDORES_ORDEM.filter((nome) => nome !== ignorar)
+  const provider: Record<string, unknown> = {
+    allow_fallbacks: true,
+    order: [...order],
+    ignore: [ignorar],
+  }
+  if (base && Object.prototype.hasOwnProperty.call(base, 'max_price')) provider.max_price = base.max_price
+  return provider
+}
 /**
  * Alvo por pergunta do avançado narrativo. A reserva do contexto cheio (60 mil)
  * tem de ficar neste valor e abaixo de CHAT_DAILY_BUDGET_USD (US$ 3).
@@ -1214,6 +1257,8 @@ export interface OpenRouterChunk {
   usage?: OpenRouterUsage
   /** OpenRouter: `length` ou `max_tokens` quando a saída bateu no teto. */
   finish_reason?: string
+  /** Nome do provedor no chunk, quando o OpenRouter manda. */
+  provider?: string
 }
 
 export interface OpenRouterClient {
@@ -7907,7 +7952,7 @@ function motivoDeErro(err: unknown): string {
   const mensagem = err instanceof Error ? err.message : ''
   const http = motivoHttp(`${nome} ${mensagem}`)
   if (http) return http
-  if (nome === 'TimeoutError' || /timeout|timed out|roteiro_timeout/i.test(mensagem)) return 'timeout'
+  if (nome === 'TimeoutError' || /timeout|timed out|roteiro_timeout|avancado_timeout/i.test(mensagem)) return 'timeout'
   if (nome === 'AbortError' || /\babort/i.test(mensagem)) return 'abortado'
   if (/json_ausente|unexpected|etapa_invalida|\bjson\b/i.test(mensagem)) return 'parse_json'
   if (/voz_vazia|fala_vazia/i.test(mensagem)) return 'fala_vazia'
@@ -8375,13 +8420,20 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
 
 /**
  * Chat avançado com o motor narrativo. Não é o roteiro: investigação com hipóteses,
- * voz, e uma correção do trecho se a fatia da reserva couber. Saída com
- * finish_reason length ou max_tokens, ou com tokens_out igual ao max_tokens da
- * chamada, é truncamento: tenta fechar o JSON. Se continuar inválido, no máximo
- * uma repetição curta no pedido inteiro, e só com custo conhecido: custo já gasto
- * + custo desta chamada + custo das etapas que ainda vão rodar tem de caber na
- * reserva. Sem custo conhecido, não repete. JSON inválido sem esse sinal segue
- * o mesmo reparo e o mesmo teto de uma repetição.
+ * voz, e uma correção do trecho se a fatia da reserva couber. Cada chamada tem
+ * o prazo de prazoDaEtapaAvancado (50 s, 45 s, 15 s). O id 190 deixou a voz
+ * parada até o aborto global de 120 s. Se o prazo da etapa estoura, ou o
+ * provedor devolve 429 ou 5xx, uma repetição troca o provider (ignore de quem
+ * travou, senão z-ai) e mantém max_tokens, max_price e reasoning. Só entra se
+ * o tempo que resta dos 120 s cobre o prazo da etapa e se o gasto mais a
+ * estimativa da repetição e das etapas que faltam cabe na reserva. Sem
+ * usage.cost a conta é custoFalhaSemEntregaUsd. O pedido tem uma repetição
+ * no total: essa troca divide o mesmo contador da repetição curta de JSON.
+ * Saída com finish_reason length ou max_tokens, ou com tokens_out igual ao
+ * max_tokens da chamada, é truncamento: tenta fechar o JSON. Se continuar
+ * inválido, a repetição curta só ocorre com custo conhecido e com o contador
+ * ainda em zero. Sem custo conhecido, o JSON não repete. JSON inválido sem
+ * esse sinal segue o mesmo reparo.
  * SSE igual ao avançado que o cliente já lê: meta, um delta, final. O delta é a fala
  * já verificada, não o JSON do modelo, porque a frase só existe depois do verificador.
  * O final não leva a chave `roteiro`. Pressão ilegal e pedido operacional
@@ -8468,7 +8520,9 @@ async function streamAvancadoNarrativo(input: EntradaStream): Promise<number> {
         input.signal.throwIfAborted()
         ultimaEtapa = etapaDoPrompt(messages[0]?.content ?? '')
         const maxTokens = opts?.maxTokens ?? AVANCADO_NARRATIVO_MAX_TOKENS
-        const pedir = async (teto: number): Promise<{ texto: string; cortou: boolean }> => {
+        const prazoMs = prazoDaEtapaAvancado(ultimaEtapa)
+        let provedorVisto = ''
+        const pedir = async (teto: number, providerBody: Record<string, unknown> | undefined): Promise<{ texto: string; cortou: boolean }> => {
           const body: Record<string, unknown> = {
             model: MODEL_SLUGS.avancado,
             messages,
@@ -8478,14 +8532,17 @@ async function streamAvancadoNarrativo(input: EntradaStream): Promise<number> {
             stream_options: { include_usage: true },
             reasoning: CHAT_REASONING.avancado,
           }
-          if (provedor) body.provider = provedor
+          if (providerBody) body.provider = providerBody
+          const prazo = prazoDaChamada(input.signal, prazoMs, 'avancado_timeout')
           chamadasIniciadas += 1
           let texto = ''
           let local: OpenRouterUsage | undefined
           let finishReason = ''
           let conheceuCusto = false
+          provedorVisto = ''
           try {
-            for await (const chunk of input.openrouter.stream({ body, signal: input.signal })) {
+            for await (const chunk of input.openrouter.stream({ body, signal: prazo.signal })) {
+              if (typeof chunk.provider === 'string' && chunk.provider.trim()) provedorVisto = chunk.provider.trim()
               if (chunk.usage) {
                 local = { ...local, ...chunk.usage }
                 const parte = chunk.usage.cost
@@ -8496,9 +8553,23 @@ async function streamAvancadoNarrativo(input: EntradaStream): Promise<number> {
             }
             ultimoMotivo = null
           } catch (err) {
-            ultimoMotivo = input.signal.aborted ? 'abortado' : motivoDeErro(err)
+            if (prazo.estourou() && !input.signal.aborted) {
+              ultimoMotivo = 'timeout'
+              const timeout = new Error('timeout')
+              timeout.name = 'TimeoutError'
+              throw timeout
+            }
+            if (input.signal.aborted) {
+              ultimoMotivo = 'abortado'
+              throw err
+            }
+            ultimoMotivo = motivoDeErro(err)
+            if (err instanceof OpenRouterError && err.kind === 'modelo_ocupado' && !ultimoMotivo.startsWith('http_')) {
+              ultimoMotivo = 'http_429'
+            }
             throw err
           } finally {
+            prazo.cancel()
             const custo = conheceuCusto && typeof local?.cost === 'number' ? local.cost : null
             if (custo !== null) custoSoma += custo
             else chamadasSemCusto += 1
@@ -8520,8 +8591,36 @@ async function streamAvancadoNarrativo(input: EntradaStream): Promise<number> {
           if (resultado.cortou || !jsonObjetoFechado(resultado.texto)) return repararTextoJson(resultado.texto)
           return resultado.texto
         }
-        const primeiro = await pedir(maxTokens)
-        const reparado = textoUtil(primeiro)
+        const retentavel = (err: unknown): boolean => {
+          if (input.signal.aborted) return false
+          if (err instanceof OpenRouterError) {
+            if (err.kind === 'modelo_ocupado') return true
+            return err.kind === 'rede' && /^http 5\d\d$/i.test(err.message.trim())
+          }
+          const motivo = motivoDeErro(err)
+          return motivo === 'timeout' || motivo === 'http_429' || /^http_5\d\d$/.test(motivo)
+        }
+        const cabeTroca = (): boolean => {
+          if (input.signal.aborted || repeticoesPedido >= 1) return false
+          const restante = CHAT_NARRATIVO_TIMEOUT_MS - (Date.now() - started)
+          if (restante < prazoMs) return false
+          const gasto = custoDesconhecido()
+            ? custoFalhaSemEntregaUsd(chamadasGasto, prepared.estimate)
+            : custoSoma
+          const custoRetry = estimarCustoMensagensAvancado(messages, maxTokens)
+          const futuras = (prepared.estimate / AVANCADO_NARRATIVO_CHAMADAS) * etapasAindaVaoRodar(ultimaEtapa)
+          return gasto + custoRetry + futuras <= prepared.estimate + 1e-9
+        }
+        let obtido: { texto: string; cortou: boolean }
+        try {
+          obtido = await pedir(maxTokens, provedor)
+        } catch (err) {
+          if (!retentavel(err) || !cabeTroca()) throw err
+          const ignorar = provedorVisto || AVANCADO_PROVEDOR_CONHECIDO
+          repeticoesPedido += 1
+          obtido = await pedir(maxTokens, providerDaRetentativa(provedor, ignorar))
+        }
+        const reparado = textoUtil(obtido)
         if (reparado !== null) return reparado
         const tetoRetry = Math.min(maxTokens, AVANCADO_NARRATIVO_RETRY_MAX_TOKENS)
         const custoRetry = estimarCustoMensagensAvancado(messages, tetoRetry)
@@ -8532,10 +8631,10 @@ async function streamAvancadoNarrativo(input: EntradaStream): Promise<number> {
           && custoSoma + custoRetry + futuras <= prepared.estimate + 1e-9
         if (!cabeRepetir) {
           ultimoMotivo = 'parse_json'
-          return primeiro.texto
+          return obtido.texto
         }
         repeticoesPedido += 1
-        const segundo = await pedir(tetoRetry)
+        const segundo = await pedir(tetoRetry, provedor)
         const deNovo = textoUtil(segundo)
         if (deNovo !== null) return deNovo
         ultimoMotivo = 'parse_json'
