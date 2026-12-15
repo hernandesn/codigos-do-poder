@@ -118,26 +118,128 @@ export function chatSpendCeilingUsd(modelo: Modelo, body: Record<string, unknown
 }
 
 /**
- * Reserva das 4 etapas mais a correção, com o recorte já limitado (até 120 mil)
- * e o max_tokens real de cada chamada. A tarifa é o mesmo max_price do avançado.
- * Soma os bytes das mensagens (1 token por byte) e o teto de saída, uma vez por
- * chamada. Não dobra por cache, não multiplica por CHAT_MAX_ATTEMPTS e não usa
- * o stub ROTEIRO_INTERNO: o dobro estouraria o teto diário de US$ 3 num recorte cheio.
+ * Teto de uma pergunta /roteiro. O incidente de 15/12 gastou US$ 0,4226 numa
+ * chamada só e não entregou. A reserva e o max_tokens cabem neste valor.
  */
-export function estimarOrcamentoRoteiro(pergunta: string, recorteJson: string, pressaoCrime = false): number {
+export const ROTEIRO_TETO_USD = 0.137
+/** Menor que CHAT_MODEL_TIMEOUT_MS (60 s). Estouro troca para o modelo básico já mapeado. */
+export const ROTEIRO_TIMEOUT_MS = 20_000
+const ROTEIRO_MAX_TOKENS_PISO = 256
+
+/** Prazo da chamada do roteiro. CHAT_ROTEIRO_TIMEOUT_MS só existe para o teste encurtar a espera. */
+export function roteiroTimeoutMs(): number {
+  const bruto = lerEnv('CHAT_ROTEIRO_TIMEOUT_MS').trim()
+  if (!bruto) return ROTEIRO_TIMEOUT_MS
+  const n = Number(bruto)
+  if (!Number.isFinite(n) || n < 1) return ROTEIRO_TIMEOUT_MS
+  return Math.floor(n)
+}
+
+function bytesUtf8(texto: string): number {
+  return new TextEncoder().encode(texto).byteLength
+}
+
+/** Custo teórico das cinco etapas, 1 token por byte, no max_price do avançado. */
+function custoBrutoRoteiro(pergunta: string, recorteJson: string, maxTokens: number, pressaoCrime: boolean): number {
   const preco = CHAT_OUTPUT_USD_PER_TOKEN.avancado
-  const maxTokens = ROTEIRO_MAX_TOKENS
   let anterior = ''
   let soma = 0
   for (const etapa of ETAPAS_LLM) {
     const system = systemDaEtapa(etapa, pressaoCrime)
     let user = textoMensagemEtapa(pergunta, recorteJson, anterior || undefined)
     if (etapa === 'correcao') user += `\n\nPASSAGENS:\n[]\n\nFALA_ATUAL:\n${'x'.repeat(maxTokens)}`
-    const mensagens = new TextEncoder().encode(system).byteLength + new TextEncoder().encode(user).byteLength
-    soma += (mensagens + maxTokens) * preco
+    soma += (bytesUtf8(system) + bytesUtf8(user) + maxTokens) * preco
     anterior = 'x'.repeat(maxTokens)
   }
   return Math.ceil(soma * 1_000_000) / 1_000_000
+}
+
+function maiorInteiroQueCabe(lo: number, hi: number, cabe: (n: number) => boolean): number {
+  if (!cabe(lo)) return lo
+  let a = lo
+  let b = hi
+  while (a < b) {
+    const mid = Math.ceil((a + b) / 2)
+    if (cabe(mid)) a = mid
+    else b = mid - 1
+  }
+  return a
+}
+
+/**
+ * Reserva das 4 etapas mais a correção. A tarifa é o max_price do avançado.
+ * Soma os bytes das mensagens (1 token por byte) e o teto de saída, uma vez por
+ * chamada. Não dobra por cache, não multiplica por CHAT_MAX_ATTEMPTS e não usa
+ * o stub ROTEIRO_INTERNO. O resultado nunca passa de ROTEIRO_TETO_USD: primeiro
+ * desce max_tokens (piso 256); se o recorte sozinho ainda estoura, corta o JSON.
+ */
+export function planejarOrcamentoRoteiro(pergunta: string, recorteJson: string, pressaoCrime = false): {
+  recorteJson: string
+  maxTokens: number
+  usd: number
+} {
+  const cabe = (maxTokens: number, recorte: string) => custoBrutoRoteiro(pergunta, recorte, maxTokens, pressaoCrime) <= ROTEIRO_TETO_USD + 1e-9
+  let maxTokens = ROTEIRO_MAX_TOKENS
+  let recorte = recorteJson
+  if (!cabe(maxTokens, recorte)) {
+    if (cabe(ROTEIRO_MAX_TOKENS_PISO, recorte)) {
+      maxTokens = maiorInteiroQueCabe(ROTEIRO_MAX_TOKENS_PISO, maxTokens, (n) => cabe(n, recorte))
+    } else {
+      let a = 0
+      let b = recorte.length
+      const cabePrefixo = (n: number) => cabe(ROTEIRO_MAX_TOKENS_PISO, recorte.slice(0, n))
+      if (cabePrefixo(0)) {
+        while (a < b) {
+          const mid = Math.ceil((a + b) / 2)
+          if (cabePrefixo(mid)) a = mid
+          else b = mid - 1
+        }
+      }
+      recorte = recorte.slice(0, a)
+      maxTokens = maiorInteiroQueCabe(ROTEIRO_MAX_TOKENS_PISO, ROTEIRO_MAX_TOKENS, (n) => cabe(n, recorte))
+    }
+  }
+  const usd = Math.min(ROTEIRO_TETO_USD, custoBrutoRoteiro(pergunta, recorte, maxTokens, pressaoCrime))
+  return { recorteJson: recorte, maxTokens, usd }
+}
+
+export function estimarOrcamentoRoteiro(pergunta: string, recorteJson: string, pressaoCrime = false): number {
+  return planejarOrcamentoRoteiro(pergunta, recorteJson, pressaoCrime).usd
+}
+
+function limitarRecorteUsuario(content: string, maxChars: number): string {
+  const marca = 'RECORTE_JSON:\n'
+  const ini = content.indexOf(marca)
+  if (ini < 0) return content
+  const inicio = ini + marca.length
+  let fim = content.length
+  for (const separador of ['\n\nETAPA_ANTERIOR_JSON:', '\n\nPASSAGENS:']) {
+    const pos = content.indexOf(separador, inicio)
+    if (pos >= 0) fim = Math.min(fim, pos)
+  }
+  if (fim - inicio <= maxChars) return content
+  const corte = Math.max(0, maxChars)
+  return content.slice(0, inicio) + content.slice(inicio, inicio + corte) + content.slice(fim)
+}
+
+function prazoRoteiro(parent: AbortSignal, ms: number): { signal: AbortSignal; cancel: () => void; estourou: () => boolean } {
+  const ctrl = new AbortController()
+  let estourou = false
+  const timer = setTimeout(() => {
+    estourou = true
+    ctrl.abort('roteiro_timeout')
+  }, ms)
+  const noPai = () => ctrl.abort(parent.reason ?? 'client')
+  if (parent.aborted) noPai()
+  else parent.addEventListener('abort', noPai, { once: true })
+  return {
+    signal: ctrl.signal,
+    cancel: () => {
+      clearTimeout(timer)
+      parent.removeEventListener('abort', noPai)
+    },
+    estourou: () => estourou && !parent.aborted,
+  }
 }
 
 /** Investigação+hipóteses, voz e uma correção. O roteiro continua com as cinco de ETAPAS_LLM. */
@@ -7353,43 +7455,82 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
     const provedor = provider && typeof provider === 'object' && !Array.isArray(provider)
       ? provider as Record<string, unknown>
       : undefined
+    const plano = planejarOrcamentoRoteiro(
+      prepared.mensagem,
+      apelidarRecorte(prepared.context, 'roteiro').json,
+      !!prepared.pressure,
+    )
+    let gastoTeto = 0
     const llm = {
       async complete(messages: Array<{ role: 'system' | 'user'; content: string }>, opts?: { maxTokens?: number; temperature?: number }) {
         input.signal.throwIfAborted()
-        const body: Record<string, unknown> = {
-          model: MODEL_SLUGS.avancado,
-          messages,
-          temperature: opts?.temperature ?? CHAT_TEMPERATURE,
-          max_tokens: opts?.maxTokens ?? 4000,
-          stream: true,
-          stream_options: { include_usage: true },
-          reasoning: CHAT_REASONING.avancado,
-        }
-        if (provedor) body.provider = provedor
-        chamadasIniciadas += 1
-        let texto = ''
-        let local: OpenRouterUsage | undefined
-        let conheceuCusto = false
-        try {
-          for await (const chunk of input.openrouter.stream({ body, signal: input.signal })) {
-            if (chunk.usage) {
-              local = { ...local, ...chunk.usage }
-              const parte = chunk.usage.cost
-              if (typeof parte === 'number' && Number.isFinite(parte) && parte >= 0) conheceuCusto = true
+        const maxTokens = Math.min(opts?.maxTokens ?? plano.maxTokens, plano.maxTokens)
+        const enviar = async (modelo: 'avancado' | 'basico', recorteChars: number) => {
+          const preparadas = messages.map((mensagem) => mensagem.role === 'user'
+            ? { ...mensagem, content: limitarRecorteUsuario(mensagem.content, recorteChars) }
+            : mensagem)
+          const preco = CHAT_OUTPUT_USD_PER_TOKEN[modelo]
+          const body: Record<string, unknown> = {
+            model: MODEL_SLUGS[modelo],
+            messages: preparadas,
+            temperature: opts?.temperature ?? CHAT_TEMPERATURE,
+            max_tokens: maxTokens,
+            stream: true,
+            stream_options: { include_usage: true },
+            reasoning: CHAT_REASONING[modelo],
+          }
+          if (provedor) body.provider = provedor
+          const prazo = prazoRoteiro(input.signal, roteiroTimeoutMs())
+          chamadasIniciadas += 1
+          let texto = ''
+          let local: OpenRouterUsage | undefined
+          let conheceuCusto = false
+          let saidaUsd = 0
+          try {
+            for await (const chunk of input.openrouter.stream({ body, signal: prazo.signal })) {
+              const parte = chunk.usage?.cost
+              if (typeof parte === 'number' && Number.isFinite(parte) && gastoTeto + parte > ROTEIRO_TETO_USD + 1e-9) break
+              if (chunk.delta) {
+                const extra = bytesUtf8(chunk.delta) * preco
+                if (gastoTeto + saidaUsd + extra > ROTEIRO_TETO_USD + 1e-9) break
+                texto += chunk.delta
+                saidaUsd += extra
+              }
+              if (chunk.usage) {
+                local = { ...local, ...chunk.usage }
+                if (typeof parte === 'number' && Number.isFinite(parte) && parte >= 0) conheceuCusto = true
+              }
             }
-            if (chunk.delta) texto += chunk.delta
+          } catch (err) {
+            if (prazo.estourou()) throw err
+            throw err
+          } finally {
+            prazo.cancel()
+            if (conheceuCusto && typeof local?.cost === 'number') {
+              custoSoma += local.cost
+              gastoTeto += local.cost
+            } else {
+              chamadasSemCusto += 1
+              gastoTeto += saidaUsd
+            }
+            usage = {
+              prompt_tokens: (usage?.prompt_tokens ?? 0) + (local?.prompt_tokens ?? 0),
+              completion_tokens: (usage?.completion_tokens ?? 0) + (local?.completion_tokens ?? 0),
+              total_tokens: (usage?.total_tokens ?? 0) + (local?.total_tokens ?? 0),
+              cost: valorCusto(),
+            }
           }
-        } finally {
-          if (conheceuCusto && typeof local?.cost === 'number') custoSoma += local.cost
-          else chamadasSemCusto += 1
-          usage = {
-            prompt_tokens: (usage?.prompt_tokens ?? 0) + (local?.prompt_tokens ?? 0),
-            completion_tokens: (usage?.completion_tokens ?? 0) + (local?.completion_tokens ?? 0),
-            total_tokens: (usage?.total_tokens ?? 0) + (local?.total_tokens ?? 0),
-            cost: valorCusto(),
-          }
+          return texto
         }
-        return texto
+        try {
+          return await enviar('avancado', plano.recorteJson.length)
+        } catch (err) {
+          if (input.signal.aborted) throw err
+          const prazoEstourou = err instanceof Error && (err.name === 'AbortError' || err.name === 'TimeoutError')
+          if (!prazoEstourou) throw err
+          // Segunda tentativa no modelo básico, sem o recorte. Não reenvia o contexto enorme.
+          return await enviar('basico', 0)
+        }
       },
     }
     const resultado = await gerarRoteiro({
