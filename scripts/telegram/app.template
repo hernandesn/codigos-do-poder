@@ -29,8 +29,8 @@
       <form id="question-form" class="panel">
         <label for="question">Sua pergunta para a base</label>
         <textarea id="question" maxlength="2000" required placeholder="Que relações a base documenta sobre Mauá?"></textarea>
-        <div class="actions"><button id="send" type="submit">Perguntar</button><label for="model">Modelo</label><select id="model"><option value="basico">Básico · 1 crédito</option><option value="avancado">Avançado · 8 créditos</option></select></div>
-        <p class="note">Até 2000 caracteres. Você usa a mesma cota e o mesmo saldo do site.</p>
+        <div class="actions"><button id="send" type="submit">Perguntar</button><input id="model" type="hidden" value="basico"></div>
+        <p class="note">Até 2000 caracteres. Você usa a mesma cota diária do site.</p>
       </form>
       <p id="quota" class="note" role="status"></p>
     </section>

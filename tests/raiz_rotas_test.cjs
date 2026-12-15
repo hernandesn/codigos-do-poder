@@ -12,7 +12,7 @@ const { arquivoDoSite } = require('./site_files.cjs');
 
 const root = path.resolve(__dirname, '..');
 const read = name => fs.readFileSync(path.join(root, name), 'utf8');
-const SHA_MAPA = '6121f8ae26f66d4771b225fc3abdf1cb8516c063f4b11eb4027dee6531ddf85f';
+const SHA_MAPA = '1241e78ff1e053a2dd8666a5c94d89826d49cb827a5157f17389725e42f42cee';
 
 test('raiz serve a landing e /mapa/index.html é o arquivo gerado', () => {
   const landing = read('index.html');

@@ -13,7 +13,7 @@
     config_ausente: 'Chat indisponível: a configuração pública do Supabase não está definida.',
     sem_login: 'Entre para usar o chat.',
     sessao_expirada: 'Sessão expirada. Entre de novo.',
-    sem_creditos: 'Seus créditos acabaram.',
+    sem_creditos: 'As 20 perguntas grátis de hoje acabaram. Volte amanhã.',
     orcamento_esgotado: 'Chat temporariamente indisponível.',
     rate_limit: 'Muitas perguntas seguidas. Tente de novo em instantes.',
     fora_da_base: 'Não encontrei isso na base do atlas.',
@@ -159,9 +159,11 @@
     const error = (events || []).find((item) => item.event === 'error' && item.data && item.data.code);
     if (error) {
       const code = String(error.data.code);
-      const message = typeof error.data.message === 'string' && error.data.message.trim()
-        ? error.data.message.trim()
-        : (MESSAGES[code] || MESSAGES.incompleto);
+      const message = code === 'sem_creditos'
+        ? MESSAGES.sem_creditos
+        : (typeof error.data.message === 'string' && error.data.message.trim()
+          ? error.data.message.trim()
+          : (MESSAGES[code] || MESSAGES.incompleto));
       return { ok: false, code, message, retry_after_s: error.data.retry_after_s };
     }
     const finalEvent = (events || []).find((item) => item.event === 'final' && item.data);
@@ -171,7 +173,7 @@
       try {
         const json = JSON.parse(raw);
         if (json && typeof json.code === 'string') {
-          return { ok: false, code: json.code, message: typeof json.message === 'string' ? json.message : (MESSAGES[json.code] || MESSAGES.incompleto) };
+          return { ok: false, code: json.code, message: json.code === 'sem_creditos' ? MESSAGES.sem_creditos : (typeof json.message === 'string' ? json.message : (MESSAGES[json.code] || MESSAGES.incompleto)) };
         }
       } catch { /* corpo que não é JSON */ }
     }
@@ -668,8 +670,7 @@
         const meta = documentRef.createElement('p');
         meta.className = 'chat-meta';
         const gratis = result.final.gratis_restantes;
-        const saldo = result.final.saldo_pago;
-        meta.textContent = `Depois deste pedido · grátis restantes ${gratis ?? '—'} · saldo pago ${saldo ?? '—'}`;
+        meta.textContent = `Depois deste pedido · grátis restantes ${gratis ?? '—'}`;
         item.appendChild(meta);
         if (result.final.conversa_id) conversaId = result.final.conversa_id;
       } else {
@@ -910,9 +911,6 @@
       viewport.addEventListener('scroll', resizeViewport);
     }
     if (view && typeof view.addEventListener === 'function') view.addEventListener('resize', resizeViewport);
-    const chips = documentRef.querySelectorAll?.('input[name="chat-model-chip"]') || [];
-    for (const chip of chips) chip.addEventListener('change', () => { if (chip.checked && $('chat-modelo')) $('chat-modelo').value = chip.value; });
-    $('chat-modelo')?.addEventListener('change', () => { for (const chip of chips) chip.checked = chip.value === $('chat-modelo').value; });
     resizeViewport();
     const form = $('chat-form');
     if (form) form.addEventListener('submit', onAsk);

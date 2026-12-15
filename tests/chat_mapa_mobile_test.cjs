@@ -126,11 +126,13 @@ for (const [width, height, minLog] of [[1440,900,160],[393,852,340.8],[393,480,1
       const sizes = await page.evaluate(() => {
         const log = document.querySelector('#chat-log'), form = document.querySelector('#chat-form');
         const rect = el => { const b = el.getBoundingClientRect(); return { top:b.top, bottom:b.bottom, width:b.width, height:b.height }; };
-        const modelo=document.querySelector('#chat-modelo');
         const formFields=[...document.querySelectorAll('#chat-form input:not([type=radio]),#chat-form select,#chat-form textarea')];
+        const painel = document.querySelector('#chat-panel');
         return { log:rect(log), form:rect(form), send:rect(document.querySelector('#chat-send')), close:rect(document.querySelector('#chat-close')),
           font:getComputedStyle(document.querySelector('#chat-mensagem')).fontSize, answer:getComputedStyle(document.querySelector('.chat-answer')).fontSize,
-          modelo:modelo?getComputedStyle(modelo).fontSize:null, formFonts:formFields.map(el=>getComputedStyle(el).fontSize),
+          modelo: document.querySelector('#chat-modelo'), chips: document.querySelectorAll('.chat-model-chip').length,
+          proibido: /Avançado ·|créditos/.test(painel ? painel.innerHTML : ''),
+          formFonts:formFields.map(el=>getComputedStyle(el).fontSize),
           borders:['.chat-answer','.chat-inference','.chat-hypothesis'].map(s => getComputedStyle(document.querySelector(s)).borderLeftStyle),
           borderStyles:['.chat-inference','.chat-hypothesis'].map(s=>{const cs=getComputedStyle(document.querySelector(s));return {left:cs.borderLeftStyle,top:cs.borderTopStyle,right:cs.borderRightStyle,bottom:cs.borderBottomStyle};}),
           scroll:log.scrollHeight > log.clientHeight, wide:log.scrollWidth > log.clientWidth, csp:window.__csp };
@@ -138,17 +140,16 @@ for (const [width, height, minLog] of [[1440,900,160],[393,852,340.8],[393,480,1
       assert(sizes.log.height >= minLog - 1, JSON.stringify(sizes)); assert(sizes.log.bottom <= sizes.form.top + 1);
       assert(sizes.send.width >= 44 && sizes.send.height >= 44 && sizes.close.height >= 44);
       assert.equal(sizes.font, '16px'); assert.equal(sizes.answer, width >= 900 ? '15px' : '16px');
-      assert.equal(sizes.modelo, '16px'); assert(sizes.formFonts.every(f => f === '16px'), JSON.stringify(sizes.formFonts));
+      assert.equal(sizes.modelo, null); assert.equal(sizes.chips, 0); assert.equal(sizes.proibido, false);
+      assert(sizes.formFonts.every(f => f === '16px'), JSON.stringify(sizes.formFonts));
       if (width === 852 && height === 393) {
-        const sel = await page.evaluate(() => {
-          const el = document.querySelector('#chat-modelo');
+        const campo = await page.evaluate(() => {
+          const el = document.querySelector('#chat-mensagem');
           const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
-          const opt = el.selectedOptions[0]?.textContent || '';
-          return { font: cs.fontSize, h: r.height, w: r.width, overflow: el.scrollWidth > el.clientWidth + 1, opt, display: cs.display };
+          return { font: cs.fontSize, h: r.height, overflow: el.scrollWidth > el.clientWidth + 1 };
         });
-        assert.equal(sel.font, '16px'); assert(sel.h >= 44, JSON.stringify(sel));
-        assert(!sel.overflow, JSON.stringify(sel));
-        assert(/crédito/.test(sel.opt), sel.opt);
+        assert.equal(campo.font, '16px'); assert(campo.h >= 44, JSON.stringify(campo));
+        assert(!campo.overflow, JSON.stringify(campo));
       }
       assert.deepEqual(sizes.borders, ['solid','solid','solid']);
       assert.deepEqual(sizes.borderStyles, [{left:'solid',top:'dashed',right:'dashed',bottom:'dashed'},{left:'solid',top:'dotted',right:'dotted',bottom:'dotted'}]);
