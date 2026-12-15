@@ -901,3 +901,84 @@ Deno.test('portas fechadas exige reunião e a voz passiva atribui a Esteves', ()
   bloqueia('A reunião plenária foi organizada por Esteves [1].')
   bloqueia('A reunião plenária foi convocada por Esteves [1].')
 })
+
+Deno.test('não colado ao verbo não isenta outra oração que afirma', () => {
+  const comLula = contextoComJantarLula()
+  const bloqueia = (texto: string, motivo: string, base: ContextoNarrativo) => {
+    const relatorio = verificarNarrativa({ texto, contexto: base, apelidos })
+    assert(relatorio.aprovado === false, texto)
+    assert(relatorio.erros.some((frase) => frase.motivos.includes(motivo)), `${texto} ${JSON.stringify(relatorio.erros)}`)
+  }
+  const semIntegridade = (texto: string, base: ContextoNarrativo) => {
+    const relatorio = verificarNarrativa({ texto, contexto: base, apelidos })
+    semMotivo(relatorio, 'anunciado_como_posse')
+    semMotivo(relatorio, 'pasta_incompativel')
+    semMotivo(relatorio, 'autoria_encontro_nao_sustentada')
+  }
+  const libera = (texto: string, base: ContextoNarrativo) => {
+    const relatorio = verificarNarrativa({ texto, contexto: base, apelidos })
+    semIntegridade(texto, base)
+    assert(relatorio.aprovado === true, `${texto} ${JSON.stringify(relatorio.erros)}`)
+  }
+
+  bloqueia('André Esteves tomou posse no Ministério da Fazenda em 2026, não tomou posse em 2025 [2].', 'anunciado_como_posse', contexto)
+  bloqueia('Trabuco é ministro da Economia, não é ministro da Economia interino [RLBR-F03].', 'pasta_incompativel', contexto)
+  bloqueia('Esteves organizou o jantar exclusivo, não organizou um almoço [1].', 'autoria_encontro_nao_sustentada', comLula)
+
+  semIntegridade('Esteves não tomou posse.', contexto)
+  semIntegridade('Não foi reunião exclusiva.', comLula)
+  semIntegridade('Esteves não organizou o jantar.', comLula)
+  assert(verificarNarrativa({ texto: 'Não foi reunião exclusiva.', contexto: comLula, apelidos }).aprovado === true, 'reunião negada')
+  libera('Esteves não tomou posse [2].', contexto)
+  libera('Não foi reunião exclusiva [1].', comLula)
+  libera('Esteves não organizou o jantar [1].', comLula)
+  libera('Esteves não tomou posse e não assumiu o Ministério da Fazenda [2].', contexto)
+  bloqueia('Esteves não tomou posse e tomou posse em 2026 [2].', 'anunciado_como_posse', contexto)
+})
+
+Deno.test('organizador extraído é o nome logo após por', () => {
+  const comLula = contextoComJantarLula()
+  const comFonte = (titulo: string): ContextoNarrativo => ({
+    ...comLula,
+    fontes: [
+      ...(comLula.fontes ?? []).filter((fonte) => fonte.id !== 'BP10'),
+      { id: 'BP10', titulo, localizador: 'Convocação' },
+    ],
+  })
+  const frase = 'Esteves organizou o jantar exclusivo [BP10].'
+  const porLula = verificarNarrativa({
+    texto: frase,
+    contexto: comFonte('Jantar organizado por Lula com André Esteves em 31/8'),
+    apelidos: {},
+  })
+  assert(porLula.aprovado === false, JSON.stringify(porLula.erros))
+  assert(porLula.erros.some((item) => item.motivos.includes('autoria_encontro_nao_sustentada')), JSON.stringify(porLula.erros))
+
+  const porEsteves = verificarNarrativa({
+    texto: frase,
+    contexto: comFonte('Jantar organizado por André Esteves com Lula em 31/8'),
+    apelidos: {},
+  })
+  semMotivo(porEsteves, 'autoria_encontro_nao_sustentada')
+  assert(porEsteves.aprovado === true, JSON.stringify(porEsteves.erros))
+})
+
+Deno.test('Esteves foi o organizador atribui jantar, encontro ou reunião', () => {
+  const comLula = contextoComJantarLula()
+  const bloqueia = (texto: string) => {
+    const relatorio = verificarNarrativa({ texto, contexto: comLula, apelidos })
+    assert(relatorio.aprovado === false, texto)
+    assert(relatorio.erros.some((frase) => frase.motivos.includes('autoria_encontro_nao_sustentada')), `${texto} ${JSON.stringify(relatorio.erros)}`)
+  }
+  const libera = (texto: string, base: ContextoNarrativo = comLula) => {
+    const relatorio = verificarNarrativa({ texto, contexto: base, apelidos })
+    semMotivo(relatorio, 'autoria_encontro_nao_sustentada')
+    assert(relatorio.aprovado === true, `${texto} ${JSON.stringify(relatorio.erros)}`)
+  }
+
+  bloqueia('Esteves foi o organizador do jantar exclusivo [JL318].')
+  bloqueia('Esteves foi o organizador do encontro [1].')
+  bloqueia('Esteves foi o organizador da reunião [1].')
+  libera('Esteves foi o organizador do jantar exclusivo [1].', contexto)
+  libera('Esteves foi o organizador do banco [1].')
+})
