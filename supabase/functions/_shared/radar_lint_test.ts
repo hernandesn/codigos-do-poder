@@ -1,4 +1,4 @@
-import { contarPalavras, impactoVago, lintRadarPartes, lintRadarProsa, lintRadarTexto, nomesDaLacuna, nomesPropriosR5, segundaFraseMeta, sentencaCincoIsenta, violacoesAnalise, violacoesCincoPerguntas, violacoesEnchimento, violacoesFidelidade, violacoesLacuna, violacoesLimiteNaoUsado, violacoesIngles, violacoesInglesManchete, type ContextoProsa } from './radar_lint.ts'
+import { ausenciaEspecifica, contarPalavras, impactoVago, lintRadarPartes, lintRadarProsa, lintRadarTexto, nomesDaLacuna, nomesPropriosR5, segundaFraseMeta, sentencaCincoIsenta, violacoesAnalise, violacoesCincoPerguntas, violacoesEnchimento, violacoesFidelidade, violacoesLacuna, violacoesLimiteNaoUsado, violacoesIngles, violacoesInglesManchete, type ContextoProsa } from './radar_lint.ts'
 
 function codigos(texto: string): string[] {
   return lintRadarTexto(texto).map((v) => `${v.regra}:${v.codigo}`)
@@ -448,4 +448,42 @@ Deno.test('cinco perguntas recusam leitura solta, lacuna com oração e rótulo 
   const ordem = codigosDe(fora, 1)
   assert(ordem.includes('cinco_ordem'), JSON.stringify(ordem))
   assert(!ordem.includes('cinco_sem_ancora'), JSON.stringify(ordem))
+})
+
+Deno.test('ausência nominal curta dispensa [n]; segunda oração exige', () => {
+  const semFonte = (frase: string) =>
+    violacoesAnalise(`Folha informou o fato [1].\n\n${frase}`).some((v) => v.codigo === 'analise_sem_fonte')
+  const cinco = (meio: string) =>
+    `Por que agora: o registro entrou na coleta [1]. ${meio} Alianças: lacuna. Próximo movimento: lacuna.`
+  const semAncora = (meio: string) =>
+    violacoesCincoPerguntas(cinco(meio), 1).some((v) => v.codigo === 'cinco_sem_ancora')
+  const ruins = [
+    'Quem ganha: A base não traz registro sobre o contrato nem o banco está com o recurso.',
+    'Quem perde: A base não traz registro sobre a corretora, os bancos são os perdedores.',
+    'A base não traz registro sobre o contrato e o banco fica com o ganho.',
+    'A base não traz registro sobre o contrato, ficando o banco com o ganho.',
+    'A base não traz registro sobre o contrato; há favorecimento ao banco.',
+  ]
+  assert(!sentencaCincoIsenta(ruins[0]))
+  assert(semAncora(`${ruins[0]} Quem perde: lacuna.`))
+  assert(!sentencaCincoIsenta(ruins[1]))
+  assert(semAncora(`Quem ganha: lacuna. ${ruins[1]}`))
+  for (const frase of ruins) {
+    assert(!ausenciaEspecifica(frase), frase)
+    assert(semFonte(frase), frase)
+  }
+  assert(semFonte('A base não traz registro sobre o contrato da corretora do banco no limite do fundo de pensao da uniao.'))
+  assert(sentencaCincoIsenta('Quem ganha: lacuna.'))
+  assert(sentencaCincoIsenta('Quem ganha: sem registro no insumo.'))
+  assert(sentencaCincoIsenta('Quem ganha: A base não traz registro sobre o contrato.'))
+  assert(ausenciaEspecifica('A base não traz registro sobre o contrato.'))
+  assert(ausenciaEspecifica('A base não tem cobertura documentada sobre as alianças.'))
+  assert(ausenciaEspecifica('A base não tem cobertura do Banco Master, de Daniel Vorcaro nem dos ministros citados.'))
+  assert(ausenciaEspecifica('A base não traz registro sobre QI Tech nem sobre os acionistas citados.'))
+  assert(!semFonte('A base não tem cobertura documentada sobre as alianças.'))
+  assert(!semFonte('A base não traz registro sobre o contrato.'))
+  assert(!semFonte('Quem ganha: lacuna.'))
+  assert(!semAncora('Quem ganha: lacuna. Quem perde: lacuna.'))
+  assert(!semAncora('Quem ganha: sem registro no insumo. Quem perde: lacuna.'))
+  assert(!semAncora('Quem ganha: A base não traz registro sobre o contrato. Quem perde: lacuna.'))
 })
