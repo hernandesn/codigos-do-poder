@@ -1085,3 +1085,47 @@ Deno.test('sujeito e complemento não carregam posse, pasta ou autoria', () => {
   libera('Esteves nunca tomou posse [2].', contexto)
   libera('Esteves jamais tomou posse [2].', contexto)
 })
+
+Deno.test('contraste de pasta, artigo na posse, elipse e sintagma de autoria', () => {
+  const comLula = contextoComJantarLula()
+  const bloqueia = (texto: string, motivo: string, base: ContextoNarrativo) => {
+    const relatorio = verificarNarrativa({ texto, contexto: base, apelidos })
+    assert(relatorio.aprovado === false, texto)
+    assert(relatorio.erros.some((frase) => frase.motivos.includes(motivo)), `${texto} ${JSON.stringify(relatorio.erros)}`)
+  }
+  const libera = (texto: string, base: ContextoNarrativo) => {
+    const relatorio = verificarNarrativa({ texto, contexto: base, apelidos })
+    semMotivo(relatorio, 'anunciado_como_posse')
+    semMotivo(relatorio, 'pasta_incompativel')
+    semMotivo(relatorio, 'autoria_encontro_nao_sustentada')
+    assert(relatorio.aprovado === true, `${texto} ${JSON.stringify(relatorio.erros)}`)
+  }
+
+  bloqueia('Trabuco não é ministro da Fazenda e sim da Economia [2].', 'pasta_incompativel', contexto)
+  bloqueia('Trabuco não é ministro da Fazenda, mas da Economia [2].', 'pasta_incompativel', contexto)
+  bloqueia('André Esteves assumiu a pasta da Economia [2].', 'pasta_incompativel', contexto)
+  bloqueia('André Esteves já é o ministro da Fazenda [2].', 'anunciado_como_posse', contexto)
+  bloqueia('André Esteves já é a ministra da Fazenda [2].', 'anunciado_como_posse', contexto)
+  bloqueia('Esteves não organizou apenas o almoço, mas também o jantar exclusivo [1].', 'autoria_encontro_nao_sustentada', comLula)
+  bloqueia('Esteves não organizou apenas o almoço, mas também o encontro [1].', 'autoria_encontro_nao_sustentada', comLula)
+  bloqueia('Esteves não organizou apenas o almoço, mas também a reunião exclusiva [1].', 'autoria_encontro_nao_sustentada', comLula)
+  bloqueia('Esteves organizou o almoço e também o jantar [1].', 'autoria_encontro_nao_sustentada', comLula)
+  bloqueia('Lula não organizou o jantar exclusivo de André Esteves [1].', 'autoria_encontro_nao_sustentada', comLula)
+  bloqueia('Lula não organizou o jantar de Esteves [1].', 'autoria_encontro_nao_sustentada', comLula)
+  bloqueia('Não foi o jantar organizado por Esteves [1].', 'autoria_encontro_nao_sustentada', comLula)
+
+  libera('Esteves não tomou posse [2].', contexto)
+  libera('Trabuco não tomou posse no Ministério da Fazenda [2].', contexto)
+  libera('Trabuco não é ministro da Economia [2].', contexto)
+  libera('Esteves não organizou o jantar exclusivo [1].', comLula)
+  libera('Não foi reunião exclusiva de Esteves [1].', comLula)
+
+  const semJantar = verificarNarrativa({
+    texto: 'Lula não organizou o jantar exclusivo de André Esteves [1].',
+    contexto,
+    apelidos,
+  })
+  semMotivo(semJantar, 'autoria_encontro_nao_sustentada')
+  semMotivo(semJantar, 'pasta_incompativel')
+  semMotivo(semJantar, 'anunciado_como_posse')
+})
