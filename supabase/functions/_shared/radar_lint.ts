@@ -994,8 +994,117 @@ export function removerMetaFonteDoDado(prosa: string): string {
   return [paras[0], ...resto].join('\n\n')
 }
 
+const ROTULO_CINCO = /^(?:por que agora|quem ganha|quem perde|alian[cç]as|proximo movimento)\s*:/u
+const LIMITE_PALAVRAS_ITEM = 450
+
+/** Rótulo das cinco perguntas. Essas frases não entram na conta de 2 a 4. */
+export function sentencaRotuloCinco(frase: string): boolean {
+  return ROTULO_CINCO.test(normFrase(frase))
+}
+
+/** «Leitura» e «A hipótese» no meio da linha não são nome novo do insumo. */
+function tokenDaFormulaCinco(frase: string, indice: number, palavra: string): boolean {
+  const n = semAcentos(palavra.toLowerCase())
+  if (n === 'leitura' || n === 'hipotese') return true
+  if (n !== 'a') return false
+  return /^\s+hip[oó]tese\b/iu.test(frase.slice(indice + palavra.length))
+}
+
+function corpoEhLacuna(n: string): boolean {
+  const t = n.replace(/[.!?…]+$/u, '').trim()
+  if (t === 'lacuna' || t === 'sem registro no insumo') return true
+  if (/[.!?…]/u.test(t)) return false
+  if (/^a base nao (?:tem contexto documentado|traz registro) sobre\b/u.test(t)) return true
+  return /^a base nao tem cobertura d/u.test(t)
+}
+
+function corpoEhLeitura(n: string): boolean {
+  if (/\bleitura\b/u.test(n)) return true
+  return /\bhipotese\b/u.test(n) && (/nao comprovad/u.test(n) || /\ba testar\b/u.test(n))
+}
+
+/**
+ * Resposta das cinco perguntas que não precisa de [n]: lacuna explícita,
+ * ou hipótese/leitura no padrão do Radar. Afirmação solta continua exigindo [n].
+ */
+export function sentencaCincoIsenta(frase: string): boolean {
+  const n = normFrase(frase)
+  const m = /^(?:por que agora|quem ganha|quem perde|alian[cç]as|proximo movimento)\s*:\s*(.*)$/u.exec(n)
+  if (!m) return false
+  return corpoEhLacuna(m[1]) || corpoEhLeitura(m[1])
+}
+
+interface MarcaCinco { id: string; ini: number; fim: number }
+
+function marcasCinco(texto: string): MarcaCinco[] {
+  const specs: [string, string][] = [
+    ['agora', 'por que agora\\s*:'],
+    ['ganha', 'quem ganha\\s*:'],
+    ['perde', 'quem perde\\s*:'],
+    ['aliancas', 'alian[cç]as\\s*:'],
+    ['movimento', 'pr[oó]ximo movimento\\s*:'],
+  ]
+  const marcas: MarcaCinco[] = []
+  for (const [id, fonte] of specs) {
+    for (const m of texto.matchAll(new RegExp(fonte, 'giu'))) {
+      marcas.push({ id, ini: m.index ?? 0, fim: (m.index ?? 0) + m[0].length })
+    }
+  }
+  marcas.sort((a, b) => a.ini - b.ini || b.fim - a.fim)
+  const saida: MarcaCinco[] = []
+  let cursor = -1
+  for (const marca of marcas) {
+    if (marca.ini < cursor) continue
+    saida.push(marca)
+    cursor = marca.fim
+  }
+  return saida
+}
+
+/** Conta palavras como o redator: cada bloco separado por espaço. */
+export function contarPalavras(texto: string): number {
+  const limpo = texto.replace(/\r\n/g, '\n').trim()
+  if (!limpo) return 0
+  return limpo.split(/\s+/).length
+}
+
+/**
+ * As cinco perguntas da análise. Cada resposta leva [n] do item, o rótulo de
+ * hipótese ou leitura, ou a palavra lacuna. O item inteiro fica em 450 palavras.
+ */
+export function violacoesCincoPerguntas(prosa: string, nFontes: number): Violacao[] {
+  const violacoes: Violacao[] = []
+  if (contarPalavras(prosa) > LIMITE_PALAVRAS_ITEM) {
+    violacoes.push({ regra: 'R4', codigo: 'palavras', trecho: '450' })
+  }
+  const marcas = marcasCinco(prosa)
+  const corpos = new Map<string, string>()
+  for (let i = 0; i < marcas.length; i++) {
+    const marca = marcas[i]
+    if (corpos.has(marca.id)) continue
+    const fim = i + 1 < marcas.length ? marcas[i + 1].ini : prosa.length
+    corpos.set(marca.id, prosa.slice(marca.fim, fim).trim())
+  }
+  const ids = ['agora', 'ganha', 'perde', 'aliancas', 'movimento']
+  if (ids.some((id) => !corpos.has(id))) {
+    violacoes.push({ regra: 'R4', codigo: 'cinco_ausente', trecho: 'cinco_ausente' })
+  }
+  for (const id of ids) {
+    const corpo = corpos.get(id)
+    if (corpo === undefined) continue
+    const n = normFrase(corpo)
+    if (corpoEhLacuna(n) || corpoEhLeitura(n)) continue
+    const cites = [...corpo.matchAll(/\[(\d{1,3})\]/g)].map((m) => Number(m[1]))
+    if (cites.some((c) => c >= 1 && c <= nFontes)) continue
+    violacoes.push({ regra: 'R4', codigo: 'cinco_sem_ancora', trecho: 'cinco_sem_ancora' })
+    break
+  }
+  return violacoes
+}
+
 /** Enchimento na análise do item BR comum. Cada frase precisa de fato novo. 2 a 4 frases.
- * Item `_curto` aceita um parágrafo e reprova parágrafo de análise. */
+ * Item `_curto` aceita um parágrafo e reprova parágrafo de análise.
+ * As cinco linhas rotuladas ficam de fora dessa conta. */
 export function violacoesEnchimento(prosa: string, corpus: string, temLigacao: boolean, curto = false): Violacao[] {
   const paras = limpar(prosa).replace(/\r\n/g, '\n').split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean)
   if (curto) {
@@ -1010,6 +1119,7 @@ export function violacoesEnchimento(prosa: string, corpus: string, temLigacao: b
   for (const bruta of sentencas(paras.slice(1).join('\n'))) {
     const frase = bruta.trim()
     if (!frase) continue
+    if (sentencaRotuloCinco(frase)) continue
     const n = normFrase(frase)
     if (AUSENCIA_ESPECIFICA.test(n)) {
       ausencias++
@@ -1054,7 +1164,7 @@ export function violacoesAnalise(prosa: string): Violacao[] {
       violacoes.push({ regra: 'R9', codigo: 'ausencia_generica', trecho: 'o fato citado no título' })
       continue
     }
-    if (AUSENCIA_ESPECIFICA.test(n)) continue
+    if (AUSENCIA_ESPECIFICA.test(n) || sentencaCincoIsenta(f)) continue
     if (!/\[\d{1,3}\]/.test(f)) {
       violacoes.push({ regra: 'R4', codigo: 'analise_sem_fonte', trecho: f.slice(0, 80) })
     }
@@ -1143,6 +1253,7 @@ export function violacoesFidelidade(prosa: string, corpus: string): Violacao[] {
   }
   for (const frase of sentencas(prosa)) {
     let primeira = true
+    const rotuloCinco = sentencaRotuloCinco(frase)
     for (const m of frase.matchAll(/\p{L}[\p{L}\p{M}'’-]*/gu)) {
       const w = m[0].replace(/['’]s$/i, '')
       if (primeira) {
@@ -1150,6 +1261,7 @@ export function violacoesFidelidade(prosa: string, corpus: string): Violacao[] {
         continue
       }
       if (!/\p{Lu}/u.test(w[0])) continue
+      if (rotuloCinco && tokenDaFormulaCinco(frase, m.index ?? 0, w)) continue
       const fim = (m.index ?? 0) + m[0].length
       if (fim < frase.length && frase[fim] >= '0' && frase[fim] <= '9') continue
       if (!palavraNoCorpus(corpus, w)) {
