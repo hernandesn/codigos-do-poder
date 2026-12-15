@@ -1,8 +1,9 @@
 // Adaptador do Telegram. O núcleo entrega a narrativa; aqui só o texto plano, sem rótulos.
-import { CHAT_MODEL_TIMEOUT_MS,runChat,type ChatFinal,type ChatDb,type KeyAssessment,type OpenRouterClient } from './chat_core.ts'
+import { modoDoPedidoParaPrazo,prazoAbortoChatMs,runChat,type ChatFinal,type ChatDb,type KeyAssessment,type OpenRouterClient } from './chat_core.ts'
 export type FinalResult = {status:number;final?:ChatFinal;code?:string;message?:string}
 export async function collectChatFinal(input: {userId:string;body:unknown;db:ChatDb;openrouter:OpenRouterClient;budgetUsd:number;loadInferenceKey:()=>Promise<KeyAssessment>;signal?:AbortSignal}): Promise<FinalResult> {
-  const timeout=AbortSignal.timeout(CHAT_MODEL_TIMEOUT_MS)
+  // Telegram básico (modelo basico) permanece em 60 s. Narrativo e /roteiro, 120 s.
+  const timeout=AbortSignal.timeout(prazoAbortoChatMs(modoDoPedidoParaPrazo(input.body)))
   const signal=input.signal ? AbortSignal.any([timeout,input.signal]) : timeout
   const result=await runChat({...input,signal,isUserAbort:()=>input.signal?.aborted===true})
   const terminal=result.events.findLast(e=>e.event==='final'||e.event==='error')

@@ -5,6 +5,7 @@ import {
   CHAT_LEASE_HOLD_MS,
   CHAT_LEASE_SLOTS,
   CHAT_MODEL_TIMEOUT_MS,
+  CHAT_NARRATIVO_TIMEOUT_MS,
   CHAT_ERROR_STATUS,
   assessInferenceKey,
   boundContextJson,
@@ -192,7 +193,8 @@ testLegado('slugs e teto', () => {
   eq(CHAT_MAX_TOKENS.avancado, 6000, 'max_tokens avancado (R2)')
   eq(CHAT_COST_ESTIMATE_USD.basico, 0.001444, 'preço de saída = 2600 tokens a US$ 0,0005/900')
   eq(CHAT_COST_ESTIMATE_USD.avancado, 0.013333, 'preço de saída = 6000 tokens')
-  assert(CHAT_LEASE_HOLD_MS > CHAT_MODEL_TIMEOUT_MS, 'o lease cobre o aborto')
+  assert(CHAT_LEASE_HOLD_MS > CHAT_MODEL_TIMEOUT_MS, 'o lease cobre o aborto de 60s')
+  assert(CHAT_LEASE_HOLD_MS > CHAT_NARRATIVO_TIMEOUT_MS, 'o lease cobre o aborto narrativo de 120s')
   const qwen = proveProviderSpend({
     pricing: { prompt: '0.00000003', completion: '0.00000013', input_cache_write: '0.000000038', overrides: [{ min_prompt_tokens: 32000, prompt: '0.0000001' }] },
     tokenizer: 'Qwen',

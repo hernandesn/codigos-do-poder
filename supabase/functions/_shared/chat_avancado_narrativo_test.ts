@@ -9,6 +9,9 @@ import {
   CHAT_CONTEXT_BUDGET,
   CHAT_CREDITS,
   CHAT_DAILY_BUDGET_USD,
+  CHAT_LEASE_HOLD_MS,
+  CHAT_MODEL_TIMEOUT_MS,
+  CHAT_NARRATIVO_TIMEOUT_MS,
   chatSpendCeilingUsd,
   estimarOrcamentoAvancadoNarrativo,
   estimarOrcamentoRoteiro,
@@ -17,8 +20,13 @@ import {
   MODEL_SLUGS,
   modelRequestBody,
   OpenRouterError,
+  modoDoPedidoParaPrazo,
+  prazoAbortoChatMs,
   prepareChat,
+  ROTEIRO_TIMEOUT_INVESTIGADOR_MS,
+  ROTEIRO_TIMEOUT_MS,
   roteiroHabilitado,
+  roteiroTimeoutDaEtapa,
   streamPrepared,
   type ChatContextPayload,
   type ChatDb,
@@ -27,7 +35,9 @@ import {
   type KeyAssessment,
 } from './chat_core.ts'
 import { mensagemRecusaDadosPessoais } from './filtro_juridico.ts'
-import { finalPlainParts } from './chat_final.ts'
+import { collectChatFinal, finalPlainParts } from './chat_final.ts'
+import { handleChatRequest, memoryDbForTests, resetMemoryForTests } from '../chat/handler.ts'
+import { fixtureEnv, fixtureRequest } from './sec_http_fixture.ts'
 import { AVANCADO_NARRATIVO_MAX_TOKENS_INVESTIGACAO, AVANCADO_NARRATIVO_MAX_TOKENS_VOZ } from './narrative_prompts.ts'
 import { parseOpenRouterBlock } from './openrouter_stream.ts'
 import { createMemoryDb } from './memory_db.ts'
@@ -1317,4 +1327,214 @@ Deno.test('roteiro continua nas cinco etapas com o narrativo do chat ligado', as
     assert(final.roteiro !== undefined, 'final do roteiro')
     eq(corrida.commit, 1, 'entregou o roteiro')
   }))
+})
+
+Deno.test('prazo narrativo é 120s com folga sob 150s; o básico fica em 60s; a soma do roteiro cabe', () => {
+  eq(CHAT_NARRATIVO_TIMEOUT_MS, 120_000, 'narrativo')
+  eq(CHAT_MODEL_TIMEOUT_MS, 60_000, 'básico')
+  eq(prazoAbortoChatMs('avancado_narrativo'), CHAT_NARRATIVO_TIMEOUT_MS, 'avançado narrativo')
+  eq(prazoAbortoChatMs('roteiro'), CHAT_NARRATIVO_TIMEOUT_MS, 'roteiro')
+  eq(prazoAbortoChatMs(undefined), CHAT_MODEL_TIMEOUT_MS, 'sem modo')
+  eq(prazoAbortoChatMs(null), CHAT_MODEL_TIMEOUT_MS, 'nulo')
+  assert(150_000 - CHAT_NARRATIVO_TIMEOUT_MS >= 30_000, 'folga de 30s sob o wall clock free')
+  assert(CHAT_LEASE_HOLD_MS >= CHAT_NARRATIVO_TIMEOUT_MS + 120_000, 'lease cobre o prazo novo e a folga')
+  eq(ROTEIRO_TIMEOUT_MS, 20_000, 'etapas curtas')
+  eq(ROTEIRO_TIMEOUT_INVESTIGADOR_MS, 30_000, 'investigador')
+  eq(roteiroTimeoutDaEtapa('investigador'), 30_000, 'etapa investigador')
+  eq(roteiroTimeoutDaEtapa('voz'), 20_000, 'voz')
+  eq(roteiroTimeoutDaEtapa('hipoteses'), 20_000, 'hipóteses')
+  eq(roteiroTimeoutDaEtapa('diretor'), 20_000, 'diretor')
+  eq(roteiroTimeoutDaEtapa('correcao'), 20_000, 'correção')
+  const soma = ROTEIRO_TIMEOUT_INVESTIGADOR_MS + ROTEIRO_TIMEOUT_MS * 4
+  assert(soma < CHAT_NARRATIVO_TIMEOUT_MS, `soma ${soma} passa do prazo global`)
+  // 12 s / 2400 tokens ≈ 5 ms/token. 1500 tokens ≈ 7,5 s, abaixo dos 20 s. 3000 ≈ 15 s, abaixo dos 30 s.
+  assert(20_000 > Math.ceil(12_000 * 1500 / 2400), '20s cobre etapa de 1500 tokens')
+  assert(30_000 > Math.ceil(12_000 * 3000 / 2400), '30s cobre investigador de 3000 tokens')
+})
+
+function erroAbortado(): Error {
+  const err = new Error('The operation was aborted')
+  err.name = 'AbortError'
+  return err
+}
+
+/** Relógio fake: a chamada dura `duracaoMs`. O AbortSignal dispara no prazo do modo, sem esperar parede. */
+async function simularDuracao(modo: 'basico' | 'avancado_narrativo', duracaoMs: number) {
+  const prazo = prazoAbortoChatMs(modo === 'basico' ? undefined : modo)
+  const ctrl = new AbortController()
+  let relogio = 0
+  const eventos: ChatSseEvent[] = []
+  let commit = 0
+  const prepared = await preparar(modo === 'basico' ? 'basico' : 'avancado', PERGUNTA, modo === 'basico' ? 0 : 40)
+  assert(prepared.ok, 'prepare')
+  if (!prepared.ok) throw new Error('prepare')
+  if (modo === 'avancado_narrativo') eq(prepared.modoContexto, 'avancado_narrativo', 'modo')
+  else assert(prepared.modoContexto === undefined, 'básico sem modo narrativo')
+  const status = await streamPrepared({
+    prepared,
+    db: createMemoryDb({ clock: () => new Date('2026-12-14T12:00:00-03:00') }) as unknown as ChatDb,
+    signal: ctrl.signal,
+    emit: (evento) => { eventos.push(evento) },
+    repetirCurto: false,
+    openrouter: {
+      async *stream(input: { body: Record<string, unknown>; signal: AbortSignal }) {
+        const messages = input.body.messages as Array<{ content: string }>
+        const etapa = (messages[0]?.content ?? '').split('\n')[0]
+        // O pedido inteiro "gasta" duracaoMs na voz (id 186) ou na única chamada do básico.
+        const passo = modo === 'basico' || etapa === 'ETAPA: voz' ? duracaoMs : 0
+        relogio += passo
+        if (relogio >= prazo) {
+          ctrl.abort('timeout')
+          throw erroAbortado()
+        }
+        if (input.signal.aborted) throw erroAbortado()
+        if (modo === 'avancado_narrativo') {
+          yield {
+            delta: respostaDaEtapa(messages[0].content, messages[1].content, (rel) => falaAprovada(rel)),
+            usage: { cost: 0.001, prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 },
+          }
+          return
+        }
+        yield {
+          delta: JSON.stringify({
+            blocos: [{ tipo: 'documentado', texto: 'O cargo consta em 2024.', entidades: ['andre_esteves'], relacoes: ['BR26_B01'], fontes: ['BP10'] }],
+            sem_base: false,
+          }),
+          usage: { cost: 0.001, prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 },
+        }
+      },
+    },
+  })
+  return { status, eventos, commit, abortou: ctrl.signal.aborted, prazo, relogio }
+}
+
+Deno.test('pedido narrativo de 70s simulados entrega e o de 120s aborta; o básico aborta em 60s', async () => {
+  await semKillSwitch(async () => {
+    const narrativo70 = await simularDuracao('avancado_narrativo', 70_000)
+    eq(narrativo70.prazo, 120_000, 'prazo do narrativo')
+    assert(!narrativo70.abortou, '70s ainda não corta')
+    assert(narrativo70.eventos.some((evento) => evento.event === 'final'), 'entregou sob o prazo novo')
+    assert(!narrativo70.eventos.some((evento) => evento.event === 'error'), JSON.stringify(narrativo70.eventos.map((evento) => evento.event)))
+
+    const narrativo120 = await simularDuracao('avancado_narrativo', 120_000)
+    assert(narrativo120.abortou, '120s corta')
+    assert(!narrativo120.eventos.some((evento) => evento.event === 'final' || evento.event === 'delta'), 'não entrega')
+    const erro120 = narrativo120.eventos.find((evento) => evento.event === 'error')
+    assert(erro120?.event === 'error' && erro120.data.code === 'abortado', JSON.stringify(erro120))
+
+    const basico70 = await simularDuracao('basico', 70_000)
+    eq(basico70.prazo, 60_000, 'básico segue em 60s')
+    assert(basico70.abortou, '70s passa dos 60s do básico')
+    assert(!basico70.eventos.some((evento) => evento.event === 'final'), 'básico não entrega depois do prazo')
+
+    const basico50 = await simularDuracao('basico', 50_000)
+    assert(!basico50.abortou, '50s ainda cabe nos 60s')
+  })
+})
+
+Deno.test('handler e o Telegram criam o sinal do modo', async () => {
+  const vistos: number[] = []
+  const original = AbortSignal.timeout
+  const fetchAntes = globalThis.fetch
+  const envAntes = {
+    CHAT_DB: Deno.env.get('CHAT_DB'),
+    CHAT_DAILY_BUDGET_USD: Deno.env.get('CHAT_DAILY_BUDGET_USD'),
+    JWT_SECRET: Deno.env.get('JWT_SECRET'),
+    SUPABASE_URL: Deno.env.get('SUPABASE_URL'),
+    OPENROUTER_API_KEY: Deno.env.get('OPENROUTER_API_KEY'),
+    CHAT_AVANCADO_NARRATIVO: Deno.env.get('CHAT_AVANCADO_NARRATIVO'),
+    CHAT_ROTEIRO_HABILITADO: Deno.env.get('CHAT_ROTEIRO_HABILITADO'),
+  }
+  const restaurarEnv = (nome: keyof typeof envAntes) => {
+    const valor = envAntes[nome]
+    if (valor === undefined) Deno.env.delete(nome)
+    else Deno.env.set(nome, valor)
+  }
+  try {
+    Object.defineProperty(AbortSignal, 'timeout', {
+      configurable: true,
+      writable: true,
+      value: (ms: number) => {
+        vistos.push(ms)
+        return new AbortController().signal
+      },
+    })
+    globalThis.fetch = async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/key')) {
+        return Response.json({
+          data: { limit: 10, limit_reset: 'daily', limit_remaining: 8, include_byok_in_limit: false },
+        })
+      }
+      return new Response('data: {"choices":[{"delta":{"content":"{}"}}]}\n\ndata: [DONE]\n\n', {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      })
+    }
+    fixtureEnv()
+    Deno.env.set('OPENROUTER_API_KEY', 'fixture-only')
+    Deno.env.delete('CHAT_AVANCADO_NARRATIVO')
+    Deno.env.delete('CHAT_ROTEIRO_HABILITADO')
+    resetMemoryForTests()
+    const db = memoryDbForTests()
+    assert(db, 'banco de teste')
+    if (!db) return
+    db.setPaid(USER, 40)
+
+    const pedir = async (body: Record<string, unknown>) => {
+      vistos.length = 0
+      const response = await handleChatRequest(await fixtureRequest(JSON.stringify(body)))
+      await response.text()
+      return vistos.slice()
+    }
+    const basico = await pedir({ mensagem: 'Qual a ligação de Mauá?', contexto: { entidades: ['maua'] }, modelo: 'basico' })
+    eq(basico[0], CHAT_MODEL_TIMEOUT_MS, `básico ${basico.join(',')}`)
+    const narrativo = await pedir({ mensagem: 'Qual a ligação de Mauá?', contexto: { entidades: ['maua'] }, modelo: 'avancado' })
+    eq(narrativo[0], CHAT_NARRATIVO_TIMEOUT_MS, `narrativo ${narrativo.join(',')}`)
+
+    Deno.env.set('CHAT_AVANCADO_NARRATIVO', '0')
+    const legado = await pedir({ mensagem: 'Qual a ligação de Mauá?', contexto: { entidades: ['maua'] }, modelo: 'avancado' })
+    eq(legado[0], CHAT_MODEL_TIMEOUT_MS, `legado ${legado.join(',')}`)
+    Deno.env.delete('CHAT_AVANCADO_NARRATIVO')
+
+    const pauta = await pedir({ mensagem: 'me dá uma pauta sobre Mauá', contexto: { entidades: ['maua'] }, modelo: 'avancado' })
+    eq(pauta[0], CHAT_MODEL_TIMEOUT_MS, `pauta ${pauta.join(',')}`)
+
+    Deno.env.set('CHAT_ROTEIRO_HABILITADO', '1')
+    const roteiro = await pedir({ mensagem: '/roteiro Qual a ligação de Mauá?', contexto: { entidades: ['maua'] }, modelo: 'avancado' })
+    eq(roteiro[0], CHAT_NARRATIVO_TIMEOUT_MS, `roteiro ${roteiro.join(',')}`)
+
+    eq(modoDoPedidoParaPrazo({ mensagem: 'Qual a ligação de Mauá?', modelo: 'basico' }), undefined, 'telegram básico')
+    eq(modoDoPedidoParaPrazo({ mensagem: 'Qual a ligação de Mauá?', modelo: 'avancado' }), 'avancado_narrativo', 'corpo narrativo')
+    eq(prazoAbortoChatMs(modoDoPedidoParaPrazo({ mensagem: 'x', modelo: 'basico' })), CHAT_MODEL_TIMEOUT_MS, 'telegram 60s')
+
+    const telegram = createMemoryDb({ clock: () => new Date('2026-12-14T12:00:00-03:00') })
+    telegram.chatContext = async () => contextoPequeno()
+    telegram.setPaid(USER, 40)
+    vistos.length = 0
+    await collectChatFinal({
+      userId: USER,
+      body: { mensagem: PERGUNTA, modelo: 'basico', contexto: { entidades: ['andre_esteves'] } },
+      db: telegram,
+      budgetUsd: 3,
+      loadInferenceKey: async () => chave(),
+      openrouter: { async *stream() { yield { delta: '{}', usage: { cost: 0.001, prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } } } },
+    })
+    eq(vistos[0], CHAT_MODEL_TIMEOUT_MS, `collectChatFinal básico ${vistos.join(',')}`)
+    vistos.length = 0
+    await collectChatFinal({
+      userId: USER,
+      body: { mensagem: PERGUNTA, modelo: 'avancado', contexto: { entidades: ['andre_esteves'] } },
+      db: telegram,
+      budgetUsd: 3,
+      loadInferenceKey: async () => chave(),
+      openrouter: { async *stream() { yield { delta: '{}', usage: { cost: 0.001, prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } } } },
+    })
+    eq(vistos[0], CHAT_NARRATIVO_TIMEOUT_MS, `collectChatFinal narrativo ${vistos.join(',')}`)
+  } finally {
+    Object.defineProperty(AbortSignal, 'timeout', { configurable: true, writable: true, value: original })
+    globalThis.fetch = fetchAntes
+    resetMemoryForTests()
+    for (const nome of Object.keys(envAntes) as Array<keyof typeof envAntes>) restaurarEnv(nome)
+  }
 })

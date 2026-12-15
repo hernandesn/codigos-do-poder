@@ -29,10 +29,43 @@ export const CHAT_RATE_LIMIT_PER_DAY = 200
 export const CHAT_MESSAGE_MAX = 2000
 export const CHAT_ENTITY_MAX = 6
 export const CHAT_MODEL_TIMEOUT_MS = 60_000
+/**
+ * Avançado narrativo e /roteiro. 120 s deixam 30 s de folga sob o wall clock
+ * de 150 s do plano free e sob o request idle timeout da plataforma (jan/2026).
+ * Básico, avançado legado e Telegram básico continuam em CHAT_MODEL_TIMEOUT_MS.
+ */
+export const CHAT_NARRATIVO_TIMEOUT_MS = 120_000
 /** Segunda tentativa de qualidade só se o stream ainda não passou deste prazo. */
 export const CHAT_RETRY_DEADLINE_MS = 25_000
-/** Segura a chamada deste usuário além do aborto de 60s. Um prazo menor liberaria outra chamada dele com a primeira ainda no provedor. */
-export const CHAT_LEASE_HOLD_MS = CHAT_MODEL_TIMEOUT_MS + 120_000
+/**
+ * Segura a vaga além do maior aborto (narrativo, 120 s). Um prazo menor
+ * liberaria outra chamada deste usuário com a primeira ainda no provedor.
+ * Não é o wall clock da função: esse continua no AbortSignal, abaixo de 150 s.
+ */
+export const CHAT_LEASE_HOLD_MS = CHAT_NARRATIVO_TIMEOUT_MS + 120_000
+
+/** Prazo do AbortSignal do pedido. Só narrativo e /roteiro saem dos 60 s. */
+export function prazoAbortoChatMs(modo?: 'roteiro' | 'avancado_narrativo' | null): number {
+  if (modo === 'roteiro' || modo === 'avancado_narrativo') return CHAT_NARRATIVO_TIMEOUT_MS
+  return CHAT_MODEL_TIMEOUT_MS
+}
+
+/**
+ * Modo para o sinal quando o corpo basta (Telegram, antes do prepare).
+ * Roteiro com a flag, ou avançado com o motor ligado e sem pauta.
+ * Básico, avançado legado, pauta e Telegram básico ficam indefinidos (60 s).
+ */
+export function modoDoPedidoParaPrazo(body: unknown): 'roteiro' | 'avancado_narrativo' | undefined {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return undefined
+  const row = body as Record<string, unknown>
+  const mensagem = typeof row.mensagem === 'string' ? row.mensagem.trim() : ''
+  const modeloBruto = typeof row.modelo === 'string' ? row.modelo : ''
+  if (roteiroHabilitado() && (modeloBruto === 'roteiro' || /^\/roteiro\b/i.test(mensagem))) return 'roteiro'
+  if (modeloBruto === 'avancado' && avancadoNarrativoLigado() && mensagem && !isPautaRequest(mensagem)) {
+    return 'avancado_narrativo'
+  }
+  return undefined
+}
 /** Vagas simultâneas no chat pago. Cada usuário ocupa no máximo uma. O teto diário de US$ 3 não muda. */
 export const CHAT_LEASE_SLOTS = 4
 /** Modos de orçamento. `roteiro` só entra no pedido com CHAT_ROTEIRO_HABILITADO (padrão desligado) e não é SKU de crédito. */
@@ -124,8 +157,18 @@ export function chatSpendCeilingUsd(modelo: Modelo, body: Record<string, unknown
  * chamada só e não entregou. A reserva e o max_tokens cabem neste valor.
  */
 export const ROTEIRO_TETO_USD = 0.137
-/** Menor que CHAT_MODEL_TIMEOUT_MS (60 s). Estouro troca para o modelo básico já mapeado. */
+/**
+ * Por chamada do roteiro, fora o investigador. O GLM mediu ~12 s para 2.400 tokens
+ * de saída (~7,5 s em 1.500). 20 s cobre essa etapa. Cinco chamadas a 30 s somariam
+ * 150 s e passariam do prazo global de 120 s (e do wall clock de 150 s, sem folga).
+ */
 export const ROTEIRO_TIMEOUT_MS = 20_000
+/**
+ * Investigador: a etapa que o plano corta primeiro. 30 s cabe no medido (~15 s se a
+ * saída for o dobro das outras) e a soma com as outras quatro a 20 s fica em 110 s,
+ * abaixo de CHAT_NARRATIVO_TIMEOUT_MS.
+ */
+export const ROTEIRO_TIMEOUT_INVESTIGADOR_MS = 30_000
 /** Piso de saída por etapa. Abaixo disso o JSON do roteiro nasce truncado e a fala não sai. */
 const ROTEIRO_MAX_TOKENS_PISO = 1500
 
@@ -136,6 +179,14 @@ export function roteiroTimeoutMs(): number {
   const n = Number(bruto)
   if (!Number.isFinite(n) || n < 1) return ROTEIRO_TIMEOUT_MS
   return Math.floor(n)
+}
+
+/** Investigador usa 30 s. Se o teste encurtou o prazo, todas as etapas obedecem o mesmo valor. */
+export function roteiroTimeoutDaEtapa(etapa: string): number {
+  const base = roteiroTimeoutMs()
+  if (etapa !== 'investigador') return base
+  if (base !== ROTEIRO_TIMEOUT_MS) return base
+  return ROTEIRO_TIMEOUT_INVESTIGADOR_MS
 }
 
 function bytesUtf8(texto: string): number {
@@ -7960,7 +8011,7 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
             reasoning: CHAT_REASONING[modelo],
           }
           if (provedor) body.provider = provedor
-          const prazo = prazoRoteiro(input.signal, roteiroTimeoutMs())
+          const prazo = prazoRoteiro(input.signal, roteiroTimeoutDaEtapa(ultimaEtapa))
           chamadasIniciadas += 1
           let texto = ''
           let local: OpenRouterUsage | undefined
