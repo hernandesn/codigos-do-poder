@@ -50,8 +50,13 @@ import {
 import { createMemoryDb, type MemoryChatDb } from './memory_db.ts'
 import { createFetchOpenRouter, parseOpenRouterBlock } from './openrouter_stream.ts'
 
-// Avançado narrativo é o padrão. Esta suíte cobre o caminho antigo.
-Deno.env.set('CHAT_AVANCADO_NARRATIVO', '0')
+
+
+import { comLegado } from './chat_env_fixture.ts'
+
+function testLegado(name: string, fn: () => void | Promise<void>): void {
+  Deno.test(name, () => comLegado(fn))
+}
 
 const USER = '11111111-1111-4111-8111-111111111111'
 const OTHER = '22222222-2222-4222-8222-222222222222'
@@ -178,7 +183,7 @@ function finalOf(result: { events: ChatSseEvent[] }): ChatFinal {
   return finals[0].data as ChatFinal
 }
 
-Deno.test('slugs e teto', () => {
+testLegado('slugs e teto', () => {
   eq(MODEL_SLUGS.basico, 'deepseek/deepseek-v4.1-flash-1017', 'slug basico')
   eq(MODEL_SLUGS.avancado, 'z-ai/glm-5.3', 'slug avancado')
   eq(CHAT_DAILY_BUDGET_USD, 3, 'teto default')
@@ -233,7 +238,7 @@ Deno.test('slugs e teto', () => {
   eq(saoPauloDay(new Date('2026-11-05T03:00:00Z')), '2026-11-05', '03:00 UTC é meia-noite em SP')
 })
 
-Deno.test('CORS e redação', () => {
+testLegado('CORS e redação', () => {
   assert(isAllowedOrigin('https://aion.hernandesnogueira.com.br'), 'origem de produção')
   assert(isAllowedOrigin('http://localhost:5173'), 'localhost')
   assert(isAllowedOrigin('http://127.0.0.1:8787'), '127.0.0.1')
@@ -248,7 +253,7 @@ Deno.test('CORS e redação', () => {
   assert(!redacted.includes('abc.def'), 'bearer mascarado')
 })
 
-Deno.test('T1 ok com chave limitada', async () => {
+testLegado('T1 ok com chave limitada', async () => {
   const store = db()
   const model = scripted([
     { delta: answerJson() },
@@ -272,7 +277,7 @@ Deno.test('T1 ok com chave limitada', async () => {
   eq(again.calls.length, 1, 'segunda chamada após a liberação')
 })
 
-Deno.test('T2 sem_base', async () => {
+testLegado('T2 sem_base', async () => {
   const store = db()
   const model = scripted([])
   const result = await chat({ database: store, openrouter: model.client })
@@ -283,7 +288,7 @@ Deno.test('T2 sem_base', async () => {
   eq(store.snapshot(USER, CLOCK()).reserveCalls, 0, 'não reserva')
 })
 
-Deno.test('A2 prepareChat tenta a consulta limpa uma vez após contexto vazio', async () => {
+testLegado('A2 prepareChat tenta a consulta limpa uma vez após contexto vazio', async () => {
   const examples = [
     ['Quem é o Barão de Mauá?', 'quem e o barao de maua?', 'barao maua'],
     ['Fale sobre o Mauá?', 'fale sobre o maua?', 'maua'],
@@ -320,7 +325,7 @@ Deno.test('A2 prepareChat tenta a consulta limpa uma vez após contexto vazio', 
   }
 })
 
-Deno.test('A2 ruído continua fora_da_base após uma única tentativa extra', async () => {
+testLegado('A2 ruído continua fora_da_base após uma única tentativa extra', async () => {
   const examples = [
     ['Qual a previsão do tempo amanhã?', 'qual a previsao do tempo amanha?', 'previsao tempo amanha'],
     ['O que é o?', 'o que e o?', ''],
@@ -346,7 +351,7 @@ Deno.test('A2 ruído continua fora_da_base após uma única tentativa extra', as
   }
 })
 
-Deno.test('A2 com seleção ainda busca o texto e não limpa pergunta curta', async () => {
+testLegado('A2 com seleção ainda busca o texto e não limpa pergunta curta', async () => {
   const vazio = async (): Promise<ChatContextPayload> => ({ raizes: [], entidades: [], relacoes: [], fontes: [] })
   for (const [mensagem, primeira] of [['Mauá', 'maua'], ['Quem é Mauá?', 'quem e maua?']] as const) {
     const store = db()
@@ -387,7 +392,7 @@ Deno.test('A2 com seleção ainda busca o texto e não limpa pergunta curta', as
   eq(store.releaseCalls, 1, 'devolve crédito')
 })
 
-Deno.test('A2 não repete consulta quando a primeira já tem contexto', async () => {
+testLegado('A2 não repete consulta quando a primeira já tem contexto', async () => {
   for (const entityIds of [[], ['maua']]) {
     const store = db()
     const lookup = store.chatContext.bind(store)
@@ -408,7 +413,7 @@ Deno.test('A2 não repete consulta quando a primeira já tem contexto', async ()
   }
 })
 
-Deno.test('A2 falha da consulta acontece antes da reserva de crédito', async () => {
+testLegado('A2 falha da consulta acontece antes da reserva de crédito', async () => {
   for (const failAt of [1, 2]) {
     const store = db()
     const lookup = store.chatContext.bind(store)
@@ -433,7 +438,7 @@ Deno.test('A2 falha da consulta acontece antes da reserva de crédito', async ()
   }
 })
 
-Deno.test('T3 ids_invalidos', async () => {
+testLegado('T3 ids_invalidos', async () => {
   const store = db()
   const model = scripted([])
   const result = await chat({ database: store, openrouter: model.client })
@@ -444,7 +449,7 @@ Deno.test('T3 ids_invalidos', async () => {
   eq(store.snapshot(USER, CLOCK()).reserveCalls, 0, 'não reserva')
 })
 
-Deno.test('T4 sem_creditos', async () => {
+testLegado('T4 sem_creditos', async () => {
   const store = db()
   const model = scripted([])
   const result = await chat({ database: store, openrouter: model.client })
@@ -455,7 +460,7 @@ Deno.test('T4 sem_creditos', async () => {
   eq(store.snapshot(USER, CLOCK()).reserveCalls, 0, 'não reserva')
 })
 
-Deno.test('T5 cota', async () => {
+testLegado('T5 cota', async () => {
   const store = db()
   const model = scripted([])
   const result = await chat({ database: store, openrouter: model.client })
@@ -466,7 +471,7 @@ Deno.test('T5 cota', async () => {
   eq(store.snapshot(USER, CLOCK()).reserveCalls, 0, 'não reserva')
 })
 
-Deno.test('T6 orcamento_esgotado', async () => {
+testLegado('T6 orcamento_esgotado', async () => {
   const store = db()
   store.addSpend(3, CLOCK())
   const model = scripted([])
@@ -486,7 +491,7 @@ Deno.test('T6 orcamento_esgotado', async () => {
   eq(nearModel.calls.length, 0, 'bloqueio antes do modelo')
 })
 
-Deno.test('T7 rate_limit', async () => {
+testLegado('T7 rate_limit', async () => {
   const store = db()
   store.seedRate(USER, 10, CLOCK())
   const model = scripted([])
@@ -507,7 +512,7 @@ Deno.test('T7 rate_limit', async () => {
   eq(dayModel.calls.length, 0, 'sem modelo no teto diário')
 })
 
-Deno.test('T8 abort', async () => {
+testLegado('T8 abort', async () => {
   const store = db()
   const model = scripted([])
   const result = await chat({ database: store, openrouter: model.client })
@@ -518,7 +523,7 @@ Deno.test('T8 abort', async () => {
   eq(store.snapshot(USER, CLOCK()).reserveCalls, 0, 'não reserva')
 })
 
-Deno.test('T9 erro_modelo', async () => {
+testLegado('T9 erro_modelo', async () => {
   const store = db()
   const model = scripted([])
   const result = await chat({ database: store, openrouter: model.client })
@@ -556,7 +561,7 @@ function upstreamSse(...chunks: unknown[]): Response {
   return new Response(chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join(''))
 }
 
-Deno.test('SPEC2 429 seguido de sucesso repete o pedido com um débito e um log', async () => {
+testLegado('SPEC2 429 seguido de sucesso repete o pedido com um débito e um log', async () => {
   const store = db()
   let budgetReservations = 0
   const reserveBudget = store.reserveBudget.bind(store)
@@ -589,7 +594,7 @@ Deno.test('SPEC2 429 seguido de sucesso repete o pedido com um débito e um log'
   })
 })
 
-Deno.test('SPEC2 dois 429 devolvem modelo_ocupado e liberam créditos e orçamento', async () => {
+testLegado('SPEC2 dois 429 devolvem modelo_ocupado e liberam créditos e orçamento', async () => {
   eq(CHAT_ERROR_STATUS.modelo_ocupado, 503, 'status do novo código')
   for (const modelo of ['basico', 'avancado']) {
     const store = db()
@@ -624,7 +629,7 @@ Deno.test('SPEC2 dois 429 devolvem modelo_ocupado e liberam créditos e orçamen
   }
 })
 
-Deno.test('SPEC2 429 no stream após delta não repete e preserva a liquidação existente', async () => {
+testLegado('SPEC2 429 no stream após delta não repete e preserva a liquidação existente', async () => {
   const store = db()
   await withOpenRouterResponses([
     upstreamSse(
@@ -650,7 +655,7 @@ Deno.test('SPEC2 429 no stream após delta não repete e preserva a liquidação
   })
 })
 
-Deno.test('SPEC2 aborto durante backoff cancela a espera e libera as reservas', async () => {
+testLegado('SPEC2 aborto durante backoff cancela a espera e libera as reservas', async () => {
   const store = db()
   const controller = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -679,7 +684,7 @@ Deno.test('SPEC2 aborto durante backoff cancela a espera e libera as reservas', 
   }
 })
 
-Deno.test('SPEC2 timeout durante backoff mantém o prazo único e não vira aborto do usuário', async () => {
+testLegado('SPEC2 timeout durante backoff mantém o prazo único e não vira aborto do usuário', async () => {
   const store = db()
   const controller = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -701,7 +706,7 @@ Deno.test('SPEC2 timeout durante backoff mantém o prazo único e não vira abor
   }
 })
 
-Deno.test('SPEC2 402, 403 e outros erros nunca são repetidos', async () => {
+testLegado('SPEC2 402, 403 e outros erros nunca são repetidos', async () => {
   for (const [status, error, expected] of [
     [402, {}, 'limite_chave'],
     [403, { metadata: { limit_source: 'openrouter_guardrail_budget' } }, 'limite_chave'],
@@ -725,7 +730,7 @@ Deno.test('SPEC2 402, 403 e outros erros nunca são repetidos', async () => {
   }
 })
 
-Deno.test('validação e parser', async () => {
+testLegado('validação e parser', async () => {
   const store = db()
   const model = scripted([])
   const long = await chat({
@@ -766,7 +771,7 @@ function b64urlBytes(bytes: Uint8Array): string {
   return btoa(bin).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '')
 }
 
-Deno.test('JWT só do header', async () => {
+testLegado('JWT só do header', async () => {
   const secret = 'fixture-hmac-ux3c'
   const issuer = 'https://fixture.supabase.co/auth/v1'
   const check = { jwtSecret: secret, issuer, audience: 'authenticated' }
@@ -836,7 +841,7 @@ function failLog(store: MemoryChatDb): MemoryChatDb {
   return store
 }
 
-Deno.test('R1 dois pedidos na mesma conversa', async () => {
+testLegado('R1 dois pedidos na mesma conversa', async () => {
   const store = db()
   const model = scripted([])
   const result = await chat({ database: store, openrouter: model.client })
@@ -847,7 +852,7 @@ Deno.test('R1 dois pedidos na mesma conversa', async () => {
   eq(store.snapshot(USER, CLOCK()).reserveCalls, 0, 'não reserva')
 })
 
-Deno.test('R2 uma chamada paga por vez', async () => {
+testLegado('R2 uma chamada paga por vez', async () => {
   const store = db()
   let release: (() => void) | undefined
   const gate = new Promise<void>((resolve) => {
@@ -880,7 +885,7 @@ Deno.test('R2 uma chamada paga por vez', async () => {
   eq(after.httpStatus, 200, 'depois da liberação outra chamada passa')
 })
 
-Deno.test('R3 log e commit não deixam stream sem terminal', async () => {
+testLegado('R3 log e commit não deixam stream sem terminal', async () => {
   const store = db()
   const model = scripted([])
   const result = await chat({ database: store, openrouter: model.client })
@@ -891,7 +896,7 @@ Deno.test('R3 log e commit não deixam stream sem terminal', async () => {
   eq(store.snapshot(USER, CLOCK()).reserveCalls, 0, 'não reserva')
 })
 
-Deno.test('A1 erro depois de gerar liquida o orçamento e devolve o crédito', async () => {
+testLegado('A1 erro depois de gerar liquida o orçamento e devolve o crédito', async () => {
   const store = db()
   const model = scripted([])
   const result = await chat({ database: store, openrouter: model.client })
@@ -902,7 +907,7 @@ Deno.test('A1 erro depois de gerar liquida o orçamento e devolve o crédito', a
   eq(store.snapshot(USER, CLOCK()).reserveCalls, 0, 'não reserva')
 })
 
-Deno.test('A4 release de crédito e de orçamento não se bloqueiam', async () => {
+testLegado('A4 release de crédito e de orçamento não se bloqueiam', async () => {
   const store = db()
   const model = scripted([])
   const result = await chat({ database: store, openrouter: model.client })
@@ -914,7 +919,7 @@ Deno.test('A4 release de crédito e de orçamento não se bloqueiam', async () =
 })
 
 
-Deno.test('custo acima da reserva é gravado inteiro', async () => {
+testLegado('custo acima da reserva é gravado inteiro', async () => {
   const store = db()
   const day = saoPauloDay(CLOCK())
   const held = await store.reserveBudget('pedido-estouro', 0.0005, 3, CLOCK())
@@ -924,7 +929,7 @@ Deno.test('custo acima da reserva é gravado inteiro', async () => {
   eq(store.budgetOf(day).reservado, 0, 'reserva baixada')
 })
 
-Deno.test('duas reservas grandes não passam juntas de 3', async () => {
+testLegado('duas reservas grandes não passam juntas de 3', async () => {
   const store = db()
   const [a, b] = await Promise.all([
     store.reserveBudget('a', 2, 100, CLOCK()),
@@ -933,7 +938,7 @@ Deno.test('duas reservas grandes não passam juntas de 3', async () => {
   eq([a, b].filter((item) => item.ok).length, 1, 'só uma autorização')
 })
 
-Deno.test('chave nativa inválida não chama o provedor', async () => {
+testLegado('chave nativa inválida não chama o provedor', async () => {
   const cases: unknown[] = [
     null,
     { data: { limit: null, limit_reset: 'daily', limit_remaining: 3, include_byok_in_limit: false } },
@@ -967,7 +972,7 @@ Deno.test('chave nativa inválida não chama o provedor', async () => {
   eq((blocked.events[0].data as { code: string }).code, 'limite_chave', 'chave esgotada para esta reserva')
 })
 
-Deno.test('GUARD1: diária até US$ 10 e mensal até US$ 50', () => {
+testLegado('GUARD1: diária até US$ 10 e mensal até US$ 50', () => {
   const key = (limit: number | null, limit_reset: string | null) =>
     assessInferenceKey({ data: { limit, limit_reset, limit_remaining: 1, include_byok_in_limit: false } })
   const reason = (k: KeyAssessment) => (k.ok ? 'ok' : k.reason)
@@ -987,7 +992,7 @@ Deno.test('GUARD1: diária até US$ 10 e mensal até US$ 50', () => {
   eq(reason(effective(5, 'weekly')), 'janela', 'effective weekly falha')
 })
 
-Deno.test('lease não vence no meio do aborto', async () => {
+testLegado('lease não vence no meio do aborto', async () => {
   const store = db()
   const start = CLOCK()
   assert(await store.acquirePaidLease('pedido-1', CHAT_LEASE_HOLD_MS, start), 'pega')
@@ -997,7 +1002,7 @@ Deno.test('lease não vence no meio do aborto', async () => {
   assert(await store.acquirePaidLease('pedido-3', CHAT_LEASE_HOLD_MS, start), 'release devolve')
 })
 
-Deno.test('402 e 403 de limite não vazam a chave', async () => {
+testLegado('402 e 403 de limite não vazam a chave', async () => {
   const secret = 'sk-or-v1-fixture-secret'
   const mock = Deno.serve({ port: 0, hostname: '127.0.0.1' }, async (req) => {
     const url = new URL(req.url)
@@ -1044,7 +1049,7 @@ Deno.test('402 e 403 de limite não vazam a chave', async () => {
   }
 })
 
-Deno.test('recorte grande é reduzido antes do envio', () => {
+testLegado('recorte grande é reduzido antes do envio', () => {
   const context = {
     raizes: [],
     entidades: [],
@@ -1056,7 +1061,7 @@ Deno.test('recorte grande é reduzido antes do envio', () => {
   assert(!bound.includes('你你你'), 'o miolo não segue')
 })
 
-Deno.test('recorte grande mantém raízes ao encolher listas', () => {
+testLegado('recorte grande mantém raízes ao encolher listas', () => {
   const context = {
     raizes: [{ id: 'walther_ms', nome: 'Walther', tipo: 'pessoa' }],
     entidades: Array.from({ length: 40 }, (_, i) => ({ id: `e${i}`, nome: `N${i}`, tipo: 'pessoa' })),
@@ -1075,7 +1080,7 @@ Deno.test('recorte grande mantém raízes ao encolher listas', () => {
   assert(!parsed.truncado, 'não cai no stub se ainda há recorte útil')
 })
 
-Deno.test('pedido ao modelo desliga reasoning para não esgotar max_tokens', () => {
+testLegado('pedido ao modelo desliga reasoning para não esgotar max_tokens', () => {
   const body = modelRequestBody('basico', 'sistema curto', 'pergunta')
   eq(body.model, MODEL_SLUGS.basico, 'slug básico')
   eq(body.max_tokens, CHAT_MAX_TOKENS.basico, 'teto de saída')
@@ -1084,7 +1089,7 @@ Deno.test('pedido ao modelo desliga reasoning para não esgotar max_tokens', () 
 })
 
 
-Deno.test('SPEC3 recorte real Rockefeller cabe sem stub e mantém raízes', async () => {
+testLegado('SPEC3 recorte real Rockefeller cabe sem stub e mantém raízes', async () => {
   const context: ChatContextPayload = JSON.parse(await Deno.readTextFile(
     new URL('../chat/fixtures/ctx_rockefeller_golpe64.json', import.meta.url),
   ))
@@ -1100,7 +1105,7 @@ Deno.test('SPEC3 recorte real Rockefeller cabe sem stub e mantém raízes', asyn
   eq(JSON.stringify(context), original, 'não modifica o contexto original')
 })
 
-Deno.test('SPEC3 preserva caminhos, intermediários, relações e fontes ao reduzir', async () => {
+testLegado('SPEC3 preserva caminhos, intermediários, relações e fontes ao reduzir', async () => {
   const context: ChatContextPayload = JSON.parse(await Deno.readTextFile(
     new URL('../chat/fixtures/ctx_rockefeller_golpe64.json', import.meta.url),
   ))
@@ -1137,7 +1142,7 @@ Deno.test('SPEC3 preserva caminhos, intermediários, relações e fontes ao redu
   eq(JSON.stringify(context), original, 'sem mutação')
 })
 
-Deno.test('SPEC3 casos e notas muito longos ainda preservam recorte com raízes', () => {
+testLegado('SPEC3 casos e notas muito longos ainda preservam recorte com raízes', () => {
   const context: ChatContextPayload = {
     raizes: [{ id: 'rockefeller', nome: 'Rockefeller' }],
     entidades: [{ id: 'rockefeller', nome: 'Rockefeller', nota: 'n'.repeat(50000) }],
@@ -1151,7 +1156,7 @@ Deno.test('SPEC3 casos e notas muito longos ainda preservam recorte com raízes'
   assert(parsed.casos.length < context.casos!.length, 'reduz ou remove casos muito longos')
 })
 
-Deno.test('SPEC3 prompt distingue temas documentados, ausência de ligação e caminho indireto', () => {
+testLegado('SPEC3 prompt distingue temas documentados, ausência de ligação e caminho indireto', () => {
   const context: ChatContextPayload = { raizes: [], entidades: [], relacoes: [], fontes: [] }
   for (const modelo of ['basico', 'avancado'] as const) {
     const prompt = buildSystemPrompt(modelo, context)
@@ -1204,7 +1209,7 @@ function assertReleaseFailureLog(args: unknown[], pedidoId: string, _modelo: Mod
   eq(Object.keys(row).sort().join(','), 'evento,kind,pedido_id', 'só campos permitidos')
 }
 
-Deno.test('SPEC4 fallback de dois temas gera três blocos com citações válidas', () => {
+testLegado('SPEC4 fallback de dois temas gera três blocos com citações válidas', () => {
   const context = semLigacaoContext()
   const original = JSON.stringify(context)
   const answer = fallbackSemLigacao(context)
@@ -1235,7 +1240,7 @@ Deno.test('SPEC4 fallback de dois temas gera três blocos com citações válida
   eq(JSON.stringify(context), original, 'função pura, sem mutar contexto')
 })
 
-Deno.test('SPEC4 fallback aceita ligação ausente, nota e três nomes sem HTML', () => {
+testLegado('SPEC4 fallback aceita ligação ausente, nota e três nomes sem HTML', () => {
   const context = semLigacaoContext()
   delete context.ligacoes_entre_raizes
   context.raizes[0].nome = '<b>Golpe de 1964</b> · evento'
@@ -1251,7 +1256,7 @@ Deno.test('SPEC4 fallback aceita ligação ausente, nota e três nomes sem HTML'
   assert(answer.blocos.every((b) => !/[<>]/.test(b.texto)), 'texto simples')
 })
 
-Deno.test('SPEC4 fallback retorna null sem dois temas aproveitáveis ou com ligação', () => {
+testLegado('SPEC4 fallback retorna null sem dois temas aproveitáveis ou com ligação', () => {
   for (const count of [0, 1]) {
     const context = semLigacaoContext()
     context.raizes = context.raizes.slice(0, count)
@@ -1284,7 +1289,7 @@ async function streamSemLigacao(context: ChatContextPayload, raw: string, opts: 
   return { store, model, result: { httpStatus, events: emitted } }
 }
 
-Deno.test('F1c(a): sem_base:true com documentado válido responde, cobra e loga sem_base_ignorado', async () => {
+testLegado('F1c(a): sem_base:true com documentado válido responde, cobra e loga sem_base_ignorado', async () => {
   const store = db()
   const info: string[] = []
   const orig = console.info
@@ -1319,7 +1324,7 @@ Deno.test('F1c(a): sem_base:true com documentado válido responde, cobra e loga 
   }
 })
 
-Deno.test('F1c(b): lacunas fecham o último bloco sem chave nova; em_aberto do modelo não entra; sem_base com blocos vazios segue fora_da_base', async () => {
+testLegado('F1c(b): lacunas fecham o último bloco sem chave nova; em_aberto do modelo não entra; sem_base com blocos vazios segue fora_da_base', async () => {
   const pergunta = 'O que o recorte ainda deixa em aberto?'
   for (const over of [{ em_aberto: pergunta }, {}, { em_aberto: null }] as const) {
     const model = scripted([{ delta: answerJson(over) }])
@@ -1340,7 +1345,7 @@ Deno.test('F1c(b): lacunas fecham o último bloco sem chave nova; em_aberto do m
   eq(st.snapshot(USER, CLOCK()).used, 0, 'sem débito')
 })
 
-Deno.test('F1d: nenhum id válido vira fora_da_base sem débito; 1 id cobra; sem_ligacao segue no fallback', async () => {
+testLegado('F1d: nenhum id válido vira fora_da_base sem débito; 1 id cobra; sem_ligacao segue no fallback', async () => {
   const recusa = [
     { tipo: 'documentado', texto: 'O recorte não aborda o sentido da vida.', entidades: [], relacoes: [], fontes: [] },
     { tipo: 'inferencia', texto: 'Não é possível inferir isso dos dados.', base: [], justificativa: 'Sem base no recorte.' },
@@ -1362,7 +1367,7 @@ Deno.test('F1d: nenhum id válido vira fora_da_base sem débito; 1 id cobra; sem
   eq(store.snapshot(USER, CLOCK()).used, 0, 'sem débito')
 })
 
-Deno.test('F1e: lacuna isolada não cobra; frase canônica não duplica nem entra com ligação afirmada', async () => {
+testLegado('F1e: lacuna isolada não cobra; frase canônica não duplica nem entra com ligação afirmada', async () => {
   const doc = (texto: string) => ({ tipo: 'documentado', texto, entidades: ['heitor_lyra'], relacoes: ['heitor_primeira'], fontes: ['H1'] })
   const canonica = 'O atlas não documenta ligação direta entre Golpe de 1964 e Heitor Lyra.'
   for (const texto of ['O atlas não documenta parentesco entre Heitor Lyra e o golpe.', 'O atlas nao documenta ligacao direta entre os dois.']) {
@@ -1392,7 +1397,7 @@ Deno.test('F1e: lacuna isolada não cobra; frase canônica não duplica nem entr
   eq(fraseLacunaFaltante([doc('Heitor Lyra foi embaixador junto à Santa Sé.')] as ChatBloco[], ctx, lacunas), null, 'relação citada liga o par: não acrescenta')
 })
 
-Deno.test('F1e(b): frase só em pergunta de ligação; caminho/inferência e GS-001 ficam sem ela', async () => {
+testLegado('F1e(b): frase só em pergunta de ligação; caminho/inferência e GS-001 ficam sem ela', async () => {
   const doc = { tipo: 'documentado', texto: 'Heitor Lyra foi embaixador.', entidades: ['heitor_lyra'], relacoes: ['heitor_primeira'], fontes: ['H1'] }
   const tem = (r: { events: ChatSseEvent[] }) => finalOf(r).blocos.some((b: ChatBloco) => b.texto.includes('não documenta ligação direta'))
   for (const q of ['Os Rockefeller participaram do golpe de 1964 no Brasil?', 'Por qual caminho indireto o Heitor Lyra chega ao golpe de 1964?',
@@ -1685,7 +1690,7 @@ Deno.test.ignore('CRED1 sem_ligacao com release recusado avisa sem devolver e n�
   }
 })
 
-Deno.test('CRED1 fora_da_base com release recusado segue erro sem cobrar', async () => {
+testLegado('CRED1 fora_da_base com release recusado segue erro sem cobrar', async () => {
   const calls: unknown[][] = []
   const originalError = console.error
   console.error = (...args: unknown[]) => { calls.push(args) }
@@ -1738,7 +1743,7 @@ Deno.test.ignore('SPEC4 streamPrepared com blocos vazios também usa fallback', 
   }
 })
 
-Deno.test('SPEC4 streamPrepared sem_base com uma raiz ou ligação continua fora_da_base', async () => {
+testLegado('SPEC4 streamPrepared sem_base com uma raiz ou ligação continua fora_da_base', async () => {
   for (const [variant, modelo] of (['basico', 'avancado'] as const).flatMap((modelo) =>
     ['uma raiz', 'com ligação', 'tema sem documentação'].map((variant) => [variant, modelo] as const))) {
     const context = semLigacaoContext()
@@ -1768,7 +1773,7 @@ Deno.test('SPEC4 streamPrepared sem_base com uma raiz ou ligação continua fora
   }
 })
 
-Deno.test('SPEC4 streamPrepared preserva resposta válida do modelo em dois temas', async () => {
+testLegado('SPEC4 streamPrepared preserva resposta válida do modelo em dois temas', async () => {
   for (const modelo of ['basico', 'avancado'] as const) {
     const store = db()
     store.setUsed(USER, 4)
@@ -1797,7 +1802,7 @@ Deno.test('SPEC4 streamPrepared preserva resposta válida do modelo em dois tema
   }
 })
 
-Deno.test('CRED1 resposta documentada no Básico pago cobra um crédito e preserva a cota grátis', async () => {
+testLegado('CRED1 resposta documentada no Básico pago cobra um crédito e preserva a cota grátis', async () => {
   const store = db()
   store.setUsed(USER, 20)
   store.setPaid(USER, 16)
@@ -1823,7 +1828,7 @@ Deno.test('CRED1 resposta documentada no Básico pago cobra um crédito e preser
   eq(state.logs[0].status, 'ok', 'log de sucesso')
 })
 
-Deno.test('CRED1 pg releaseReserve retorna saldos atuais, lança em ok false e aceita noop', async () => {
+testLegado('CRED1 pg releaseReserve retorna saldos atuais, lança em ok false e aceita noop', async () => {
   // O runner offline do Node não resolve npm:postgres. O Deno carrega o adaptador sem abrir conexão.
   if (typeof Deno.version === 'undefined') return
   const { adapt } = await import('./pg_chat_db.ts')
@@ -1871,7 +1876,7 @@ const SUL_AMERICA = 'Sul América Companhia Nacional de Seguros de Vida'
 const GS012 = 'qual o sentido da vida?'
 const norm = (text: string) => text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().trim()
 
-Deno.test('LAT-FORA trava: só raiz única casada por palavra genérica do nome', () => {
+testLegado('LAT-FORA trava: só raiz única casada por palavra genérica do nome', () => {
   eq([...GENERIC_CONTEXT_TOKENS].sort().join(','), 'anos,sentido,vida', 'lista espelha a 009')
   const gs012 = raizUnica('sul_america_vida', SUL_AMERICA)
   eq(onlyGenericRootMatch(gs012, [], norm(GS012)), true, 'GS-012 curto-circuita')
@@ -1901,7 +1906,7 @@ Deno.test('LAT-FORA trava: só raiz única casada por palavra genérica do nome'
   eq(onlyGenericRootMatch(semNome, [], norm(GS012)), false, 'raiz sem nome: na dúvida, modelo')
 })
 
-Deno.test('LAT-FORA GS-012: fora_da_base antes do modelo, sem meta e sem cobrança', async () => {
+testLegado('LAT-FORA GS-012: fora_da_base antes do modelo, sem meta e sem cobrança', async () => {
   const store = db()
   store.setUsed(USER, 4)
   store.setPaid(USER, 24)
@@ -1929,7 +1934,7 @@ Deno.test('LAT-FORA GS-012: fora_da_base antes do modelo, sem meta e sem cobran�
   eq(store.budgetOf(saoPauloDay(CLOCK())).reservado, 0, 'orçamento devolvido')
 })
 
-Deno.test('LAT-FORA: nome, apelido, duas raízes e misto seguem para o modelo', async () => {
+testLegado('LAT-FORA: nome, apelido, duas raízes e misto seguem para o modelo', async () => {
   const duas = raizUnica('sul_america_vida', SUL_AMERICA)
   duas.raizes.push({ id: 'ipes', nome: 'IPES · Instituto de Pesquisas e Estudos Sociais', tipo: 'organizacao' })
   const casos: Array<[string, string[], ChatContextPayload]> = [
@@ -1951,7 +1956,7 @@ Deno.test('LAT-FORA: nome, apelido, duas raízes e misto seguem para o modelo', 
   }
 })
 
-Deno.test('SEC-01 reserva somente após o contexto completo e cobre Unicode e schema', async () => {
+testLegado('SEC-01 reserva somente após o contexto completo e cobre Unicode e schema', async () => {
   for (const modelo of ['basico', 'avancado'] as const) {
     const store = db()
     store.setPaid(USER, 24)
@@ -1981,7 +1986,7 @@ Deno.test('SEC-01 reserva somente após o contexto completo e cobre Unicode e sc
   }
 })
 
-Deno.test('SEC-01 orçamento e chave insuficientes para o teto impedem inferência', async () => {
+testLegado('SEC-01 orçamento e chave insuficientes para o teto impedem inferência', async () => {
   for (const denial of ['budget', 'key'] as const) {
     const store = db()
     const model = scripted([])
@@ -1995,7 +2000,7 @@ Deno.test('SEC-01 orçamento e chave insuficientes para o teto impedem inferênc
   }
 })
 
-Deno.test('SEC-01 custo ausente, interrupção sem delta e custo real integral', async () => {
+testLegado('SEC-01 custo ausente, interrupção sem delta e custo real integral', async () => {
   for (const mode of ['success', 'interrupt', 'abort', 'real'] as const) {
     const store = db()
     const controller = new AbortController()
@@ -2013,7 +2018,7 @@ Deno.test('SEC-01 custo ausente, interrupção sem delta e custo real integral',
   }
 })
 
-Deno.test('SEC-01 retry de SSE sem custo conserva teto da tentativa anterior', async () => {
+testLegado('SEC-01 retry de SSE sem custo conserva teto da tentativa anterior', async () => {
   const store = db()
   await withOpenRouterResponses([
     upstreamSse({ error: { code: 429 } }),
@@ -2030,7 +2035,7 @@ Deno.test('SEC-01 retry de SSE sem custo conserva teto da tentativa anterior', a
 
 const GATE_LINHA_PR7 = "Fonte: PR7-NF15 · p. 1: 'As of October 9, 2026'; 'Founder David Rockefeller'; 'João Schmidt, Brazil'; 'Claudio Szajman; PR7-NF16 · lista 'As of October 15, 2026' (página devolveu HTTP 403; não conferida — usar o PDF de 09/10/2026)"
 
-Deno.test('chat factual: localizador e acesso sanitizados; proposta_interna não é citada', async () => {
+testLegado('chat factual: localizador e acesso sanitizados; proposta_interna não é citada', async () => {
   const rock = JSON.parse(await Deno.readTextFile(new URL('../chat/fixtures/ctx_rockefeller_golpe64.json', import.meta.url))) as ChatContextPayload
   const interna = JSON.parse(await Deno.readTextFile(new URL('../chat/fixtures/ctx_fonte_interna.json', import.meta.url))) as ChatContextPayload
   const ctx: ChatContextPayload = {
