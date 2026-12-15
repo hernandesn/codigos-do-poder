@@ -210,6 +210,13 @@ export const ROTEIRO_PRAZO_POR_ETAPA_MS: Readonly<Record<string, number>> = {
   voz: 22_000,
   correcao: 12_000,
 }
+/**
+ * A repetição reserva para as etapas seguintes o tempo típico (60% do prazo, medido: 5–19 s
+ * contra prazos de 12–28 s), não o prazo cheio. Com o prazo cheio o investigador que trava
+ * aos 30 s deixava 7,998 s e a repetição não abria (validação real). O aborto global de
+ * 120 s continua valendo e cada timer é min(prazo, restante).
+ */
+export const ROTEIRO_FRACAO_TIPICA_SEGUINTES = 0.6
 /** Menos que isso não vale abrir uma repetição. */
 export const ROTEIRO_PRAZO_MIN_REPETICAO_MS = 8_000
 
@@ -8139,7 +8146,7 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
       const restante = Math.max(0, CHAT_NARRATIVO_TIMEOUT_MS - (Date.now() - started))
       if (!repeticao) return Math.min(base, restante)
       let seguintes = 0
-      for (const e of ETAPAS_LLM.slice((ETAPAS_LLM as readonly string[]).indexOf(etapa) + 1)) seguintes += roteiroTimeoutDaEtapa(e)
+      for (const e of ETAPAS_LLM.slice((ETAPAS_LLM as readonly string[]).indexOf(etapa) + 1)) seguintes += roteiroTimeoutDaEtapa(e) * ROTEIRO_FRACAO_TIPICA_SEGUINTES
       return Math.max(0, Math.min(base, restante - seguintes))
     }
     const prazoRepeticaoServe = (etapa: string, prazoMs: number): boolean =>
