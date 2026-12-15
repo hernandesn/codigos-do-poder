@@ -1569,6 +1569,69 @@ Deno.test('roteiro cai no modelo básico depois do timeout e não reenvia o reco
   })
 })
 
+async function timeoutComCusto(custo: number) {
+  const modelos: string[] = []
+  let chamadas = 0
+  let commit = 0
+  const orcamentos: number[] = []
+  const linhas = await espiarErroRoteiro(async () => {
+    await comEnv('CHAT_ROTEIRO_TIMEOUT_MS', '40', () => streamPrepared({
+      prepared: preparedNoTeto('Quem segura o cargo?'),
+      db: {
+        async commitCredits() { commit += 1; return { gratis_restantes: 3, pago: 4 } },
+        async commitBudget(_pedido: string, actual: number) { orcamentos.push(actual) },
+        async releaseReserve() { return null },
+        async releaseBudget() {},
+        async releasePaidLease() {},
+        async insertLog() {},
+      } as unknown as ChatDb,
+      signal: new AbortController().signal,
+      emit: () => {},
+      openrouter: {
+        async *stream(input: { body: Record<string, unknown>; signal: AbortSignal }) {
+          chamadas += 1
+          modelos.push(String(input.body.model))
+          yield { delta: '', usage: { cost: custo, prompt_tokens: 2, completion_tokens: 1, total_tokens: 3 } }
+          await new Promise<void>((_resolve, reject) => {
+            const falhar = () => {
+              const err = new Error('timeout')
+              err.name = 'AbortError'
+              reject(err)
+            }
+            if (input.signal.aborted) falhar()
+            else input.signal.addEventListener('abort', falhar, { once: true })
+          })
+        },
+      },
+    }))
+  })
+  return { modelos, chamadas, commit, orcamentos, linhas }
+}
+
+Deno.test('fallback de timeout não abre POST se o gasto já está no teto', async () => {
+  const corrida = await timeoutComCusto(ROTEIRO_TETO_USD)
+  assert(corrida.chamadas === 1, `abriu o básico: ${corrida.modelos.join(',')}`)
+  assert(corrida.modelos[0] === MODEL_SLUGS.avancado, corrida.modelos.join(','))
+  assert(!corrida.modelos.includes(MODEL_SLUGS.basico), 'não chama o básico')
+  assert(corrida.commit === 0, 'não debita')
+  assert(Math.abs((corrida.orcamentos[0] ?? 0) - ROTEIRO_TETO_USD) < 1e-9, JSON.stringify(corrida.orcamentos))
+  const falha = falhasNarrativasRoteiro(corrida.linhas)[0]
+  assert(falha?.motivo === 'orcamento', JSON.stringify(falha))
+})
+
+Deno.test('fallback de timeout não abre POST se gasto mais o básico sem recorte passa do teto', async () => {
+  const custo = 0.1365
+  const corrida = await timeoutComCusto(custo)
+  assert(custo < ROTEIRO_TETO_USD, 'o primeiro POST ainda cabe')
+  assert(corrida.chamadas === 1, `abriu o básico: ${corrida.modelos.join(',')}`)
+  assert(!corrida.modelos.includes(MODEL_SLUGS.basico), 'não chama o básico')
+  assert(corrida.commit === 0, 'não debita')
+  assert(Math.abs((corrida.orcamentos[0] ?? 0) - custo) < 1e-9, JSON.stringify(corrida.orcamentos))
+  assert((corrida.orcamentos[0] ?? 1) <= ROTEIRO_TETO_USD + 1e-9, 'não passa do teto')
+  const falha = falhasNarrativasRoteiro(corrida.linhas)[0]
+  assert(falha?.motivo === 'orcamento', JSON.stringify(falha))
+})
+
 Deno.test('roteiro sem texto não debita crédito', async () => {
   let commit = 0
   let releaseCredito = 0

@@ -7963,6 +7963,13 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
             throw err
           }
           // Segunda tentativa no modelo básico, sem o recorte. Não reenvia o contexto enorme.
+          // Não abre o POST se o gasto já está no teto ou se a estimativa do básico estoura.
+          const estimativaBasico = estimarChamadaComRecorte(messages, 'basico', maxTokens, null)
+          if (gastoTeto >= ROTEIRO_TETO_USD - 1e-9 || gastoTeto + estimativaBasico > ROTEIRO_TETO_USD + 1e-9) {
+            estouroTeto = true
+            ultimoMotivo = 'orcamento'
+            throw new OrcamentoRoteiroError()
+          }
           try {
             const texto = await enviar('basico', null)
             ultimoMotivo = null
