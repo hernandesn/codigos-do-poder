@@ -27,8 +27,13 @@ import {
 } from './chat_core.ts'
 import { createMemoryDb, type MemoryChatDb } from './memory_db.ts'
 
-// Avançado narrativo é o padrão. Esta suíte cobre o caminho antigo.
-Deno.env.set('CHAT_AVANCADO_NARRATIVO', '0')
+
+
+import { comLegado } from './chat_env_fixture.ts'
+
+function testLegado(name: string, fn: () => void | Promise<void>): void {
+  Deno.test(name, () => comLegado(fn))
+}
 
 const USER = '11111111-1111-4111-8111-111111111111'
 const CLOCK = () => new Date('2026-11-17T12:00:00-04:00')
@@ -151,7 +156,7 @@ async function pedir(store: MemoryChatDb, mensagem: string, entidades: string[],
   })
 }
 
-Deno.test('hotfix1 Q14 usa o mais próximo da base para Odebrecht–Rockefeller; sem recorte na base continua fora_da_base sem hold', async () => {
+testLegado('hotfix1 Q14 usa o mais próximo da base para Odebrecht–Rockefeller; sem recorte na base continua fora_da_base sem hold', async () => {
   assert(typeof HOTFIX._nota === 'string' && HOTFIX._nota.includes('não é captura de produção'), 'fixture documenta que é montada')
   const store = bancoDe(MAPA)
   const got = await recuperarContexto(store, Q14, [], false)
@@ -191,7 +196,7 @@ Deno.test('hotfix1 Q14 usa o mais próximo da base para Odebrecht–Rockefeller;
   eq(saldo.logs.length, 0, 'não grava custo')
 })
 
-Deno.test('hotfix1 S-15 com seleção recusa; dêixis, resumo, um termo, Soros e vacina vão ao modelo', async () => {
+testLegado('hotfix1 S-15 com seleção recusa; dêixis, resumo, um termo, Soros e vacina vão ao modelo', async () => {
   const vazioJson = '{"blocos":[],"sem_base":true,"em_aberto":null}'
   const casos: Array<[string, string, string[], number, string?]> = [
     ['receita', S15, SELECAO, 0, 'Não encontrei isso na base do atlas.'],
@@ -217,7 +222,7 @@ Deno.test('hotfix1 S-15 com seleção recusa; dêixis, resumo, um termo, Soros e
   }
 })
 
-Deno.test('hotfix1 timeout cobra estimativa parcial; noCharge solta; usage.cost vale', async () => {
+testLegado('hotfix1 timeout cobra estimativa parcial; noCharge solta; usage.cost vale', async () => {
   const mensagem = 'O que a campanha fez em 1916?'
   const pedaco = Array.from({ length: 40 }, (_, i) => `Registro ${i} da campanha de 1916 no contrato.`).join(' ')
   assert(!saidaEmLaco(pedaco), 'pedaço do timeout não é laço')
@@ -281,7 +286,7 @@ Deno.test('hotfix1 timeout cobra estimativa parcial; noCharge solta; usage.cost 
   eq(storeCusto.snapshot(USER, CLOCK()).logs[0]?.custo_usd, 0.00042, 'log do usage.cost')
 })
 
-Deno.test('hotfix1 tira a frase com CJK e registra só a contagem', () => {
+testLegado('hotfix1 tira a frase com CJK e registra só a contagem', () => {
   const ctx = campanhaCtx()
   const linhas: string[] = []
   const prev = console.info
@@ -308,7 +313,7 @@ Deno.test('hotfix1 tira a frase com CJK e registra só a contagem', () => {
   }
 })
 
-Deno.test('hotfix1 prompt do Básico traz as três regras curtas', () => {
+testLegado('hotfix1 prompt do Básico traz as três regras curtas', () => {
   const prompt = buildSystemPrompt('basico', vazio())
   assert(prompt.includes('Escreva só em português do Brasil, sem caracteres de outros alfabetos e sem palavras em inglês.'), 'alfabeto')
   assert(prompt.includes('Fique no tema exato da pergunta; não puxe outros temas do recorte (doações, outros países, outras famílias) se a pergunta não pedir.'), 'tema')
@@ -316,7 +321,7 @@ Deno.test('hotfix1 prompt do Básico traz as três regras curtas', () => {
   assert(prompt.includes('Corpo de 450 a 800 palavras em 5 a 8 parágrafos'), 'alvo de palavras do guia')
 })
 
-Deno.test('hotfix1 troca decades e vizinhos no texto, não na URL nem no título', () => {
+testLegado('hotfix1 troca decades e vizinhos no texto, não na URL nem no título', () => {
   const ctx = campanhaCtx()
   const t = (texto: string) => sanitizeAnswer({
     blocos: [{ tipo: 'documentado', texto, entidades: ['casa_ms'], relacoes: ['E150'], fontes: ['B01'] }],
@@ -334,7 +339,7 @@ Deno.test('hotfix1 troca decades e vizinhos no texto, não na URL nem no título
   eq(comUrl.fontes_detalhe.B01?.titulo, 'Board decades report', 'título da fonte intacto')
 })
 
-Deno.test('hotfix1 laço aos 30s não repete, laço aos 5s repete uma vez, truncada reparável chama uma vez', async () => {
+testLegado('hotfix1 laço aos 30s não repete, laço aos 5s repete uma vez, truncada reparável chama uma vez', async () => {
   eq(CHAT_RETRY_DEADLINE_MS, 25_000, 'prazo')
   eq(CHAT_MAX_TOKENS.basico, 2600, 'teto do básico')
   eq(CHAT_MAX_TOKENS.avancado, 6000, 'teto do avançado')
@@ -389,7 +394,7 @@ Deno.test('hotfix1 laço aos 30s não repete, laço aos 5s repete uma vez, trunc
   assert(finalRepar.data.blocos.some((bloco) => bloco.texto.includes('1936')), 'bloco completo permanece')
 })
 
-Deno.test('hotfix1 estimativa parcial usa o preço do teto e não o ultrapassa', () => {
+testLegado('hotfix1 estimativa parcial usa o preço do teto e não o ultrapassa', () => {
   const body = { messages: [{ role: 'system', content: 'oi' }, { role: 'user', content: 'campanha' }] }
   const teto = chatSpendCeilingUsd('basico', body)
   const parcial = chatPartialSpendUsd('basico', body, 1, 900, teto)
@@ -398,7 +403,7 @@ Deno.test('hotfix1 estimativa parcial usa o preço do teto e não o ultrapassa',
   eq(chatPartialSpendUsd('basico', body, 0, 0, teto), 0, 'sem tentativa enviada e sem texto fica em zero')
 })
 
-Deno.test('hotfix1b sem créditos: contexto vazio e S-15 saem fora_da_base sem reservar; Q14 com Rockefeller na base pede crédito', async () => {
+testLegado('hotfix1b sem créditos: contexto vazio e S-15 saem fora_da_base sem reservar; Q14 com Rockefeller na base pede crédito', async () => {
   const casos: Array<[string, string, string[], Record<string, ChatContextPayload>, string]> = [
     ['Odebrecht sem base', 'Qual a relação da Odebrecht com o Brasil?', [], {}, 'Odebrecht não está na base do atlas.'],
     ['S-15', S15, SELECAO, MAPA, 'Não encontrei isso na base do atlas.'],
@@ -432,7 +437,7 @@ Deno.test('hotfix1b sem créditos: contexto vazio e S-15 saem fora_da_base sem r
   eq(storeQ14.budgetOf(saoPauloDay(CLOCK())).reservado, 0, 'Q14 sem créditos: sem hold de orçamento')
 })
 
-Deno.test('hotfix1b oração respondível antes da ligação com ausente vai ao modelo', async () => {
+testLegado('hotfix1b oração respondível antes da ligação com ausente vai ao modelo', async () => {
   const mensagem = 'O que a Rockefeller financiou no Brasil? Qual a relação com a Odebrecht?'
   const recorte = MAPA['|rockefeller foundation']
   assert(recorte, 'recorte da fundação')
@@ -449,7 +454,7 @@ Deno.test('hotfix1b oração respondível antes da ligação com ausente vai ao 
   eq(store.snapshot(USER, CLOCK()).reserveCalls, 1, 'segue e reserva')
 })
 
-Deno.test('hotfix1b seleção: quando vai ao modelo; explique uma receita recusa', async () => {
+testLegado('hotfix1b seleção: quando vai ao modelo; explique uma receita recusa', async () => {
   const casos: Array<[string, string, number]> = [
     ['quando', 'quando começaram as atividades?', 1],
     ['explique', 'explique uma receita de bolo', 0],
@@ -468,7 +473,7 @@ Deno.test('hotfix1b seleção: quando vai ao modelo; explique uma receita recusa
   }
 })
 
-Deno.test('hotfix1b JSON truncado irrecuperável repete uma vez dentro do prazo', async () => {
+testLegado('hotfix1b JSON truncado irrecuperável repete uma vez dentro do prazo', async () => {
   const irrecuperavel = '{"blocos":[{"tipo":"documentado","texto":"O contrato de 1936","entidades":[,"casa_ms"],"relacoes":["E150"],"fontes":["B01"]},{"tipo":"documentado","texto":"corte'
   const bom = JSON.stringify({
     blocos: [{ tipo: 'documentado', texto: 'O contrato de 1936 aproximou as casas.', entidades: ['casa_ms'], relacoes: ['E150'], fontes: ['B01'] }],
@@ -500,7 +505,7 @@ Deno.test('hotfix1b JSON truncado irrecuperável repete uma vez dentro do prazo'
   assert(final.data.blocos.some((bloco) => bloco.texto.includes('1936')), 'texto da segunda')
 })
 
-Deno.test('hotfix1b primeira tentativa sem cost soma a estimativa parcial', async () => {
+testLegado('hotfix1b primeira tentativa sem cost soma a estimativa parcial', async () => {
   const primeira = '{"blocos":[{"tipo":"documentado","texto":"O contrato de 1936","entidades":[,"casa_ms"],"relacoes":["E150"],"fontes":["B01"]},{"tipo":"x"'
   const bom = JSON.stringify({
     blocos: [{ tipo: 'documentado', texto: 'O contrato de 1936 aproximou as casas.', entidades: ['casa_ms'], relacoes: ['E150'], fontes: ['B01'] }],
@@ -592,7 +597,7 @@ function gerar(delta: string, cost: number) {
   }
 }
 
-Deno.test('hotfix1c cada tentativa entra na soma: cost, noCharge e parse', async () => {
+testLegado('hotfix1c cada tentativa entra na soma: cost, noCharge e parse', async () => {
   const primeira = JSON.stringify({ blocos: [docCampanha('O contrato de 1936 aproximou as casas.')], sem_base: false, em_aberto: null })
   const noCharge = await rodarModelo({
     respostas: [
@@ -651,7 +656,7 @@ Deno.test('hotfix1c cada tentativa entra na soma: cost, noCharge e parse', async
   eq(parse.store.snapshot(USER, CLOCK()).logs[0]?.custo_usd, 0.0002, 'log depois do parse mantém o cost')
 })
 
-Deno.test('hotfix1c estimativa parcial do Avançado usa o preço de lista', () => {
+testLegado('hotfix1c estimativa parcial do Avançado usa o preço de lista', () => {
   const body = { blob: 'x'.repeat(25000) }
   const parcial = chatPartialSpendUsd('avancado', body, 1, 6000, 1)
   assert(parcial < 0.02, `estimativa ${parcial} passou de 0,02`)
@@ -659,7 +664,7 @@ Deno.test('hotfix1c estimativa parcial do Avançado usa o preço de lista', () =
   eq(chatPartialSpendUsd('avancado', body, 1, 6000, 0.001), 0.001, 'continua limitada à reserva')
 })
 
-Deno.test('hotfix1c Q14 com Rockefeller na base vai ao modelo; sem nenhuma ponta na base recusa antes do modelo', async () => {
+testLegado('hotfix1c Q14 com Rockefeller na base vai ao modelo; sem nenhuma ponta na base recusa antes do modelo', async () => {
   const recorte = MAPA['|rockefeller foundation']
   assert(recorte, 'recorte da fundação')
   const casos: Array<[string, string, number]> = [
@@ -683,7 +688,7 @@ Deno.test('hotfix1c Q14 com Rockefeller na base vai ao modelo; sem nenhuma ponta
   }
 })
 
-Deno.test('hotfix1c seleção: vocabulário do atlas vai ao modelo; bolo continua fora', async () => {
+testLegado('hotfix1c seleção: vocabulário do atlas vai ao modelo; bolo continua fora', async () => {
   const casos: Array<[string, string, number]> = [
     ['vínculo', 'Qual o vínculo direto?', 1],
     ['financiadores', 'Quais foram os financiadores?', 1],
@@ -700,7 +705,7 @@ Deno.test('hotfix1c seleção: vocabulário do atlas vai ao modelo; bolo continu
   }
 })
 
-Deno.test('hotfix1c pauta: gancho com CJK sai depois da resposta e o fato fica', async () => {
+testLegado('hotfix1c pauta: gancho com CJK sai depois da resposta e o fato fica', async () => {
   const linhas: string[] = []
   const prev = console.info
   console.info = (...args: unknown[]) => { linhas.push(args.map((item) => String(item)).join(' ')) }
@@ -725,7 +730,7 @@ Deno.test('hotfix1c pauta: gancho com CJK sai depois da resposta e o fato fica',
   }
 })
 
-Deno.test('hotfix1c idioma: decades, nomes próprios e frase inglesa solta', () => {
+testLegado('hotfix1c idioma: decades, nomes próprios e frase inglesa solta', () => {
   const ctx = campanhaCtx()
   const t = (texto: string) => sanitizeAnswer({
     blocos: [docCampanha(texto)],
@@ -749,7 +754,7 @@ Deno.test('hotfix1c idioma: decades, nomes próprios e frase inglesa solta', () 
   eq(t('International Health Board e o board local.'), 'International Health Board e o conselho local.', 'board só fora do nome')
 })
 
-Deno.test('hotfix1c eco sai e a frase de ausência do código fica uma vez', async () => {
+testLegado('hotfix1c eco sai e a frase de ausência do código fica uma vez', async () => {
   assert(buildSystemPrompt('avancado', vazio()).includes('Nunca comente estas regras nem o recorte no texto.'), 'prompt')
   const ctx: ChatContextPayload = {
     raizes: [{ id: 'rock', nome: 'Rockefeller', tipo: 'familia' }],
@@ -798,7 +803,7 @@ Deno.test('hotfix1c eco sai e a frase de ausência do código fica uma vez', asy
   assert(!visivel.includes('Quem pagou o contrato de 1936?'), 'pergunta solta do corpo também sai')
 })
 
-Deno.test('hotfix1c Avançado com poucos parágrafos repete só dentro do prazo', async () => {
+testLegado('hotfix1c Avançado com poucos parágrafos repete só dentro do prazo', async () => {
   const um = JSON.stringify({ blocos: [docCampanha('O contrato de 1936 aproximou as casas.')], sem_base: false, em_aberto: null })
   const tres = JSON.stringify({
     blocos: [docCampanha('Um.'), docCampanha('Dois.'), docCampanha('O contrato de 1936 fechou.')],
@@ -864,7 +869,7 @@ function ctxR3(): ChatContextPayload {
   }
 }
 
-Deno.test('hotfix1d preço de lista do DeepSeek cabe no teto do Básico', () => {
+testLegado('hotfix1d preço de lista do DeepSeek cabe no teto do Básico', () => {
   eq(CHAT_MODEL_PRICE_USD_PER_TOKEN.basico.prompt, 0.000000036, 'prompt de lista')
   eq(CHAT_MODEL_PRICE_USD_PER_TOKEN.basico.completion, 0.0000005, 'completion de lista')
   assert(CHAT_MODEL_PRICE_USD_PER_TOKEN.basico.completion <= CHAT_OUTPUT_USD_PER_TOKEN.basico, 'saída de lista ≤ teto')
@@ -873,7 +878,7 @@ Deno.test('hotfix1d preço de lista do DeepSeek cabe no teto do Básico', () => 
   eq(CHAT_RETRY_DEADLINE_MS, 25_000, 'prazo de 25s')
 })
 
-Deno.test('hotfix1d R3 traduz slug e R13/F14 numa chamada', async () => {
+testLegado('hotfix1d R3 traduz slug e R13/F14 numa chamada', async () => {
   const ctx = ctxR3()
   const mapa = apelidarRecorte(ctx).idPorNumero
   eq(mapa['13'], 'REL_W', 'relação no apelido 13')
@@ -910,7 +915,7 @@ function textoDe59Palavras(): string {
   return ['Contrato', ...Array.from({ length: 58 }, () => 'registrado')].join(' ')
 }
 
-Deno.test('hotfix1f 59 palavras sem id: repete no prazo e recusa depois', async () => {
+testLegado('hotfix1f 59 palavras sem id: repete no prazo e recusa depois', async () => {
   const invalido = (texto: string) => JSON.stringify({
     blocos: [{ tipo: 'documentado', texto, entidades: ['zzz_sem_nome'], relacoes: ['zzz_sem_nome'], fontes: ['zzz_sem_nome'] }],
     sem_base: false, em_aberto: null,
@@ -940,7 +945,7 @@ Deno.test('hotfix1f 59 palavras sem id: repete no prazo e recusa depois', async 
   assert(!JSON.stringify(tarde.emitted).includes('Contrato de 1936.'), 'não monta o recorte')
 })
 
-Deno.test('hotfix1d custo por tentativa, teto de chamadas e JSON ruim devolve a primeira', async () => {
+testLegado('hotfix1d custo por tentativa, teto de chamadas e JSON ruim devolve a primeira', async () => {
   const um = JSON.stringify({ blocos: [docCampanha('O contrato de 1936 aproximou as casas.')], sem_base: false, em_aberto: null })
   const zero = await rodarModelo({
     agora: 0,
@@ -997,7 +1002,7 @@ Deno.test('hotfix1d custo por tentativa, teto de chamadas e JSON ruim devolve a 
   eq(instantaneo.chamadas, 2, '1 bloco aos 0ms abre a segunda')
 })
 
-Deno.test('hotfix1d seleção genérica vai ao modelo; receita continua fora', async () => {
+testLegado('hotfix1d seleção genérica vai ao modelo; receita continua fora', async () => {
   const casos: Array<[string, string, number]> = [
     ['contrato', 'Explique o contrato detalhadamente', 1],
     ['fatos', 'Quais os principais fatos?', 1],
@@ -1020,7 +1025,7 @@ Deno.test('hotfix1d seleção genérica vai ao modelo; receita continua fora', a
   }
 })
 
-Deno.test('hotfix1d coordenada com quais e imperativo de descrição vão ao modelo', async () => {
+testLegado('hotfix1d coordenada com quais e imperativo de descrição vão ao modelo', async () => {
   const recorte = MAPA['|rockefeller foundation']
   assert(recorte, 'recorte da fundação')
   const casos = [
@@ -1042,7 +1047,7 @@ Deno.test('hotfix1d coordenada com quais e imperativo de descrição vão ao mod
   }
 })
 
-Deno.test('hotfix1d idioma, ficha, URL, nome e anáfora', () => {
+testLegado('hotfix1d idioma, ficha, URL, nome e anáfora', () => {
   const ctx = campanhaCtx()
   ctx.fontes.push({ id: 'FICHA', titulo: 'Ficha de filiação sindical', tipo: 'documento' })
   const t = (texto: string) => sanitizeAnswer({
@@ -1082,7 +1087,7 @@ Deno.test('hotfix1d idioma, ficha, URL, nome e anáfora', () => {
   assert(anafora.includes('contrato de 1936'), 'o outro bloco fica')
 })
 
-Deno.test('hotfix1d pergunta final e fecho sem insinuação', async () => {
+testLegado('hotfix1d pergunta final e fecho sem insinuação', async () => {
   const prompt = buildSystemPrompt('avancado', vazio())
   const basico = buildSystemPrompt('basico', vazio())
   assert(prompt.includes('Nunca insinue controle, comando ou financiamento entre entidades sem relação no recorte.'), 'frase antiga do prompt')
@@ -1126,7 +1131,7 @@ Deno.test('hotfix1d pergunta final e fecho sem insinuação', async () => {
   }
 })
 
-Deno.test('hotfix1e insinuação no bloco, par sem aresta e nome inteiro', async () => {
+testLegado('hotfix1e insinuação no bloco, par sem aresta e nome inteiro', async () => {
   const bloco = await rodarModelo({
     agora: 30_000,
     respostas: [gerar(JSON.stringify({
@@ -1187,7 +1192,7 @@ Deno.test('hotfix1e insinuação no bloco, par sem aresta e nome inteiro', async
   eq(textoLongo, 'O contrato de 1936 ficou registrado no papel citado.', 'texto permanece integral sem pergunta')
 })
 
-Deno.test('hotfix1e mapa idempotente e citação solta sem buraco', () => {
+testLegado('hotfix1e mapa idempotente e citação solta sem buraco', () => {
   const ctx = campanhaCtx()
   const t = (texto: string) => sanitizeAnswer({
     blocos: [docCampanha(texto)],
@@ -1215,7 +1220,7 @@ Deno.test('hotfix1e mapa idempotente e citação solta sem buraco', () => {
   assert(sigla.includes('Programa F14') && sigla.includes('Anexo R13') && sigla.includes('1936'), sigla)
 })
 
-Deno.test('hotfix1e custo acima da reserva, parcial depois de zero e um bloco longo', async () => {
+testLegado('hotfix1e custo acima da reserva, parcial depois de zero e um bloco longo', async () => {
   const tres = JSON.stringify({
     blocos: [
       docCampanha('O contrato de 1936 aproximou as casas no primeiro registro.'),
@@ -1347,7 +1352,7 @@ function mesmaLista(atual: string[] | undefined, esperado: string[], nome: strin
   eq(atual?.length, esperado.length, `${nome} sem repetido`)
 }
 
-Deno.test('hotfix1f schema da resposta enumera só os apelidos do recorte', async () => {
+testLegado('hotfix1f schema da resposta enumera só os apelidos do recorte', async () => {
   const constante = JSON.stringify(RESPOSTA_JSON_SCHEMA)
   const ctx = tresEntidades()
   const system = buildSystemPrompt('avancado', ctx)
@@ -1399,7 +1404,7 @@ Deno.test('hotfix1f schema da resposta enumera só os apelidos do recorte', asyn
   eq(doStream.strict, true, 'stream strict')
 })
 
-Deno.test('hotfix1f R3 sem nome repete e não monta o recorte', async () => {
+testLegado('hotfix1f R3 sem nome repete e não monta o recorte', async () => {
   const ctx = ctxR3()
   const semNome = JSON.stringify({
     blocos: [{ tipo: 'documentado', texto: 'O registro numerado ficou no arquivo do periodo.', entidades: ['zzz_inventado'], relacoes: ['R1'], fontes: ['F1'] }],
@@ -1420,7 +1425,7 @@ Deno.test('hotfix1f R3 sem nome repete e não monta o recorte', async () => {
   assert(!/Que documento detalharia /.test(texto), 'sem pergunta do código')
 })
 
-Deno.test('hotfix1f pergunta estrutural, grupo_b e prosa com em troca', async () => {
+testLegado('hotfix1f pergunta estrutural, grupo_b e prosa com em troca', async () => {
   const ctx = campanhaCtx()
   ctx.entidades.push({ id: 'grupo_b', nome: 'grupo_b', tipo: 'instituicao' })
   const r = await rodarModelo({
@@ -1444,7 +1449,7 @@ Deno.test('hotfix1f pergunta estrutural, grupo_b e prosa com em troca', async ()
   assert(!visivel.includes('Quem pagou o contrato de 1936?'), 'em_aberto do modelo não entra')
 })
 
-Deno.test('hotfix1f seleção só recusa tema claramente externo', async () => {
+testLegado('hotfix1f seleção só recusa tema claramente externo', async () => {
   const mapa = { 'casa_ms|': campanhaCtx() }
   const casos: Array<[string, string, number]> = [
     ['futebol', 'Resultado de futebol.', 0],
@@ -1472,7 +1477,7 @@ Deno.test('hotfix1f seleção só recusa tema claramente externo', async () => {
   }
 })
 
-Deno.test('hotfix1f [DONE] sem usage entra na soma', async () => {
+testLegado('hotfix1f [DONE] sem usage entra na soma', async () => {
   const curta = JSON.stringify({ blocos: [docCampanha('O contrato de 1936 aproximou as casas.')], sem_base: false, em_aberto: null })
   const done = await rodarModelo({
     agora: 0,
@@ -1488,7 +1493,7 @@ Deno.test('hotfix1f [DONE] sem usage entra na soma', async () => {
   assert(finalDe(done.emitted).blocos.some((bloco) => bloco.texto.includes('1936')), 'fica a primeira')
 })
 
-Deno.test('hotfix1g perguntas no corpo, citação, URL e fecho', () => {
+testLegado('hotfix1g perguntas no corpo, citação, URL e fecho', () => {
   const ctx = campanhaCtx()
   const t = (texto: string) => sanitizeAnswer({
     blocos: [docCampanha(texto)],
@@ -1513,7 +1518,7 @@ Deno.test('hotfix1g perguntas no corpo, citação, URL e fecho', () => {
   assert(anaf.includes('A casa pagou'), anaf)
 })
 
-Deno.test('hotfix1g pergunta neutra sai no fluxo e a estrutural fica', async () => {
+testLegado('hotfix1g pergunta neutra sai no fluxo e a estrutural fica', async () => {
   const r = await rodarModelo({
     agora: 30_000,
     respostas: [gerar(JSON.stringify({
@@ -1529,7 +1534,7 @@ Deno.test('hotfix1g pergunta neutra sai no fluxo e a estrutural fica', async () 
   assert(!/Que documento detalharia /.test(visivel), visivel)
 })
 
-Deno.test('hotfix1g nome com snake_case na pergunta estrutural', async () => {
+testLegado('hotfix1g nome com snake_case na pergunta estrutural', async () => {
   const misto = campanhaCtx()
   misto.raizes = [{ id: 'casa_ms', nome: 'Casa Alfa grupo_b', tipo: 'instituicao' }]
   misto.entidades = [
@@ -1564,7 +1569,7 @@ Deno.test('hotfix1g nome com snake_case na pergunta estrutural', async () => {
   assert(!textoSlug.includes('Que documento detalharia esta relação?'), textoSlug)
 })
 
-Deno.test('hotfix1g seleção: jogo, clima e código políticos vão ao modelo', async () => {
+testLegado('hotfix1g seleção: jogo, clima e código políticos vão ao modelo', async () => {
   const mapa = { 'casa_ms|': campanhaCtx() }
   const casos: Array<[string, string, number]> = [
     ['jogo politico', 'Analise o jogo político', 1],
@@ -1591,7 +1596,7 @@ Deno.test('hotfix1g seleção: jogo, clima e código políticos vão ao modelo',
   }
 })
 
-Deno.test('hotfix1g tentativa vazia sem usage entra na soma', async () => {
+testLegado('hotfix1g tentativa vazia sem usage entra na soma', async () => {
   const tres = JSON.stringify({
     blocos: [
       docCampanha('O contrato de 1936 aproximou as casas no primeiro registro.'),
@@ -1628,7 +1633,7 @@ Deno.test('hotfix1g tentativa vazia sem usage entra na soma', async () => {
   eq(semCobranca.store.snapshot(USER, CLOCK()).logs[0]?.custo_usd, parcialErro, 'log da parcial')
 })
 
-Deno.test('hotfix1h fechamento dispensa pergunta estrutural', async () => {
+testLegado('hotfix1h fechamento dispensa pergunta estrutural', async () => {
   const r = await rodarModelo({
     agora: 30_000,
     respostas: [gerar(JSON.stringify({
@@ -1646,7 +1651,7 @@ Deno.test('hotfix1h fechamento dispensa pergunta estrutural', async () => {
   assert(!/Que documento detalharia /.test(visivel), visivel)
 })
 
-Deno.test('hotfix1h bloco só com pergunta: fora_da_base, sem crédito, custo real', async () => {
+testLegado('hotfix1h bloco só com pergunta: fora_da_base, sem crédito, custo real', async () => {
   for (const modelo of ['basico', 'avancado'] as const) {
     const r = await rodarModelo({
       modelo,
@@ -1674,7 +1679,7 @@ Deno.test('hotfix1h bloco só com pergunta: fora_da_base, sem crédito, custo re
   }
 })
 
-Deno.test('hotfix1h nome, título, citação e URL ficam; secreto solto sai', async () => {
+testLegado('hotfix1h nome, título, citação e URL ficam; secreto solto sai', async () => {
   const ctx = campanhaCtx()
   ctx.entidades.push({ id: 'secreta', nome: 'Casa Secreta', tipo: 'instituicao' })
   ctx.fontes[0] = { ...ctx.fontes[0], titulo: 'Poder Oculto' }
@@ -1708,7 +1713,7 @@ Deno.test('hotfix1h nome, título, citação e URL ficam; secreto solto sai', as
   assert(visivel.includes('A casa pagou no mesmo ano.'), visivel)
 })
 
-Deno.test('hotfix1h nome público tira snake e código interno', async () => {
+testLegado('hotfix1h nome público tira snake e código interno', async () => {
   const base = (nome: string, id = 'casa_ms') => {
     const ctx = campanhaCtx()
     ctx.raizes = [{ id, nome, tipo: 'instituicao' }]
@@ -1759,7 +1764,7 @@ Deno.test('hotfix1h nome público tira snake e código interno', async () => {
   assert(!textoSo.includes('Que documento detalharia esta relação?'), textoSo)
 })
 
-Deno.test('hotfix1h seleção: mandato e jogo político vão ao modelo; previsão e S-15 recusam', async () => {
+testLegado('hotfix1h seleção: mandato e jogo político vão ao modelo; previsão e S-15 recusam', async () => {
   const mapa = { 'casa_ms|': campanhaCtx() }
   const casos: Array<[string, string, number]> = [
     ['mandato', 'Como está o tempo de mandato no conselho?', 1],
@@ -1793,7 +1798,7 @@ function aspasBalanceadas(texto: string): boolean {
   return n('"') % 2 === 0 && n('«') === n('»') && n('“') === n('”') && !/«\s*»|“\s*”|"\s*"/.test(texto)
 }
 
-Deno.test('hotfix1i pergunta com eco de ausência não cobra', async () => {
+testLegado('hotfix1i pergunta com eco de ausência não cobra', async () => {
   for (const modelo of ['basico', 'avancado'] as const) {
     const r = await rodarModelo({
       modelo,
@@ -1821,7 +1826,7 @@ Deno.test('hotfix1i pergunta com eco de ausência não cobra', async () => {
   }
 })
 
-Deno.test('hotfix1i só perguntas não cobram; frase declarativa cobra', async () => {
+testLegado('hotfix1i só perguntas não cobram; frase declarativa cobra', async () => {
   for (const modelo of ['basico', 'avancado'] as const) {
     const perguntas = await rodarModelo({
       modelo,
@@ -1862,7 +1867,7 @@ Deno.test('hotfix1i só perguntas não cobram; frase declarativa cobra', async (
   }
 })
 
-Deno.test('hotfix1i código citado não volta no texto final', async () => {
+testLegado('hotfix1i código citado não volta no texto final', async () => {
   const r = await rodarModelo({
     agora: 30_000,
     respostas: [gerar(JSON.stringify({
@@ -1881,7 +1886,7 @@ Deno.test('hotfix1i código citado não volta no texto final', async () => {
   assert(!/«\s*»|"\s*"/.test(prosa), prosa)
 })
 
-Deno.test('hotfix1i termo jurídico cai por frase; o resto do bloco fica', () => {
+testLegado('hotfix1i termo jurídico cai por frase; o resto do bloco fica', () => {
   const ctx = campanhaCtx()
   const texto = 'A Operação Brother Sam foi a decisão estatal dos EUA de apoiar o levante. O Departamento de Estado montou um esquema de apoio condicional. O telegrama de 31 de março de 1964 registra decisões logísticas.'
   const { answer, removed } = sanitizeAnswer({
@@ -1902,7 +1907,7 @@ Deno.test('hotfix1i termo jurídico cai por frase; o resto do bloco fica', () =>
   assert(prompt.includes('Não use "esquema", "crime", "ilegal", "fraude", "corrupção", "lavagem", "conspiração", "propina" nem "suborno" fora de citação literal de fonte.'), 'linha no prompt')
 })
 
-Deno.test('hotfix1i seleção: tempo de permanência vai ao modelo; previsão e S-15 recusam', async () => {
+testLegado('hotfix1i seleção: tempo de permanência vai ao modelo; previsão e S-15 recusam', async () => {
   const mapa = { 'casa_ms|': campanhaCtx() }
   const casos: Array<[string, string, number]> = [
     ['permanencia', 'Como está o tempo de permanência no cargo?', 1],
@@ -1918,7 +1923,7 @@ Deno.test('hotfix1i seleção: tempo de permanência vai ao modelo; previsão e 
   }
 })
 
-Deno.test('hotfix1j pergunta entre delimitador final não cobra', async () => {
+testLegado('hotfix1j pergunta entre delimitador final não cobra', async () => {
   const corpos = ['"Onde está o papel?"', '«Quem pagou?»', '(Por quê?)']
   for (const modelo of ['basico', 'avancado'] as const) {
     for (const corpo of corpos) {
@@ -1950,7 +1955,7 @@ Deno.test('hotfix1j pergunta entre delimitador final não cobra', async () => {
   }
 })
 
-Deno.test('hotfix1j código no meio da palavra não publica o termo jurídico', async () => {
+testLegado('hotfix1j código no meio da palavra não publica o termo jurídico', async () => {
   const crime = 'O grupo praticou cri"AP_E777"me.'
   const esquema = 'O contrato comprova o es"AP_E777"quema.'
   const curvo = 'O grupo praticou cri“OP901”me.'
@@ -1982,7 +1987,7 @@ Deno.test('hotfix1j código no meio da palavra não publica o termo jurídico', 
   assert(!/\besquema\b/i.test(justa), justa)
 })
 
-Deno.test('hotfix1j código genérico sai; sigla do recorte e ano ficam', async () => {
+testLegado('hotfix1j código genérico sai; sigla do recorte e ano ficam', async () => {
   for (const corpo of ['"SOE30 pagou QQ123"', 'A SOE30 pagou.']) {
     const r = await rodarModelo({
       agora: 30_000,
@@ -2045,7 +2050,7 @@ Deno.test('hotfix1j código genérico sai; sigla do recorte e ano ficam', async 
   assert(!/SOE30/.test(JSON.stringify(finalDe(fica.emitted))), prosaFica)
 })
 
-Deno.test('hotfix1j nome e título do evento final não vazam código', async () => {
+testLegado('hotfix1j nome e título do evento final não vazam código', async () => {
   const ctx = campanhaCtx()
   ctx.entidades = ctx.entidades.map((item) => item.id === 'casa_ms'
     ? { ...item, nome: 'Casa Alfa AP_E777' }
@@ -2084,7 +2089,7 @@ const URLS_PRODUCAO = [
 ]
 
 for (const url of URLS_PRODUCAO) {
-  Deno.test(`hotfix1k URL de fonte e do texto fica idêntica: ${url}`, async () => {
+  testLegado(`hotfix1k URL de fonte e do texto fica idêntica: ${url}`, async () => {
     const ctx = campanhaCtx()
     ctx.fontes = ctx.fontes.map((fonte) => fonte.id === 'B01'
       ? { ...fonte, url, localizador: url }
@@ -2110,7 +2115,7 @@ for (const url of URLS_PRODUCAO) {
   })
 }
 
-Deno.test('hotfix1k termo jurídico criado pelo saneamento sai; o que já era palavra inteira fica', async () => {
+testLegado('hotfix1k termo jurídico criado pelo saneamento sai; o que já era palavra inteira fica', async () => {
   const tituloRuim = 'O grupo praticou cri"AP_E777"me.'
   const ctxTitulo = campanhaCtx()
   ctxTitulo.fontes = ctxTitulo.fontes.map((fonte) => fonte.id === 'B01'
@@ -2165,7 +2170,7 @@ Deno.test('hotfix1k termo jurídico criado pelo saneamento sai; o que já era pa
   eq(finalBom.fontes_detalhe.B01.titulo, tituloBom, JSON.stringify(finalBom.fontes_detalhe))
 })
 
-Deno.test('hotfix1l id do recorte sai da URL no texto; URL real fica', async () => {
+testLegado('hotfix1l id do recorte sai da URL no texto; URL real fica', async () => {
   const ctx = campanhaCtx()
   ctx.relacoes = [
     ...ctx.relacoes,
@@ -2194,7 +2199,7 @@ Deno.test('hotfix1l id do recorte sai da URL no texto; URL real fica', async () 
   for (const url of URLS_PRODUCAO) assert(texto.includes(url), url)
 })
 
-Deno.test('hotfix1l campo url da fonte fica idêntico à v17', async () => {
+testLegado('hotfix1l campo url da fonte fica idêntico à v17', async () => {
   const url = 'https://example.com/acervo/OP2021.pdf'
   const ctx = campanhaCtx()
   ctx.fontes = ctx.fontes.map((fonte) => fonte.id === 'B01' ? { ...fonte, url } : fonte)
@@ -2225,7 +2230,7 @@ Deno.test('hotfix1l campo url da fonte fica idêntico à v17', async () => {
   }
 })
 
-Deno.test('hotfix1l aspas ficam balanceadas quando o código sai da citação', async () => {
+testLegado('hotfix1l aspas ficam balanceadas quando o código sai da citação', async () => {
   const ctx = campanhaCtx()
   ctx.relacoes = [
     ...ctx.relacoes,
@@ -2251,7 +2256,7 @@ Deno.test('hotfix1l aspas ficam balanceadas quando o código sai da citação', 
   assert(texto.includes('https://example.com/acervo/BR101.pdf'), texto)
 })
 
-Deno.test('hotfix1m ocorrência de termo jurídico fora de URL: a URL não autoriza o que o corte cria', async () => {
+testLegado('hotfix1m ocorrência de termo jurídico fora de URL: a URL não autoriza o que o corte cria', async () => {
   const pedido = (ctx: ChatContextPayload) => rodarModelo({
     ctx,
     agora: 30_000,
@@ -2288,7 +2293,7 @@ Deno.test('hotfix1m ocorrência de termo jurídico fora de URL: a URL não autor
   eq(finalDobro.fontes_detalhe.B01.titulo, 'Documento', JSON.stringify(finalDobro.fontes_detalhe))
 })
 
-Deno.test('hotfix1n tag no nome não leva termo jurídico ao fecho', async () => {
+testLegado('hotfix1n tag no nome não leva termo jurídico ao fecho', async () => {
   const ctx = campanhaCtx()
   ctx.entidades = ctx.entidades.map((item) => item.id === 'casa_ms'
     ? { ...item, nome: 'Casa cri<AP_E777>me' }
@@ -2312,7 +2317,7 @@ Deno.test('hotfix1n tag no nome não leva termo jurídico ao fecho', async () =>
   assert(texto.includes('O contrato de 1936 ficou registrado no papel citado.'), texto)
 })
 
-Deno.test('hotfix1n apóstrofo não corta a URL', async () => {
+testLegado('hotfix1n apóstrofo não corta a URL', async () => {
   const url = "https://example.com/acervo/d'Oliveira/BR101/1936.pdf"
   const r = await rodarModelo({
     agora: 30_000,
