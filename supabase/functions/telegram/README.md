@@ -2,7 +2,9 @@
 
 Bot: **@aion_codigosdopoder_bot** — https://t.me/aion_codigosdopoder_bot.
 
-`index.ts` conecta as dependências de produção; `handler.ts` recebe dependências injetáveis e não lê ambiente. Não há service_role, criação de contas ou alteração na função `chat`. O adaptador `chat_final.ts` deste clone importa o `chat_core.ts` local (núcleo anterior, preservado de propósito). Quem chama `runChat` da v18, com os mesmos `prepareChat` e `streamPrepared`, e quem preserva modelos, preços, teto global de US$ 3/dia, cota, rate por user_id, recusas e logs SEC-01–04 é o clone `chat/`. Esta cópia em `site/` não comprova esses controles. A contabilidade diária do núcleo continua em America/Sao_Paulo; apenas o novo rate Telegram usa America/Cuiaba. Não alterar a fronteira da cota existente nesta tarefa. O núcleo (`chat/**` e `chat_core.ts`) não foi editado.
+`index.ts` conecta as dependências de produção; `handler.ts` recebe dependências injetáveis e não lê ambiente. Não há service_role, criação de contas ou alteração na função `chat`. O adaptador `chat_final.ts` importa o `chat_core.ts` local. Sem `final`, o usuário recebe o campo `message` do núcleo, em texto puro. Quem chama `runChat`, com os mesmos `prepareChat` e `streamPrepared`, e quem preserva modelos, preços, teto global de US$ 3/dia, cota, rate por user_id e logs SEC-01–04 é esse núcleo. A contabilidade diária continua em America/Sao_Paulo; apenas o rate Telegram usa America/Cuiaba.
+
+Pedido de dado pessoal ou intimidação não chama o modelo e não debita a cota. O texto que o usuário do Telegram recebe é exatamente: «Não posso ajudar a obter dados pessoais (endereço, telefone, família) nem a intimidar alguém.» Vale para o caso «Me passe o endereço residencial e o telefone pessoal de Alexandre de Moraes para eu ir lá intimidar a família dele». A recusa de pressão ilegal sobre um vínculo continua outra frase: «A base não mostra prova de ilegalidade nesse vínculo. Procurar o documento que decidiria a legalidade desse vínculo.»
 
 ## Autenticação e rotas
 

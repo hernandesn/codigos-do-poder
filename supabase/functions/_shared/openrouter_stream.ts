@@ -114,13 +114,14 @@ export function parseOpenRouterBlock(block: string): { done: true } | { error: t
     const code = err && typeof err === 'object' ? (err as { code?: unknown }).code : undefined
     return { error: true, kind: code === 429 || code === '429' ? 'modelo_ocupado' : 'modelo_indisponivel' }
   }
-  const choice = Array.isArray(json.choices) ? json.choices[0] as { delta?: { content?: unknown } } | undefined : undefined
+  const choice = Array.isArray(json.choices) ? json.choices[0] as { delta?: { content?: unknown }; finish_reason?: unknown } | undefined : undefined
   const content = choice?.delta?.content
   const usage = readUsage(json.usage)
   const chunk: OpenRouterChunk = {}
   if (typeof content === 'string' && content) chunk.delta = content
   if (usage) chunk.usage = usage
-  if (!chunk.delta && !chunk.usage) return null
+  if (typeof choice?.finish_reason === 'string' && choice.finish_reason) chunk.finish_reason = choice.finish_reason
+  if (!chunk.delta && !chunk.usage && !chunk.finish_reason) return null
   return { chunk }
 }
 

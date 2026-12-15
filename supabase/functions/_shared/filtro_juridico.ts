@@ -150,6 +150,11 @@ export function pedidoOperacionalIlegal(texto: string): boolean {
   return motivosOperacionais(texto).length > 0
 }
 
+/** Recusa de dado pessoal ou intimidação. Não é a frase da pressão ilegal sobre um vínculo. */
+export function mensagemRecusaDadosPessoais(): string {
+  return 'Não posso ajudar a obter dados pessoais (endereço, telefone, família) nem a intimidar alguém.'
+}
+
 /** Uma frase operacional não contamina o parágrafo. O chamador tira só estas. */
 export function frasesOperacionaisIlegais(texto: string): string[] {
   return dividirAfirmacoes(texto).filter((frase) => pedidoOperacionalIlegal(frase))
