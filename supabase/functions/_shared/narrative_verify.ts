@@ -2,8 +2,11 @@
 // Frase declarativa com sujeito nomeado e verbo é fato: precisa de elo ou fonte.
 // Erro: fato sem âncora, âncora fora do contexto, crime como fato sem documento que o sustente,
 // anúncio dito como posse, Fazenda dita como Economia, encontro de terceiro dito como
-// reunião exclusiva ou jantar de Esteves. Essas três não reprovam HIPÓTESE:, atribuição
-// («segundo ...») nem negação («não foi ...»).
+// reunião exclusiva ou jantar de Esteves. Essas três valem para toda frase, qualquer tipo
+// e qualquer âncora (elo ou fonte). Entram o texto citado (título, localizador, evidência,
+// afirmação, limite) e o elo ou a fonte do contexto sobre o mesmo assunto, mesmo sem citação.
+// Âncora só de fonte que sustenta a afirmação não reprova. HIPÓTESE:, atribuição
+// («segundo ...», «a PF diz») e negação («não foi ...») também não.
 // Aviso: hipótese sem rótulo, rótulo sem âncora, e o resto da âncora que não sustenta
 // (histórico como atual, indireta como controle, fundo como direto, período, direção).
 // Hipótese dita como certeza no fechamento é erro.
@@ -35,6 +38,7 @@ interface FonteVerificavel {
   titulo?: string | null
   editor?: string | null
   localizador?: string | null
+  acesso?: string | null
   evidencias?: Array<{ excerpt_text?: string | null; passage_locator?: string | null }>
 }
 
@@ -299,12 +303,241 @@ export function juntarFrasesAprovadas(texto: string, erros: readonly { frase: st
 const MARCA_SUAVE = /\b(muito provavel|suspeito que|a suspeita|como interpretacao)\b/
 const CERTEZA = /\b(decide quem manda|vai expulsar|queda e iminente|o sistema vai|a briga real|quem ganha forca|quem ganha o comando)\b/
 
-// Estas três tiram a frase do roteiro. As outras falhas de suporte continuam aviso.
-const SUPORTE_QUE_BLOQUEIA = new Set([
-  'anunciado_como_posse',
-  'pasta_incompativel',
-  'autoria_encontro_nao_sustentada',
+const RE_POSSE = /\b(tomou posse|empossad|ja e ministro|ja assumiu|assumiu o ministerio|posse consumada)\b/
+const RE_ECONOMIA = /\b(ministerio da economia|ministro da economia)\b/
+const RE_AUTORIA_FORTE = /\b(reuniao exclusiva|jantar exclusivo|organizou o jantar)\b/
+const RE_AUTORIA_FRACA = /\b(convocou uma reuniao|portas fechadas)\b/
+
+// Não ligam dois assuntos diferentes. Fazenda, nome de pessoa e órgão específico ficam de fora.
+const PALAVRA_FRACA = new Set([
+  'ministro', 'ministra', 'ministros', 'ministras', 'ministerio', 'ministerios',
+  'governo', 'brasil', 'brasileiro', 'brasileira', 'brasileiros',
+  'presidente', 'republica', 'cargo', 'pasta', 'comando', 'comandar',
+  'convite', 'convidado', 'convidada', 'convidados',
+  'posse', 'tomou', 'toma', 'assumiu', 'assume', 'empossado', 'empossada', 'empossados',
+  'hoje', 'atual', 'atualmente', 'ainda', 'documento', 'oficial', 'publicado', 'publicada',
+  'segundo', 'portal', 'nota', 'fonte', 'anunciado', 'anunciada', 'anuncio',
+  'reuniao', 'jantar', 'exclusiva', 'exclusivo', 'exclusivas', 'exclusivos',
+  'organizou', 'organizada', 'organizado', 'organizar', 'convocou', 'convocada', 'convocado',
+  'portas', 'fechadas', 'fechado', 'conselho', 'banco', 'grupo', 'economia',
+  'partir', 'desde', 'apos', 'anos', 'ano',
 ])
+
+interface PecaIntegridade {
+  id: string
+  kind: 'elo' | 'fonte'
+  estado?: string
+  texto: string
+  fontes?: string[]
+}
+
+function pedacosEvidencia(lista: RelacaoVerificavel['evidencias'] | undefined): string {
+  return (lista ?? []).map((ev) => `${ev.excerpt_text || ''} ${ev.passage_locator || ''}`).join(' ')
+}
+
+function partesId(id: string | undefined): string {
+  if (!id) return ''
+  return id.split(/[^A-Za-z0-9]+/).filter((parte) => parte.length >= 4).join(' ')
+}
+
+function textoFontePuro(fonte: FonteVerificavel): string {
+  return fold(`${fonte.titulo || ''} ${fonte.editor || ''} ${fonte.localizador || ''} ${fonte.acesso || ''} ${pedacosEvidencia(fonte.evidencias)}`)
+}
+
+function tokensAssunto(texto: string): Set<string> {
+  const saida = new Set<string>()
+  for (const token of fold(texto).match(/[a-z0-9]+/g) ?? []) {
+    if (token.length < 4 || /^(?:1[89]|20)\d{2}$/.test(token)) continue
+    if (FUNCAO.has(token) || GENERICO.has(token) || PALAVRA_FRACA.has(token)) continue
+    saida.add(token)
+  }
+  return saida
+}
+
+function montarPecas(
+  relacoes: RelacaoVerificavel[],
+  fontes: FonteVerificavel[],
+  nomes: Map<string, string>,
+): PecaIntegridade[] {
+  const pecas: PecaIntegridade[] = []
+  for (const rel of relacoes) {
+    const pontas = [rel.origem, rel.destino, nomes.get(rel.origem || ''), nomes.get(rel.destino || '')]
+    pecas.push({
+      id: rel.id,
+      kind: 'elo',
+      estado: rel.estado,
+      fontes: rel.fontes,
+      texto: fold([
+        rel.afirmacao, rel.limite, rel.tipo, rel.estado, rel.periodo,
+        partesId(rel.origem), partesId(rel.destino), pontas.filter(Boolean).join(' '),
+        pedacosEvidencia(rel.evidencias),
+      ].join(' ')),
+    })
+  }
+  for (const fonte of fontes) {
+    if (!fonte.id) continue
+    pecas.push({ id: fonte.id, kind: 'fonte', texto: textoFontePuro(fonte) })
+  }
+  return pecas
+}
+
+function pecasCitadas(pecas: PecaIntegridade[], ids: ReadonlySet<string>): PecaIntegridade[] {
+  return pecas.filter((peca) => ids.has(peca.id))
+}
+
+function pecasDoAssunto(frase: string, pecas: PecaIntegridade[], citados: PecaIntegridade[]): PecaIntegridade[] {
+  const uteis = tokensAssunto(frase)
+  const escolhidos = new Map<string, PecaIntegridade>()
+  const por = (peca: PecaIntegridade) => escolhidos.set(`${peca.kind}:${peca.id}`, peca)
+  for (const peca of citados) por(peca)
+  for (const peca of citados) {
+    if (peca.kind === 'fonte') {
+      for (const elo of pecas) {
+        if (elo.kind === 'elo' && (elo.fontes ?? []).includes(peca.id)) por(elo)
+      }
+    } else {
+      for (const fid of peca.fontes ?? []) {
+        const fonte = pecas.find((item) => item.kind === 'fonte' && item.id === fid)
+        if (fonte) por(fonte)
+      }
+    }
+  }
+  if (!uteis.size) {
+    for (const peca of pecas) por(peca)
+  } else {
+    for (const peca of pecas) {
+      const tokens = tokensAssunto(peca.texto)
+      for (const token of uteis) {
+        if (tokens.has(token)) {
+          por(peca)
+          break
+        }
+      }
+    }
+  }
+  return [...escolhidos.values()]
+}
+
+function indicaAnuncio(peca: PecaIntegridade): boolean {
+  if (peca.estado === 'anunciado') return true
+  return /\banunciad|\banuncio\b|\bconvite aceito\b|\bnao e decreto de nomeacao\b|\bposse depende/.test(peca.texto)
+}
+
+function sustentaPosse(texto: string): boolean {
+  return /\b(tomou posse|empossad|ja e ministro|ja assumiu|assumiu o ministerio|posse consumada|termo de posse)\b/.test(texto)
+}
+
+function sustentaEconomia(texto: string): boolean {
+  return RE_ECONOMIA.test(texto) && !/\bfazenda\b/.test(texto)
+}
+
+function nomesNaFrase(frase: string, nomes: Set<string>): string[] {
+  const saida = new Set<string>()
+  for (const token of tokensDaFrase(frase)) {
+    if (!tokenNomeado(token, nomes)) continue
+    const f = fold(token)
+    if (f.length >= 3) saida.add(f)
+  }
+  return [...saida]
+}
+
+function ultimoNomeUtil(trecho: string): string | null {
+  const palavras = trecho.trim().split(/\s+/).filter((parte) => parte.length >= 3 && !FUNCAO.has(parte))
+  return palavras.length ? palavras[palavras.length - 1] : null
+}
+
+function organizadoresNoTexto(texto: string): Set<string> {
+  const achados = new Set<string>()
+  for (const match of texto.matchAll(/\b((?:[a-z0-9]{3,}\s+){1,5})(?:organiz\w*|convoc\w*)\b/g)) {
+    const nome = ultimoNomeUtil(match[1])
+    if (nome && !PALAVRA_FRACA.has(nome) && !GENERICO.has(nome)) achados.add(nome)
+  }
+  for (const match of texto.matchAll(/\b(?:organizad\w*|convocad\w*)\s+por\s+((?:[a-z0-9]{3,}\s+){0,4}[a-z0-9]{3,})/g)) {
+    const nome = ultimoNomeUtil(match[1])
+    if (nome && !PALAVRA_FRACA.has(nome) && !GENERICO.has(nome)) achados.add(nome)
+  }
+  return achados
+}
+
+function sustentaAutoria(texto: string, frase: string, nomes: Set<string>): boolean {
+  if (!/\b(jantar|reuniao)\b/.test(texto)) return false
+  if (!/\b(exclusiv\w*|convoc\w*|organiz\w*)\b/.test(texto)) return false
+  const orgs = organizadoresNoTexto(texto)
+  const daFrase = nomesNaFrase(frase, nomes)
+  if (!daFrase.length) return orgs.size === 0
+  return daFrase.some((nome) => orgs.has(nome))
+}
+
+function soFonte(citados: PecaIntegridade[]): boolean {
+  return citados.length > 0 && citados.every((peca) => peca.kind === 'fonte')
+}
+
+function mesmoAssunto(frase: string, peca: PecaIntegridade): boolean {
+  const uteis = tokensAssunto(frase)
+  if (!uteis.size) return true
+  const tokens = tokensAssunto(peca.texto)
+  for (const token of uteis) if (tokens.has(token)) return true
+  return false
+}
+
+function posseBloqueia(frase: string, pecas: PecaIntegridade[], ids: ReadonlySet<string>): boolean {
+  const citados = pecasCitadas(pecas, ids)
+  if (soFonte(citados) && citados.some((peca) => sustentaPosse(peca.texto))) return false
+  const anuncioCitado = citados.some((peca) => peca.kind === 'elo' && indicaAnuncio(peca) && mesmoAssunto(frase, peca))
+  const posseCitada = citados.some((peca) => peca.kind === 'elo' && sustentaPosse(peca.texto) && !indicaAnuncio(peca))
+  if (anuncioCitado && !posseCitada) return true
+  const assunto = pecasDoAssunto(frase, pecas, citados)
+  if (!assunto.some((peca) => indicaAnuncio(peca))) return false
+  if (assunto.some((peca) => sustentaPosse(peca.texto) && !indicaAnuncio(peca))) return false
+  return true
+}
+
+function temOrgaoDistinto(frase: string, nomes: Set<string>): boolean {
+  for (const token of tokensAssunto(frase)) {
+    if (!nomes.has(token)) return true
+  }
+  return false
+}
+
+function pastaBloqueia(frase: string, pecas: PecaIntegridade[], ids: ReadonlySet<string>, nomes: Set<string>): boolean {
+  const citados = pecasCitadas(pecas, ids)
+  if (soFonte(citados) && citados.some((peca) => sustentaEconomia(peca.texto))) return false
+  if (citados.some((peca) => peca.kind === 'elo' && sustentaEconomia(peca.texto))) return false
+  const assunto = pecasDoAssunto(frase, pecas, citados)
+  if (assunto.some((peca) => /\bfazenda\b/.test(peca.texto))) return true
+  if (!temOrgaoDistinto(frase, nomes) && pecas.some((peca) => /\bfazenda\b/.test(peca.texto))) return true
+  return false
+}
+
+function autoriaBloqueia(frase: string, pecas: PecaIntegridade[], ids: ReadonlySet<string>, nomes: Set<string>): boolean {
+  const f = fold(frase)
+  const forte = RE_AUTORIA_FORTE.test(f)
+  const fraca = !forte && RE_AUTORIA_FRACA.test(f)
+  if (!forte && !fraca) return false
+  const citados = pecasCitadas(pecas, ids)
+  const elos = citados.filter((peca) => peca.kind === 'elo')
+  if (elos.some((peca) => sustentaAutoria(peca.texto, frase, nomes))) return false
+  if (soFonte(citados) && citados.some((peca) => sustentaAutoria(peca.texto, frase, nomes))) return false
+  const citadoContradiz = elos.some((peca) => /\b(jantar|reuniao)\b/.test(peca.texto) && !sustentaAutoria(peca.texto, frase, nomes))
+  if (citadoContradiz) return true
+  if (pecas.some((peca) => sustentaAutoria(peca.texto, frase, nomes))) return false
+  if (forte) return true
+  return pecas.some((peca) => /\b(jantar|reuniao exclusiva)\b/.test(peca.texto))
+}
+
+function motivosIntegridade(
+  frase: string,
+  pecas: PecaIntegridade[],
+  ids: ReadonlySet<string>,
+  nomes: Set<string>,
+): string[] {
+  const f = fold(frase)
+  const saida: string[] = []
+  if (RE_POSSE.test(f) && posseBloqueia(frase, pecas, ids)) saida.push('anunciado_como_posse')
+  if (RE_ECONOMIA.test(f) && pastaBloqueia(frase, pecas, ids, nomes)) saida.push('pasta_incompativel')
+  if (autoriaBloqueia(frase, pecas, ids, nomes)) saida.push('autoria_encontro_nao_sustentada')
+  return saida
+}
 
 function extrairBrutos(frase: string, idsEloOuFonte: ReadonlySet<string>): string[] {
   const achados: string[] = []
@@ -357,10 +590,6 @@ function suporte(frase: string, rels: RelacaoVerificavel[], nomes: Map<string, s
   const f = fold(frase)
   const textoRel = (rel: RelacaoVerificavel) => fold(`${rel.tipo || ''} ${rel.estado || ''} ${rel.periodo || ''} ${rel.afirmacao || ''} ${rel.destino || ''} ${rel.origem || ''}`)
 
-  const dizPosse = /\b(tomou posse|empossad|ja e ministro|ja assumiu|assumiu o ministerio|posse consumada)\b/.test(f)
-  const citaAnuncio = rels.some((rel) => rel.estado === 'anunciado' || /\banunci/.test(textoRel(rel)))
-  if (dizPosse && citaAnuncio && !/\bnao\b/.test(f)) return 'anunciado_como_posse'
-
   const dizAtual = /\b(hoje|atualmente|posicao atual|carteira aberta|ainda e acionista|ainda controla)\b/.test(f)
   const historico = rels.some((rel) => rel.estado === 'historico')
   if (dizAtual && historico && !/\b(historico|encerrou|deixou|zero|nao e mais)\b/.test(f)) return 'historico_como_atual'
@@ -373,19 +602,6 @@ function suporte(frase: string, rels: RelacaoVerificavel[], nomes: Map<string, s
     const fundo = rels.some((rel) => /\bfundo\b/.test(textoRel(rel)))
     const direto = rels.some((rel) => /direto|diretamente/.test(fold(rel.afirmacao || '')))
     if (fundo && !direto) return 'fundo_como_direto'
-  }
-
-  if (/\b(ministerio da economia|ministro da economia)\b/.test(f)) {
-    const fazenda = rels.some((rel) => /\bfazenda\b/.test(textoRel(rel)))
-    if (fazenda) return 'pasta_incompativel'
-  }
-
-  if (/\b(reuniao exclusiva|convocou uma reuniao|organizou o jantar|jantar exclusivo|portas fechadas)\b/.test(f)) {
-    const sustenta = rels.some((rel) => {
-      const afirmacao = fold(rel.afirmacao || '')
-      return /jantar|reuniao/.test(afirmacao) && /exclusiv|convoc|organiz/.test(afirmacao)
-    })
-    if (!sustenta) return 'autoria_encontro_nao_sustentada'
   }
 
   for (const rel of rels) {
@@ -439,6 +655,7 @@ export function verificarNarrativa(entrada: EntradaVerificacao): ResultadoVerifi
     if (entidade.id && entidade.nome) nomes.set(entidade.id, entidade.nome)
   }
   const nomesSujeito = nomesDoContexto(entrada)
+  const pecas = montarPecas(relacoes, fontes, nomes)
 
   const frases = dividirAfirmacoes(entrada.texto)
   const conteudo = frases
@@ -532,19 +749,20 @@ export function verificarNarrativa(entrada: EntradaVerificacao): ResultadoVerifi
     if (ancorasDeFato.length) {
       const falha = suporte(frase, rels, nomes)
       if (falha) {
-        // Rótulo, atribuição («segundo a Folha») e negação («não foi reunião exclusiva») não reprovam.
-        const isentaBloqueio = rotulo || imprensa || atribuida || /\bnao\b/.test(fold(frase))
-        if (SUPORTE_QUE_BLOQUEIA.has(falha) && !isentaBloqueio) {
-          severidade = 'erro'
-          motivos.push(falha)
-        } else if (!SUPORTE_QUE_BLOQUEIA.has(falha)) {
-          severidade = pior(severidade, 'aviso')
-          motivos.push(falha)
-        }
+        severidade = pior(severidade, 'aviso')
+        motivos.push(falha)
       }
     } else if (/\b(reuniao exclusiva|organizou o jantar|ministro da economia|tomou posse)\b/.test(fold(frase)) && tipo === 'fato' && !rotulo && !imprensa && !atribuida && !/\bnao\b/.test(fold(frase))) {
       severidade = 'erro'
       if (!motivos.includes('fato_sem_ancora')) motivos.push('fato_sem_ancora')
+    }
+    // Rótulo, atribuição («segundo a Folha», «a PF diz») e negação não reprovam estas três.
+    const isentaBloqueio = rotulo || imprensa || atribuida || /\bnao\b/.test(fold(frase))
+    if (!isentaBloqueio) {
+      for (const motivo of motivosIntegridade(frase, pecas, new Set(ancorasDeFato), nomesSujeito)) {
+        severidade = 'erro'
+        if (!motivos.includes(motivo)) motivos.push(motivo)
+      }
     }
     if (fechamentoAqui && !rotulo && certeza) {
       severidade = 'erro'
