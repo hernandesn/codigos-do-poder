@@ -31,6 +31,7 @@ from radar_redigir import (
     impacto_vago,
     problemas_atribuicao,
     problemas_cinco,
+    _bloco_citado,
     _cinco_isenta,
     _corpo_lacuna,
     _corpo_leitura,
@@ -1360,6 +1361,55 @@ class EnchimentoEDescarteTest(unittest.TestCase):
         ordem = problemas_cinco(fora, 1)
         self.assertIn('cinco_ordem', ordem)
         self.assertNotIn('cinco_sem_ancora', ordem)
+        self.assertFalse(_corpo_lacuna(
+            'a base nao traz registro sobre o contrato nem o banco esta com o recurso.'
+        ))
+        self.assertFalse(_cinco_isenta(
+            'Quem ganha: A base não traz registro sobre o contrato nem o banco está com o recurso.'
+        ))
+        self.assertIn(
+            'cinco_sem_ancora',
+            problemas_cinco(cinco(
+                'Quem ganha: A base não traz registro sobre o contrato nem o banco está com o recurso.'
+            ), 1),
+        )
+        self.assertFalse(_corpo_lacuna(
+            'a base nao traz registro sobre a corretora, os bancos sao os perdedores.'
+        ))
+        self.assertFalse(_cinco_isenta(
+            'Quem perde: A base não traz registro sobre a corretora, os bancos são os perdedores.'
+        ))
+        self.assertFalse(_corpo_lacuna(
+            'a base nao traz registro sobre o contrato, ficando o banco com o ganho.'
+        ))
+        self.assertFalse(_corpo_lacuna(
+            'a base nao traz registro sobre o contrato; ha favorecimento ao banco.'
+        ))
+        self.assertFalse(_corpo_lacuna(
+            'a base nao traz registro sobre o contrato da corretora do banco no limite do fundo de pensao da uniao.'
+        ))
+        self.assertTrue(_corpo_lacuna('lacuna.'))
+        self.assertTrue(_corpo_lacuna('sem registro no insumo.'))
+        self.assertTrue(_corpo_lacuna('a base nao tem cobertura documentada sobre as aliancas.'))
+        self.assertTrue(_cinco_isenta('Quem ganha: lacuna.'))
+        self.assertTrue(_cinco_isenta('Quem ganha: sem registro no insumo.'))
+        for frase in (
+            'A base não traz registro sobre o contrato nem o banco está com o recurso.',
+            'A base não traz registro sobre a corretora, os bancos são os perdedores.',
+            'A base não traz registro sobre o contrato e o banco fica com o ganho.',
+            'A base não traz registro sobre o contrato, ficando o banco com o ganho.',
+            'A base não traz registro sobre o contrato; há favorecimento ao banco.',
+            'Folha informou o fato [1]. A base não traz registro sobre o contrato e o banco fica com o ganho.',
+        ):
+            self.assertFalse(_bloco_citado(frase), frase)
+        for frase in (
+            'A base não traz registro sobre o contrato.',
+            'A base não tem cobertura documentada sobre as alianças.',
+            'A base não tem cobertura do Banco Master, de Daniel Vorcaro nem dos ministros citados.',
+            'A base não traz registro sobre QI Tech nem sobre os acionistas citados.',
+            'Folha informou o fato [1]. A base não traz registro sobre o contrato.',
+        ):
+            self.assertTrue(_bloco_citado(frase), frase)
         self.assertIn('segunda oração', dica_motivos(['R4:cinco_sem_ancora']))
         self.assertIn('rótulo repetido', dica_motivos(['R4:cinco_repetido']))
         self.assertIn('nesta ordem', dica_motivos(['R4:cinco_ordem']))
