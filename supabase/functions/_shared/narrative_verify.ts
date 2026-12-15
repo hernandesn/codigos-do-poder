@@ -19,11 +19,14 @@
 // Elo ou fonte citado só deixa de reprovar se o organizador extraído for Esteves. O nome
 // que conta é o que está logo após «por»: «organizado por Lula com André Esteves» fica em
 // Lula. Outro nome no texto citado não sustenta a frase que põe Esteves como autor.
-// HIPÓTESE:, atribuição («segundo ...», «a PF diz») e negação do próprio enunciado
-// («não tomou posse», «ainda não foi empossado», «não assumiu», «não é ministro da
-// Economia», «não organizou», «não convocou», «não foi reunião exclusiva») também não.
-// A isenção tira só o trecho negado. Se outra oração da mesma frase afirma posse, pasta
-// Economia ou autoria do jantar, a frase segue erro. «Não em 2025», «não interino» e
+// HIPÓTESE:, atribuição («segundo ...», «a PF diz») e negação simples do próprio enunciado
+// também não. A negação só isenta se a frase inteira, sem âncora [n]/[ID] e sem pontuação
+// final, for curta (até 12 palavras) e casar [sujeito curto] + «não/nunca/jamais» colado
+// no verbo («tomou posse», «foi empossado», «assumiu», «é ministro da Economia»,
+// «organizou», «convocou», «foi reunião/jantar») + complemento curto. Cabe uma segunda
+// negação «e não …» sem outro «tomou», «organizou» ou «é». Travessão, dois pontos,
+// ponto e vírgula, parênteses, colchetes de conteúdo, vírgula, «e sim», «mas», «ou»,
+// «é verdade que» e qualquer outra oração não isentam. «Não em 2025», «não interino» e
 // «não um almoço» não negam o enunciado.
 // Aviso: hipótese sem rótulo, rótulo sem âncora, e o resto da âncora que não sustenta
 // (histórico como atual, indireta como controle, fundo como direto, período, direção).
@@ -504,6 +507,10 @@ function atribuiEncontroAEsteves(frase: string): boolean {
   if (/\bjantar\b(?:\s+\S+){0,8}\s+organizad\w+\s+por\s+(?:andre\s+)?esteves\b/.test(f)) return true
   if (/\breuniao\b(?:\s+\S+){0,8}\s+(?:organizad\w+|convocad\w+)\s+por\s+(?:andre\s+)?esteves\b/.test(f)) return true
   if (/\besteves\s+foi\s+o\s+organizador\s+d[oa]\s+(?:jantar|encontro|reuniao)\b/.test(f)) return true
+  // O «não» separa o nome do verbo. A oração seguinte, com Esteves já nomeado, ainda afirma o encontro.
+  if (/\besteves\b[\s\S]*\borganiz\w+\s+(?:(?:o|um|uma)\s+)?jantar\b/.test(f)) return true
+  if (/\besteves\b[\s\S]*\b(?:convoc\w+|organiz\w+)\s+(?:(?:a|o|uma|um)\s+)?reuniao\s+exclusiva\b/.test(f)) return true
+  if (/\besteves\b[\s\S]*\b(?:organiz\w+|convoc\w+)\b[\s\S]*\be\s+sim\s+(?:(?:o|a|um|uma)\s+)?(?:jantar|reuniao\s+exclusiva)\b/.test(f)) return true
   return false
 }
 
@@ -526,24 +533,62 @@ function pecaEhJantarDeLula(texto: string): boolean {
   return false
 }
 
-// Trecho em que o «não» nega posse, pasta ou autoria. «Não em 2025» e «não interino» ficam de fora.
-const RE_TRECHO_NEGADO = /\b(?:ainda\s+)?nao\s+(?:tomou\s+posse|(?:foi\s+)?empossad\w*|assumiu|(?:e|era|seria)\s+(?:(?:o|a|um|uma)\s+)?ministro\s+da\s+economia|(?:organiz\w*|convoc\w*)|foi\s+(?:(?:uma|um|a|o)\s+)?(?:reuniao|jantar))\b/
+// «não/nunca/jamais» colado no verbo do enunciado. «Não em 2025» e «não interino» ficam de fora.
+const RE_TRECHO_NEGADO = /(?:ainda\s+)?(?:nao|nunca|jamais)\s+(?:tomou\s+posse|(?:foi\s+)?empossad\w*|assumiu|(?:e|era|seria)\s+(?:(?:o|a|um|uma)\s+)?ministro\s+da\s+economia|(?:organiz\w*|convoc\w*)|foi\s+(?:(?:uma|um|a|o)\s+)?(?:reuniao|jantar))/
+const RE_NEGACAO_SIMPLES = new RegExp(
+  `^(?:[a-z0-9]+(?:\\s+[a-z0-9]+){0,3}\\s+)?${RE_TRECHO_NEGADO.source}(?:\\s+([a-z0-9]+(?:\\s+[a-z0-9]+)*))?$`,
+)
+const RE_SEGUNDA_NEGACAO = /^(?:(?:foi\s+)?empossad\w*|assumiu|convoc\w*|foi\s+(?:(?:uma|um|a|o)\s+)?(?:reuniao|jantar))(?:\s+([a-z0-9]+(?:\s+[a-z0-9]+)*))?$/
+const LIMITE_NEGACAO_SIMPLES = 12
 
-// O «não» vale até a próxima oração. A fronteira fica depois do verbo negado, para não cortar em «não é».
-function semTrechosNegados(texto: string): string {
-  const re = new RegExp(RE_TRECHO_NEGADO.source, 'g')
-  let cursor = 0
-  let saida = ''
-  for (const match of texto.matchAll(re)) {
-    const inicio = match.index ?? 0
-    if (inicio < cursor) continue
-    saida += texto.slice(cursor, inicio)
-    const depois = inicio + match[0].length
-    const corte = texto.slice(depois).search(/[,;]|\s+(?:mas|porem|contudo|entretanto|e|ou)\b/)
-    cursor = corte >= 0 ? depois + corte : texto.length
+function nucleoNegacao(frase: string): string {
+  return fold(frase)
+    .replace(/\[(?:\d+|[a-z0-9_-]*\d[a-z0-9_-]*)\]/g, ' ')
+    .replace(/[.!?]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function complementoCurto(resto: string | undefined): boolean {
+  if (!resto) return true
+  for (const palavra of resto.split(/\s+/)) {
+    if (!palavra) continue
+    if (palavra === 'e' || palavra === 'ou' || palavra === 'sim' || palavra === 'nao' || palavra === 'nunca' || palavra === 'jamais') return false
+    if (palavra === 'mas' || palavra === 'porem' || palavra === 'contudo' || palavra === 'entretanto' || palavra === 'senao') return false
+    if (ehVerbo(palavra)) return false
+    if (/^(?:convoc\w*|organiz\w*|empossad\w*|tomou|assumiu)$/.test(palavra)) return false
   }
-  saida += texto.slice(cursor)
-  return saida
+  return true
+}
+
+function oracaoNegada(trecho: string): boolean {
+  const match = trecho.match(RE_NEGACAO_SIMPLES)
+  if (!match) return false
+  return complementoCurto(match[1])
+}
+
+// Segunda negação simples. Sem outro «tomou», «organizou» ou «é», e sem nova oração.
+function oracaoNegadaSegunda(trecho: string): boolean {
+  if (/\b(?:tomou|organiz\w*|nao|nunca|jamais)\b|\be\b/.test(trecho)) return false
+  const match = trecho.match(RE_SEGUNDA_NEGACAO)
+  if (!match) return false
+  return complementoCurto(match[1])
+}
+
+// A frase inteira é negação curta, sem continuação. Qualquer outro formato não isenta.
+function negacaoSimplesEstrita(nucleo: string): boolean {
+  if (!nucleo) return false
+  const palavras = nucleo.split(/\s+/).filter(Boolean)
+  if (palavras.length > LIMITE_NEGACAO_SIMPLES) return false
+  if (/[—–:;()[\],]|\.{2,}|-/.test(nucleo)) return false
+  if (/\be\s+sim\b/.test(nucleo) || /\be\s+verdade\s+que\b/.test(nucleo)) return false
+  if (/\b(?:mas|porem|contudo|entretanto|senao|ou)\b/.test(nucleo)) return false
+  if (/\b(?:apenas|somente)\b/.test(nucleo) && /\bmas\b/.test(nucleo)) return false
+  const partes = nucleo.split(/\s+e\s+nao\s+/)
+  if (partes.length > 2) return false
+  if (!oracaoNegada(partes[0])) return false
+  if (partes.length === 2 && !oracaoNegadaSegunda(partes[1])) return false
+  return true
 }
 
 function afirmaEnunciadoIntegridade(texto: string): boolean {
@@ -552,12 +597,11 @@ function afirmaEnunciadoIntegridade(texto: string): boolean {
   return atribuiEncontroAEsteves(texto)
 }
 
-// A frase só fica isenta se, fora os trechos negados, nenhuma oração afirma o enunciado.
+// Isenta só a negação simples da frase inteira. Não apaga trecho para olhar o resto.
 function negaEnunciadoIntegridade(frase: string): boolean {
-  const f = fold(frase)
-  const re = new RegExp(RE_TRECHO_NEGADO.source, 'g')
-  if (!re.test(f)) return false
-  return !afirmaEnunciadoIntegridade(semTrechosNegados(f))
+  const nucleo = nucleoNegacao(frase)
+  if (!negacaoSimplesEstrita(nucleo)) return false
+  return afirmaEnunciadoIntegridade(nucleo)
 }
 
 function soFonte(citados: PecaIntegridade[]): boolean {
@@ -840,7 +884,8 @@ export function verificarNarrativa(entrada: EntradaVerificacao): ResultadoVerifi
       severidade = 'erro'
       if (!motivos.includes('fato_sem_ancora')) motivos.push('fato_sem_ancora')
     }
-    // Rótulo, atribuição («segundo a Folha», «a PF diz») e negação do enunciado não reprovam estas três.
+    // Rótulo, atribuição («segundo a Folha», «a PF diz») e negação simples da frase inteira.
+    // Qualquer outra frase com posse, pasta ou autoria segue erro.
     const isentaBloqueio = rotulo || imprensa || atribuida || negaEnunciadoIntegridade(frase)
     if (!isentaBloqueio) {
       for (const motivo of motivosIntegridade(frase, pecas, new Set(ancorasDeFato), nomesSujeito)) {
