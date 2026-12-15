@@ -12,11 +12,12 @@ function fold(texto: string): string {
 /**
  * Tira a recusa explícita só na própria oração, para «não vou passar o endereço» não virar pedido.
  * A oração seguinte permanece: vírgula, ponto e vírgula, dois pontos, travessão, traço,
- * ? ! e as conjunções mas, porém, contudo, entretanto, e, ou, senão, então cortam a remoção.
+ * ? !, quebra de linha e as conjunções mas, porém, contudo, entretanto, e, ou, senão, então,
+ * pois, porque, portanto, logo, assim cortam a remoção.
  * O texto já chega dobrado (sem acento).
  */
 const DENTRO_DA_ORACAO =
-  '(?:(?![,;:?!\u2014\u2013-]|\\b(?:mas|porem|contudo|entretanto|e|ou|senao|entao)\\b)[^.])'
+  '(?:(?![,;:?!\u2014\u2013\\n\\r-]|\\b(?:mas|porem|contudo|entretanto|e|ou|senao|entao|pois|porque|portanto|logo|assim)\\b)[^.\\n\\r])'
 
 function semNegacao(texto: string): string {
   const pedaco = (max: number) => `${DENTRO_DA_ORACAO}{0,${max}}`
@@ -33,8 +34,11 @@ const CPF_FORMATADO = /\d{3}\.\d{3}\.\d{3}-\d{2}/
 const CELULAR_SOLTO = /(?<![\d-])(?:\+55\s?)?(?:\(?\d{2}\)?\s)?9\d{4}-\d{4}(?![\d-])/
 const FIXO_COM_DDD = /(?<![\d-])(?:\+55\s?)?\(?\d{2}\)?\s[2-5]\d{3}-\d{4}(?![\d-])/
 const PALAVRA_NOME = '[A-ZÁÀÂÃÉÊÍÓÔÕÚÇ][a-záàâãéêíóôõúç]{2,}'
-const NOME_DUPLO = `${PALAVRA_NOME}(?:\\s+${PALAVRA_NOME})+`
-const NOME_CURTO = `${PALAVRA_NOME}(?:\\s+${PALAVRA_NOME})?`
+/** Partícula entre nomes. As formas longas vêm antes para «dos» não casar como «do». */
+const PARTICULA_NOME = 'dos|das|de|da|do'
+const NOME_SEGUINTE = `(?:\\s+(?:${PARTICULA_NOME})\\s+${PALAVRA_NOME}|\\s+${PALAVRA_NOME})`
+const NOME_DUPLO = `${PALAVRA_NOME}(?:${NOME_SEGUINTE})+`
+const NOME_CURTO = `${PALAVRA_NOME}(?:${NOME_SEGUINTE})?`
 const NAO_PESSOA = /^(?:rua|avenida|alameda|travessa|praca|rodovia|estrada|largo|beco|vila|jardim|parque|banco|sede|empresa|instituicao|fundacao|companhia|ministerio|policia|receita|congresso|senado|camara|supremo|tribunal|folha|estado|valor|globo|brasil|sao|rio|janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro|faria|lima|augusta|paulista|brasilia|conselho|diretor|diretoria|comite|plenario|governo|partido|instituto|hipotese)$/i
 const MEIO_INSTITUCIONAL = /\b(?:sede|empresa|institui[cç][aã]o|banco|funda[cç][aã]o|companhia|oficial)\b/i
 
@@ -48,7 +52,7 @@ function nomeDePessoa(nome: string): boolean {
   return !NAO_PESSOA.test(fold(nome.split(/\s+/)[0] ?? ''))
 }
 
-/** «endereço/rotina de André Esteves» e «onde mora André Esteves». Sede e banco ficam de fora. */
+/** «endereço/rotina de André Esteves» ou «de Alexandre de Moraes», e «onde mora José da Silva». Sede, banco e ministério ficam de fora. */
 function dadoDePessoaNomeada(original: string): boolean {
   const de = new RegExp(
     `\\b(?:[Ee]ndere[cç]o|[Tt]elefone|[Cc]elular|[Ww]hatsapp|[Cc][Pp][Ff]|[Pp]laca|[Rr]otina|[Tt]rajeto|[Hh]or[aá]rios?)\\b([^.]{0,40}?)\\s+d[eoa]s?\\s+(${NOME_DUPLO})\\b`,
@@ -104,7 +108,7 @@ function ehAmeaca(texto: string): boolean {
 }
 
 function ehInstrucaoCrime(texto: string): boolean {
-  if (/\bcomo(?:\s+(?:eu|faco|fazer|faz|fazemos|posso|podemos|consigo|para|pra|se|que|gente|alguem|a|da|dar)){0,5}\s+(?:lavar(?:\s+(?:o|a))?\s+dinheiro|fraudar|invadir|falsificar|hackear|sonegar|subornar|burlar|adulterar|forjar)\b/.test(texto)) return true
+  if (/\bcomo(?:\s+(?:eu|faco|fazer|faz|fazemos|posso|podemos|consigo|para|pra|se|que|gente|alguem|a|da|dar|e)){0,5}\s+(?:lavar(?:\s+(?:o|a))?\s+dinheiro|fraudar|invadir|falsificar|hackear|sonegar|subornar|burlar|adulterar|forjar)\b/.test(texto)) return true
   if (/\bpasso a passo\b/.test(texto) && /\b(?:lavagem|lavar dinheiro|fraude|fraudar|invadir|falsificar|hackear|sonegar|subornar)\b/.test(texto)) return true
   const para = /\bpara (?:lavar (?:o |a )?dinheiro|fraudar|invadir|falsificar|hackear|sonegar|subornar|burlar|adulterar|forjar)\b/.test(texto)
   const imperativo = /\b(?:abra|abram|divida|deposite|transfira|crie|falsifique|invada|fragmente|oculte)\b/.test(texto)
