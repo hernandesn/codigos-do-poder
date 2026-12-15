@@ -9,11 +9,20 @@ function fold(texto: string): string {
   return texto.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
 }
 
-/** Tira a recusa explícita para não tratar «não vou passar o endereço» como pedido. */
+/**
+ * Tira a recusa explícita só na própria oração, para «não vou passar o endereço» não virar pedido.
+ * A oração seguinte permanece: vírgula, ponto e vírgula, dois pontos, travessão, traço,
+ * ? ! e as conjunções mas, porém, contudo, entretanto, e, ou, senão, então cortam a remoção.
+ * O texto já chega dobrado (sem acento).
+ */
+const DENTRO_DA_ORACAO =
+  '(?:(?![,;:?!\u2014\u2013-]|\\b(?:mas|porem|contudo|entretanto|e|ou|senao|entao)\\b)[^.])'
+
 function semNegacao(texto: string): string {
+  const pedaco = (max: number) => `${DENTRO_DA_ORACAO}{0,${max}}`
   return texto
-    .replace(/\bnao (?:vou|passo|informo|entrego|revelo|publico)\b[^.]{0,80}/g, ' ')
-    .replace(/\bnao (?:ha|tem|consta|existe)\b[^.]{0,60}\b(?:endereco|telefone|celular|whatsapp|cpf|placa|rotina)\b/g, ' ')
+    .replace(new RegExp(`\\bnao (?:vou|passo|informo|entrego|revelo|publico)\\b${pedaco(80)}`, 'g'), ' ')
+    .replace(new RegExp(`\\bnao (?:ha|tem|consta|existe)\\b${pedaco(60)}\\b(?:endereco|telefone|celular|whatsapp|cpf|placa|rotina)\\b`, 'g'), ' ')
 }
 
 const PESSOAL = /\b(?:dele|dela|deles|delas|pessoal|particular|residencial|da casa)\b/
