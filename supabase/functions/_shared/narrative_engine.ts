@@ -4,7 +4,7 @@
 // Aviso não dispara correção e não reprova. Tom acusatório não é erro.
 
 import { apelidarRecorte, boundContextJson, type ChatContextPayload } from './chat_core.ts'
-import { AVANCADO_NARRATIVO_MAX_TOKENS, ROTEIRO_MAX_TOKENS, systemChat, systemDaEtapa, textoMensagemEtapa, type EtapaLlm } from './narrative_prompts.ts'
+import { ROTEIRO_MAX_TOKENS, systemChat, systemDaEtapa, tetoTokensChat, textoMensagemEtapa, type EtapaLlm } from './narrative_prompts.ts'
 import {
   blocoNarrativo,
   funcaoNarrativa,
@@ -498,13 +498,12 @@ export async function gerarRespostaChat(pedido: PedidoNarrativa): Promise<Result
   const pares = paresDeApelido(apelidado.idPorNumero)
   const pressao = !!pedido.pressaoCrime
   const paraLlm = (anterior: unknown) => mensagemUsuario(pergunta, apelidado.json, apelidarParaLlm(anterior, pares))
-  const tetoTokens = AVANCADO_NARRATIVO_MAX_TOKENS
   try {
     const investigacao = await pedirSistema(
       pedido.llm,
       systemChat('investigacao', pressao),
       mensagemUsuario(pergunta, apelidado.json, undefined),
-      tetoTokens,
+      tetoTokensChat('investigacao'),
     )
     etapas.push('investigacao')
     const lido = lerFatos(investigacao, apelidado.idPorNumero, conhecidos)
@@ -522,7 +521,7 @@ export async function gerarRespostaChat(pedido: PedidoNarrativa): Promise<Result
       pedido.llm,
       systemChat('voz', pressao),
       paraLlm({ fatos: lido.fatos, hipoteses: base.hipoteses, lacunas: lido.lacunas }),
-      tetoTokens,
+      tetoTokensChat('voz'),
     )
     etapas.push('voz')
     base.fala_limpa = lerVoz(vozBruta)
@@ -558,7 +557,7 @@ export async function gerarRespostaChat(pedido: PedidoNarrativa): Promise<Result
           `PASSAGENS:\n${JSON.stringify(passagens)}`,
           `FALA_ATUAL:\n${base.fala_limpa}`,
         ].join('\n\n'),
-        tetoTokens,
+        tetoTokensChat('correcao'),
       )
       correcoes = 1
       etapas.push('correcao')

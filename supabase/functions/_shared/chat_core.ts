@@ -2,7 +2,7 @@
 // a Edge Function (UX3c) e o Telegram (UX5) injetam db, modelo e relógio.
 
 import { isPautaRequest, isIllegalPressure, pautaSearchQuery, expandPautaContext, buildPautaAnswer, publicChatText, publicLocator, publicAccessNote, safePublicClaim, sanitizePublicContext, sanitizePublicFonte, isInternalSource, isInternalText, namesCitingFonte, type PautaPlan } from './pauta.ts'
-import { AVANCADO_NARRATIVO_MAX_TOKENS, ETAPAS_LLM, ROTEIRO_MAX_TOKENS, systemChat, systemDaEtapa, textoMensagemEtapa } from './narrative_prompts.ts'
+import { AVANCADO_NARRATIVO_MAX_TOKENS, AVANCADO_NARRATIVO_MAX_TOKENS_CORRECAO, AVANCADO_NARRATIVO_MAX_TOKENS_INVESTIGACAO, AVANCADO_NARRATIVO_MAX_TOKENS_VOZ, ETAPAS_LLM, ROTEIRO_MAX_TOKENS, systemChat, systemDaEtapa, textoMensagemEtapa } from './narrative_prompts.ts'
 import { dividirAfirmacoes, falaCurtaDemais, juntarFrasesAprovadas, verificarNarrativa } from './narrative_verify.ts'
 import { mensagemRecusaDadosPessoais, pedidoOperacionalIlegal } from './filtro_juridico.ts'
 export { isPautaRequest, isIllegalPressure, pautaSearchQuery } from './pauta.ts'
@@ -483,43 +483,52 @@ export const AVANCADO_NARRATIVO_ALVO_USD = 0.4
  * Preço: `CHAT_OUTPUT_USD_PER_TOKEN.avancado`, o teto `max_price` do slug
  * `MODEL_SLUGS.avancado` (GLM 5.3). Não é o preço de lista.
  * Chamadas: 3 (investigação com hipóteses, voz, correção do trecho).
- * Por chamada: (ceil(bytes do system e do user / 4) + AVANCADO_NARRATIVO_MAX_TOKENS) × preço.
+ * Por chamada: (ceil(bytes do system e do user / 4) + max_tokens da etapa) × preço.
+ * Investigação usa AVANCADO_NARRATIVO_MAX_TOKENS_INVESTIGACAO (4500). Voz e
+ * correção ficam em AVANCADO_NARRATIVO_MAX_TOKENS (2400): o log de produção
+ * estourou o teto na investigação, e essas duas devolvem fala ou substituições.
  * O contexto entra no user. No pior caso o recorte apelidado tem 60 mil caracteres
  * (CHAT_CONTEXT_BUDGET.avancado), cerca de 15 mil tokens a 4 caracteres por token.
- * A etapa anterior entra no teto de saída (max_tokens × 4 caracteres). A correção
- * ainda soma a fala atual nesse teto.
+ * A etapa anterior entra no teto de saída dela (max_tokens × 4 caracteres). A correção
+ * soma a fala atual no teto da voz, não no da investigação.
  *
  * Não dobra por cache nem por CHAT_MAX_ATTEMPTS. O roteiro usa a mesma conta
  * (ceil(bytes / 4), piso de 1500 tokens) e o mesmo teto de preço. Aqui o alvo é US$ 0,40:
  * 1 token a cada 4 bytes, o piso já citado no comentário de CHAT_CONTEXT_BUDGET.
  * Três chamadas com pergunta curta («Quem segura o cargo?») e recorte de 60 mil
- * caracteres reservam US$ 0,1367 (retorno medido desta função). A fórmula
- * continua ceil(bytes / 4). A trava jurídica no prompt só aumenta os bytes;
- * não troca o estimador para 1 token por byte. Fica sob o alvo de US$ 0,40
+ * caracteres reservam US$ 0,146112 (retorno medido desta função com investigação
+ * em 4500 tokens e voz/correção em 2400). A fórmula continua ceil(bytes / 4).
+ * A trava jurídica e o pedido de listas curtas só aumentam os bytes do system;
+ * não trocam o estimador para 1 token por byte. Fica sob o alvo de US$ 0,40
  * e sob o teto diário de US$ 3. O teste trava o valor, o alvo e o teto.
  *
  * Byte-fallback: se o tokenizador cobrar 1 token por byte (o método de
- * chatSpendCeilingUsd), a chave leva cerca de 4× esta reserva, US$ 0,5468
+ * chatSpendCeilingUsd), a chave leva cerca de 4× esta reserva, US$ 0,584448
  * no recorte de 60 mil. Esta função não adota esse teto. valorCusto no stream
  * não commita acima da reserva, então o livro diário pode parar em US$ 3
  * enquanto a chave foi cobrada mais. Uma pergunta ainda cabe no teto diário.
  */
 export function estimarOrcamentoAvancadoNarrativo(pergunta: string, recorteJson: string, pressaoCrime = false): number {
   const preco = CHAT_OUTPUT_USD_PER_TOKEN.avancado
-  const maxTokens = AVANCADO_NARRATIVO_MAX_TOKENS
+  const tetos = [
+    AVANCADO_NARRATIVO_MAX_TOKENS_INVESTIGACAO,
+    AVANCADO_NARRATIVO_MAX_TOKENS_VOZ,
+    AVANCADO_NARRATIVO_MAX_TOKENS_CORRECAO,
+  ]
   const sistemas = [
     systemChat('investigacao', pressaoCrime),
     systemChat('voz', pressaoCrime),
     systemDaEtapa('correcao', pressaoCrime),
   ]
-  if (sistemas.length !== AVANCADO_NARRATIVO_CHAMADAS) {
+  if (sistemas.length !== AVANCADO_NARRATIVO_CHAMADAS || tetos.length !== AVANCADO_NARRATIVO_CHAMADAS) {
     throw new Error('avancado_narrativo_chamadas')
   }
   let anterior = ''
   let soma = 0
   for (let i = 0; i < sistemas.length; i++) {
+    const maxTokens = tetos[i]
     let user = textoMensagemEtapa(pergunta, recorteJson, anterior || undefined)
-    if (i === sistemas.length - 1) user += `\n\nPASSAGENS:\n[]\n\nFALA_ATUAL:\n${'x'.repeat(maxTokens * 4)}`
+    if (i === sistemas.length - 1) user += `\n\nPASSAGENS:\n[]\n\nFALA_ATUAL:\n${'x'.repeat(AVANCADO_NARRATIVO_MAX_TOKENS_VOZ * 4)}`
     const bytes = new TextEncoder().encode(sistemas[i]).byteLength + new TextEncoder().encode(user).byteLength
     const inputTokens = Math.ceil(bytes / 4)
     soma += (inputTokens + maxTokens) * preco
@@ -1074,6 +1083,8 @@ export interface ChatDb {
 export interface OpenRouterChunk {
   delta?: string
   usage?: OpenRouterUsage
+  /** OpenRouter: `length` ou `max_tokens` quando a saída bateu no teto. */
+  finish_reason?: string
 }
 
 export interface OpenRouterClient {
@@ -8183,10 +8194,13 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
 
 /**
  * Chat avançado com o motor narrativo. Não é o roteiro: investigação com hipóteses,
- * voz, e uma correção do trecho se a fatia da reserva couber. JSON cortado tenta
- * fechar o objeto. Se continuar inválido, no máximo uma repetição curta no pedido
- * inteiro, e só com custo conhecido: custo já gasto + custo desta chamada + custo
- * das etapas que ainda vão rodar tem de caber na reserva. Sem custo conhecido, não repete.
+ * voz, e uma correção do trecho se a fatia da reserva couber. Saída com
+ * finish_reason length ou max_tokens, ou com tokens_out igual ao max_tokens da
+ * chamada, é truncamento: tenta fechar o JSON. Se continuar inválido, no máximo
+ * uma repetição curta no pedido inteiro, e só com custo conhecido: custo já gasto
+ * + custo desta chamada + custo das etapas que ainda vão rodar tem de caber na
+ * reserva. Sem custo conhecido, não repete. JSON inválido sem esse sinal segue
+ * o mesmo reparo e o mesmo teto de uma repetição.
  * SSE igual ao avançado que o cliente já lê: meta, um delta, final. O delta é a fala
  * já verificada, não o JSON do modelo, porque a frase só existe depois do verificador.
  * O final não leva a chave `roteiro`. Pressão ilegal e pedido operacional
@@ -8269,7 +8283,7 @@ async function streamAvancadoNarrativo(input: EntradaStream): Promise<number> {
         input.signal.throwIfAborted()
         ultimaEtapa = etapaDoPrompt(messages[0]?.content ?? '')
         const maxTokens = opts?.maxTokens ?? AVANCADO_NARRATIVO_MAX_TOKENS
-        const pedir = async (teto: number) => {
+        const pedir = async (teto: number): Promise<{ texto: string; cortou: boolean }> => {
           const body: Record<string, unknown> = {
             model: MODEL_SLUGS.avancado,
             messages,
@@ -8283,6 +8297,7 @@ async function streamAvancadoNarrativo(input: EntradaStream): Promise<number> {
           chamadasIniciadas += 1
           let texto = ''
           let local: OpenRouterUsage | undefined
+          let finishReason = ''
           let conheceuCusto = false
           try {
             for await (const chunk of input.openrouter.stream({ body, signal: input.signal })) {
@@ -8291,6 +8306,7 @@ async function streamAvancadoNarrativo(input: EntradaStream): Promise<number> {
                 const parte = chunk.usage.cost
                 if (typeof parte === 'number' && Number.isFinite(parte) && parte >= 0) conheceuCusto = true
               }
+              if (typeof chunk.finish_reason === 'string' && chunk.finish_reason) finishReason = chunk.finish_reason
               if (chunk.delta) texto += chunk.delta
             }
             ultimoMotivo = null
@@ -8307,10 +8323,18 @@ async function streamAvancadoNarrativo(input: EntradaStream): Promise<number> {
               cost: valorCusto(),
             }
           }
-          return texto
+          const tokensSaida = local?.completion_tokens
+          const cortou = finishReason === 'length'
+            || finishReason === 'max_tokens'
+            || (typeof tokensSaida === 'number' && tokensSaida === teto)
+          return { texto, cortou }
+        }
+        const textoUtil = (resultado: { texto: string; cortou: boolean }): string | null => {
+          if (resultado.cortou || !jsonObjetoFechado(resultado.texto)) return repararTextoJson(resultado.texto)
+          return resultado.texto
         }
         const primeiro = await pedir(maxTokens)
-        const reparado = repararTextoJson(primeiro)
+        const reparado = textoUtil(primeiro)
         if (reparado !== null) return reparado
         const tetoRetry = Math.min(maxTokens, AVANCADO_NARRATIVO_RETRY_MAX_TOKENS)
         const custoRetry = estimarCustoMensagensAvancado(messages, tetoRetry)
@@ -8321,14 +8345,14 @@ async function streamAvancadoNarrativo(input: EntradaStream): Promise<number> {
           && custoSoma + custoRetry + futuras <= prepared.estimate + 1e-9
         if (!cabeRepetir) {
           ultimoMotivo = 'parse_json'
-          return primeiro
+          return primeiro.texto
         }
         repeticoesPedido += 1
         const segundo = await pedir(tetoRetry)
-        const deNovo = repararTextoJson(segundo)
+        const deNovo = textoUtil(segundo)
         if (deNovo !== null) return deNovo
         ultimoMotivo = 'parse_json'
-        return segundo
+        return segundo.texto
       },
     }
     const resultado = await gerarRespostaChat({

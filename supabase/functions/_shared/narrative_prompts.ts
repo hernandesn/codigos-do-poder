@@ -217,11 +217,26 @@ export const PROMPTS: readonly PromptEtapa[] = [
 ]
 
 /**
- * Teto de saída de cada chamada do chat avançado narrativo.
- * Menor que o do roteiro: a resposta é uma fala de chat, não um roteiro de três minutos.
- * A reserva em chat_core multiplica este teto pelas três chamadas e pelo contexto de 60 mil.
+ * Teto de saída da voz e da correção. A fala e as substituições cabem aqui.
+ * A investigação não usa este valor: com recorte de 60 mil, 2400 cortou o JSON
+ * em produção (tokens_out exato, uma chamada, modelo_indisponivel).
  */
 export const AVANCADO_NARRATIVO_MAX_TOKENS = 2400
+
+/** Inventário do recorte. 4500 cabe listas curtas de um recorte de 60 mil caracteres. */
+export const AVANCADO_NARRATIVO_MAX_TOKENS_INVESTIGACAO = 4500
+
+/** A voz devolve uma fala, não o recorte. O log de produção morreu na investigação. */
+export const AVANCADO_NARRATIVO_MAX_TOKENS_VOZ = AVANCADO_NARRATIVO_MAX_TOKENS
+
+/** A correção devolve substituições da passagem, não o recorte. */
+export const AVANCADO_NARRATIVO_MAX_TOKENS_CORRECAO = AVANCADO_NARRATIVO_MAX_TOKENS
+
+export function tetoTokensChat(etapa: 'investigacao' | 'voz' | 'correcao'): number {
+  if (etapa === 'investigacao') return AVANCADO_NARRATIVO_MAX_TOKENS_INVESTIGACAO
+  if (etapa === 'voz') return AVANCADO_NARRATIVO_MAX_TOKENS_VOZ
+  return AVANCADO_NARRATIVO_MAX_TOKENS_CORRECAO
+}
 
 export type EtapaChat = 'investigacao' | 'voz'
 
@@ -277,6 +292,7 @@ function systemInvestigacaoChat(): string {
     'Âncora que não sustenta o enunciado não entra. Período, direção, estado e tipo do elo mandam.',
     'Confiança baixa não apaga a ousadia: fica no mecanismo e no que derrubaria, não num pedido de desculpas.',
     'Não suavize. Não troque verbo de ataque.',
+    'Saída compacta. Listas curtas: poucos personagens, poucos fatos, no máximo três hipóteses, uma frase por campo. Não despeje o recorte.',
     REGRAS_ANCORA,
     'Devolva um único JSON neste schema, sem texto fora dele:',
     SCHEMA_INVESTIGACAO_CHAT,

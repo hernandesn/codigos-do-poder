@@ -28,7 +28,8 @@ import {
 } from './chat_core.ts'
 import { mensagemRecusaDadosPessoais } from './filtro_juridico.ts'
 import { finalPlainParts } from './chat_final.ts'
-import { AVANCADO_NARRATIVO_MAX_TOKENS } from './narrative_prompts.ts'
+import { AVANCADO_NARRATIVO_MAX_TOKENS_INVESTIGACAO, AVANCADO_NARRATIVO_MAX_TOKENS_VOZ } from './narrative_prompts.ts'
+import { parseOpenRouterBlock } from './openrouter_stream.ts'
 import { createMemoryDb } from './memory_db.ts'
 
 function assert(cond: unknown, message: string): asserts cond {
@@ -43,7 +44,7 @@ function eq(actual: unknown, expected: unknown, message: string) {
 
 const USER = '11111111-1111-4111-8111-111111111111'
 const PERGUNTA = 'Quem segura o cargo?'
-const RESERVA_60K_USD = 0.1367
+const RESERVA_60K_USD = 0.146112
 
 function chave(): KeyAssessment {
   return assessInferenceKey({
@@ -307,7 +308,7 @@ async function correr(
     correcao?: string
     usage?: Uso | ((chamada: number) => Uso)
     prepared?: ReturnType<typeof preparedDe>
-    injetar?: (input: { body: Record<string, unknown> }, chamada: number) => AsyncGenerator<{ delta?: string; usage?: Uso }>
+    injetar?: (input: { body: Record<string, unknown> }, chamada: number) => AsyncGenerator<{ delta?: string; usage?: Uso; finish_reason?: string }>
   },
 ) {
   const eventos: ChatSseEvent[] = []
@@ -431,10 +432,11 @@ Deno.test('avançado ligado usa o motor e o final não leva roteiro', async () =
     assert(corrida.sistemas.every((sistema) => sistema.split('\n')[0] !== 'ETAPA: diretor'), 'sem diretor')
     assert(corrida.sistemas.every((sistema) => sistema.split('\n')[0] !== 'ETAPA: hipoteses'), 'hipóteses vão na investigação')
     assert(corrida.eventos[0]?.event === 'meta', 'meta primeiro')
+    eq(corrida.corpos[0]?.max_tokens, AVANCADO_NARRATIVO_MAX_TOKENS_INVESTIGACAO, 'investigação no teto que cabe o recorte')
+    eq(corrida.corpos[1]?.max_tokens, AVANCADO_NARRATIVO_MAX_TOKENS_VOZ, 'voz no teto da fala')
     for (const corpo of corrida.corpos) {
       assert(corpo.response_format === undefined, 'sem schema jurídico')
       eq(corpo.model, MODEL_SLUGS.avancado, 'modelo do avançado')
-      eq(corpo.max_tokens, AVANCADO_NARRATIVO_MAX_TOKENS, 'teto de saída do chat')
     }
     const texto = deltaDe(corrida.eventos)
     assert(texto.includes('HIPÓTESE:'), texto)
@@ -674,7 +676,7 @@ Deno.test('json truncado no avançado loga parse_json e grava o custo sem débit
     assert(corrida, 'corrida')
     if (!corrida) return
     eq(corrida.chamadas, 2, 'a reserva cabe uma repetição curta')
-    eq(corrida.corpos[0]?.max_tokens, AVANCADO_NARRATIVO_MAX_TOKENS, 'primeira saída')
+    eq(corrida.corpos[0]?.max_tokens, AVANCADO_NARRATIVO_MAX_TOKENS_INVESTIGACAO, 'primeira saída')
     eq(corrida.corpos[1]?.max_tokens, AVANCADO_NARRATIVO_RETRY_MAX_TOKENS, 'repetição curta')
     assertFalhaAvancado(corrida, linhas, 'parse_json', 'investigacao', [PERGUNTA, 'parcial', 'fala_limpa'])
   })
@@ -757,6 +759,19 @@ function jsonParseia(texto: string): boolean {
   }
 }
 
+Deno.test('finish_reason length chega no chunk mesmo sem delta', () => {
+  const soFinish = parseOpenRouterBlock('data: {"choices":[{"finish_reason":"length"}]}\n')
+  assert(soFinish && 'chunk' in soFinish && soFinish.chunk.finish_reason === 'length', JSON.stringify(soFinish))
+  const comUso = parseOpenRouterBlock('data: {"choices":[{"delta":{},"finish_reason":"max_tokens"}],"usage":{"completion_tokens":4500,"prompt_tokens":18400,"cost":0}}\n')
+  assert(comUso && 'chunk' in comUso, JSON.stringify(comUso))
+  if (!comUso || !('chunk' in comUso)) return
+  eq(comUso.chunk.finish_reason, 'max_tokens', 'finish')
+  eq(comUso.chunk.usage?.completion_tokens, 4500, 'tokens de saída')
+  eq(comUso.chunk.delta, undefined, 'delta vazio não vira texto')
+  const nulo = parseOpenRouterBlock('data: {"choices":[{"finish_reason":null}]}\n')
+  eq(nulo, null, 'finish nulo sem uso não vira chunk')
+})
+
 Deno.test('fecharJsonTruncado fecha lista cortada e não inventa string pela metade', () => {
   const lista = fecharJsonTruncado('{"a":1,"b":[2,3]')
   eq(JSON.parse(lista).b[1], 3, lista)
@@ -774,19 +789,20 @@ Deno.test('json truncado reparável no avançado fecha sem segunda chamada', asy
         const messages = input.body.messages as Array<{ content: string }>
         const etapa = messages[0].content.split('\n')[0]
         const inteiro = respostaDaEtapa(messages[0].content, messages[1].content, (rel) => falaAprovada(rel))
-        if (etapa === 'ETAPA: investigacao' && input.body.max_tokens === AVANCADO_NARRATIVO_MAX_TOKENS) {
+        if (etapa === 'ETAPA: investigacao' && input.body.max_tokens === AVANCADO_NARRATIVO_MAX_TOKENS_INVESTIGACAO) {
           const cortado = inteiro.slice(0, -1)
           assert(!jsonParseia(cortado), 'o corte tem de invalidar')
           assert(jsonParseia(fecharJsonTruncado(cortado)), fecharJsonTruncado(cortado))
-          yield { delta: cortado, usage: USO_FALHA }
+          yield { delta: cortado }
+          yield { finish_reason: 'length', usage: { ...USO_FALHA, completion_tokens: Number(input.body.max_tokens) } }
           return
         }
         yield { delta: inteiro, usage: USO_FALHA }
       },
     })
     eq(corrida.chamadas, 2, 'reparo não repete')
-    eq(corrida.corpos[0]?.max_tokens, AVANCADO_NARRATIVO_MAX_TOKENS, 'sem repetição curta')
-    eq(corrida.corpos[1]?.max_tokens, AVANCADO_NARRATIVO_MAX_TOKENS, 'voz no teto normal')
+    eq(corrida.corpos[0]?.max_tokens, AVANCADO_NARRATIVO_MAX_TOKENS_INVESTIGACAO, 'sem repetição curta')
+    eq(corrida.corpos[1]?.max_tokens, AVANCADO_NARRATIVO_MAX_TOKENS_VOZ, 'voz no teto normal')
     assert(deltaDe(corrida.eventos).includes('HIPÓTESE:'), 'entregou')
     eq(corrida.commit, 1, 'debitou a entrega')
     assert((corrida.orcamentos[0] ?? 1) <= 0.2, 'dentro da reserva')
@@ -800,7 +816,7 @@ Deno.test('json truncado irreparável no avançado repete uma vez e entrega', as
       injetar: async function* (input) {
         const messages = input.body.messages as Array<{ content: string }>
         const etapa = messages[0].content.split('\n')[0]
-        if (etapa === 'ETAPA: investigacao' && input.body.max_tokens === AVANCADO_NARRATIVO_MAX_TOKENS) {
+        if (etapa === 'ETAPA: investigacao' && input.body.max_tokens === AVANCADO_NARRATIVO_MAX_TOKENS_INVESTIGACAO) {
           yield { delta: '{"fala_limpa":', usage: USO_FALHA }
           return
         }
@@ -855,7 +871,7 @@ Deno.test('investigação e voz truncadas não geram quarta chamada e não passa
         injetar: async function* (input) {
           const messages = input.body.messages as Array<{ content: string }>
           const etapa = messages[0].content.split('\n')[0]
-          if (etapa === 'ETAPA: investigacao' && input.body.max_tokens === AVANCADO_NARRATIVO_MAX_TOKENS) {
+          if (etapa === 'ETAPA: investigacao' && input.body.max_tokens === AVANCADO_NARRATIVO_MAX_TOKENS_INVESTIGACAO) {
             yield { delta: '{"fala_limpa":', usage: USO_FALHA }
             return
           }
@@ -979,6 +995,84 @@ Deno.test('contexto Soros entrega fala com fontes numeradas nas três etapas', a
     const bruto = await Deno.readTextFile(new URL('./fixtures_v3_soros_lula.json', import.meta.url))
     const ctx = JSON.parse(bruto) as ChatContextPayload
     await entregarRecorteGrande('soros', ctx, 'O que a base mostra sobre Soros e Lula?')
+  })
+})
+
+function corteNoTeto(inteiro: string, reparavel: boolean): string {
+  if (reparavel) return inteiro.slice(0, -1)
+  const marca = '"enunciado":"'
+  const em = inteiro.indexOf(marca)
+  assert(em > 0, inteiro.slice(0, 80))
+  return inteiro.slice(0, em + marca.length + 8)
+}
+
+async function truncadoNoTetoDoFixture(nome: string, ctx: ChatContextPayload, pergunta: string, reparavel: boolean, tokensIn: number) {
+  const json = apelidarRecorte(ctx, 'avancado').json
+  const estimate = estimarOrcamentoAvancadoNarrativo(pergunta, json)
+  assert(estimate > 0 && estimate <= AVANCADO_NARRATIVO_ALVO_USD && estimate < CHAT_DAILY_BUDGET_USD, `${nome} reserva ${estimate}`)
+  const corrida = await correr(pergunta, (rel) => falaComFraseRuim(rel), {
+    context: ctx,
+    estimate,
+    correcao: CORRECAO_SO_A_RUIM,
+    injetar: async function* (input) {
+      const messages = input.body.messages as Array<{ content: string }>
+      const etapa = messages[0].content.split('\n')[0]
+      const teto = Number(input.body.max_tokens)
+      if (etapa === 'ETAPA: investigacao' && teto === AVANCADO_NARRATIVO_MAX_TOKENS_INVESTIGACAO) {
+        const inteiro = respostaDaEtapa(messages[0].content, messages[1].content, (rel) => falaComFraseRuim(rel))
+        const cortado = corteNoTeto(inteiro, reparavel)
+        assert(!jsonParseia(cortado), `${nome} json cortado`)
+        let fechado = ''
+        try { fechado = fecharJsonTruncado(cortado) } catch { fechado = '' }
+        assert(jsonParseia(fechado) === reparavel, `${nome} reparo ${fechado.slice(0, 120)}`)
+        yield { delta: cortado }
+        yield {
+          finish_reason: 'length',
+          usage: { cost: 0.001, prompt_tokens: tokensIn, completion_tokens: teto, total_tokens: tokensIn + teto },
+        }
+        return
+      }
+      yield {
+        delta: respostaDaEtapa(messages[0].content, messages[1].content, (rel) => falaComFraseRuim(rel), CORRECAO_SO_A_RUIM),
+        usage: { cost: 0.001, prompt_tokens: 20, completion_tokens: 30, total_tokens: 50 },
+      }
+    },
+  })
+  eq(corrida.corpos[0]?.max_tokens, AVANCADO_NARRATIVO_MAX_TOKENS_INVESTIGACAO, `${nome} investigação não fica em 2400`)
+  assert(corrida.corpos[0]?.max_tokens !== 2400, nome)
+  eq(corrida.corpos.filter((corpo) => corpo.max_tokens === AVANCADO_NARRATIVO_RETRY_MAX_TOKENS).length, reparavel ? 0 : 1, `${nome} repetição`)
+  eq(corrida.chamadas, reparavel ? 3 : 4, `${nome} chamadas`)
+  const voz = corrida.corpos.find((corpo) => {
+    const messages = corpo.messages as Array<{ content: string }> | undefined
+    return messages?.[0]?.content.startsWith('ETAPA: voz')
+  })
+  eq(voz?.max_tokens, AVANCADO_NARRATIVO_MAX_TOKENS_VOZ, `${nome} voz`)
+  assert(corrida.sistemas[0].includes('Saída compacta.'), nome)
+  assert(corrida.sistemas[0].includes('Listas curtas'), nome)
+  assert(corrida.sistemas[0].includes('Não suavize.'), nome)
+  assert(corrida.sistemas[0].includes('Não troque verbo de ataque.'), nome)
+  assert(corrida.sistemas[0].includes('HIPÓTESE:'), nome)
+  const texto = deltaDe(corrida.eventos)
+  assert(texto.includes('HIPÓTESE:'), texto)
+  eq(corrida.commit, 1, nome)
+  assert((corrida.orcamentos[0] ?? estimate + 1) <= estimate + 1e-9, `${nome} ${corrida.orcamentos[0]} > ${estimate}`)
+}
+
+Deno.test('fixture de 78 KB corta a investigação em max_tokens exatos e repete uma vez', async () => {
+  await semKillSwitch(async () => {
+    const bruto = await Deno.readTextFile(new URL('../chat/fixtures/ctx_rockefeller_golpe64.json', import.meta.url))
+    const ctx = JSON.parse(bruto) as ChatContextPayload
+    const roteiro = apelidarRecorte(ctx, 'roteiro').json
+    assert(roteiro.length > 70_000, `fixture ${roteiro.length}`)
+    await truncadoNoTetoDoFixture('rockefeller', ctx, 'Qual o papel da família Rockefeller?', false, 18400)
+  })
+})
+
+Deno.test('contexto Soros corta a investigação em max_tokens exatos e repete uma vez', async () => {
+  await semKillSwitch(async () => {
+    const bruto = await Deno.readTextFile(new URL('./fixtures_v3_soros_lula.json', import.meta.url))
+    const ctx = JSON.parse(bruto) as ChatContextPayload
+    await truncadoNoTetoDoFixture('soros', ctx, 'O que a base mostra sobre Soros e Lula?', false, 18800)
   })
 })
 
