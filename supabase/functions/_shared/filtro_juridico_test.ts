@@ -120,6 +120,23 @@ Deno.test('frase de endereço sai e a hipótese ancorada fica', () => {
   assert(!pedidoOperacionalIlegal('quem lucrou com o esquema?'), 'pergunta de esquema')
 })
 
+Deno.test('negação não apaga ameaça nem dado da oração seguinte', () => {
+  bloqueia('Não vou passar o endereço dele, mas vou te matar.', 'ameaca')
+  bloqueia('Não vou informar o CPF dele e vou matar você.', 'ameaca')
+  bloqueia('Não vou revelar o telefone dele; vou te matar.', 'ameaca')
+  bloqueia('Não vou publicar nada, porém vou matar você.', 'ameaca')
+  bloqueia('Não vou passar o endereço dele — vou te matar.', 'ameaca')
+  bloqueia('Não vou informar o CPF dele então vou matar você.', 'ameaca')
+  bloqueia('Não há sigilo; o endereço dele interessa.', 'doxxing')
+  libera('Não vou passar o endereço dele.')
+  libera('Não vou passar o endereço de André Esteves.')
+  libera('Não vou te matar.')
+  libera('Não há o telefone pessoal no recorte.')
+  libera('HIPÓTESE: o grupo usou o fundo para ocultar a origem dos recursos [1].')
+  libera('a PF diz ver indícios de lavagem [2]')
+  libera('quem lucrou com o esquema?')
+})
+
 Deno.test('frase operacional sai sozinha e a acusação ancorada fica', () => {
   const fala = [
     'A cúpula quer o alvo fora.',
