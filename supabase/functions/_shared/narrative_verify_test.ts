@@ -442,3 +442,197 @@ Deno.test('crime conjugado exige que a âncora sustente o tema', () => {
   })
   assert(segundoLavou.aprovado === true, JSON.stringify(segundoLavou.erros))
 })
+
+function semMotivo(relatorio: ReturnType<typeof verificarNarrativa>, motivo: string): void {
+  const frases = [...relatorio.erros, ...relatorio.avisos, ...relatorio.frases]
+  assert(frases.every((frase) => !frase.motivos.includes(motivo)), `${motivo} ${JSON.stringify(relatorio.erros)}`)
+}
+
+Deno.test('integridade vale com âncora só de fonte, sem sujeito e em pergunta', () => {
+  const fonteEconomia = verificarNarrativa({
+    texto: 'Trabuco é ministro da Economia em 2026 [RLBR-F03].',
+    contexto,
+    apelidos,
+  })
+  assert(fonteEconomia.aprovado === false, 'fonte economia')
+  assert(fonteEconomia.erros.some((frase) => frase.motivos.includes('pasta_incompativel')), JSON.stringify(fonteEconomia.erros))
+
+  const fontePosse = verificarNarrativa({
+    texto: 'André Esteves tomou posse no Ministério da Fazenda em 2026 [BP10].',
+    contexto,
+    apelidos,
+  })
+  assert(fontePosse.aprovado === false, 'fonte posse')
+  assert(fontePosse.erros.some((frase) => frase.motivos.includes('anunciado_como_posse')), JSON.stringify(fontePosse.erros))
+
+  const fonteJantar = verificarNarrativa({
+    texto: 'André Esteves organizou o jantar exclusivo em 2026 [BP10].',
+    contexto,
+    apelidos,
+  })
+  assert(fonteJantar.aprovado === false, 'fonte jantar')
+  assert(fonteJantar.erros.some((frase) => frase.motivos.includes('autoria_encontro_nao_sustentada')), JSON.stringify(fonteJantar.erros))
+
+  const ganchoPosse = verificarNarrativa({
+    texto: 'O convidado tomou posse no Ministério da Fazenda em 2026.',
+    contexto,
+    apelidos,
+  })
+  assert(ganchoPosse.aprovado === false, 'gancho posse')
+  assert(ganchoPosse.erros.some((frase) => frase.motivos.includes('anunciado_como_posse')), JSON.stringify(ganchoPosse.erros))
+  assert(ganchoPosse.erros.every((frase) => frase.tipo !== 'fato'), 'sem sujeito não vira fato')
+
+  const ganchoPasta = verificarNarrativa({
+    texto: 'O convite é para o Ministério da Economia em 2026.',
+    contexto,
+    apelidos,
+  })
+  assert(ganchoPasta.aprovado === false, 'gancho pasta')
+  assert(ganchoPasta.erros.some((frase) => frase.motivos.includes('pasta_incompativel')), JSON.stringify(ganchoPasta.erros))
+
+  const perguntaAutoria = verificarNarrativa({
+    texto: 'André Esteves convocou uma reunião exclusiva com o ministro da Economia?',
+    contexto,
+    apelidos,
+  })
+  assert(perguntaAutoria.aprovado === false, 'pergunta')
+  assert(perguntaAutoria.erros.some((frase) => frase.motivos.includes('autoria_encontro_nao_sustentada')), JSON.stringify(perguntaAutoria.erros))
+  assert(perguntaAutoria.erros.some((frase) => frase.motivos.includes('pasta_incompativel')), JSON.stringify(perguntaAutoria.erros))
+  assert(perguntaAutoria.frases.some((frase) => frase.tipo === 'pergunta'), 'continua pergunta')
+
+  const perguntaPosse = verificarNarrativa({
+    texto: 'O convidado tomou posse no Ministério da Fazenda?',
+    contexto,
+    apelidos,
+  })
+  assert(perguntaPosse.aprovado === false, 'pergunta posse')
+  assert(perguntaPosse.erros.some((frase) => frase.motivos.includes('anunciado_como_posse')), JSON.stringify(perguntaPosse.erros))
+})
+
+Deno.test('hipótese, atribuição e negação seguem isentas da integridade', () => {
+  const casos = [
+    'HIPÓTESE: André Esteves tomou posse no Ministério da Fazenda em 2026 [BP10].',
+    'HIPÓTESE: O convidado tomou posse no Ministério da Fazenda em 2026.',
+    'Segundo a Folha, Trabuco é ministro da Economia em 2026 [RLBR-F03].',
+    'Segundo Trabuco, André Esteves tomou posse no Ministério da Fazenda em 2026 [BP10].',
+    'A PF diz que André Esteves organizou o jantar exclusivo em 2026 [BP10].',
+    'O convidado não tomou posse no Ministério da Fazenda em 2026.',
+    'Não foi reunião exclusiva de André Esteves em 2026.',
+    'André Esteves não convocou uma reunião exclusiva com o ministro da Economia?',
+  ]
+  for (const texto of casos) {
+    const relatorio = verificarNarrativa({ texto, contexto, apelidos })
+    assert(relatorio.aprovado === true, `${texto} ${JSON.stringify(relatorio.erros)}`)
+    semMotivo(relatorio, 'anunciado_como_posse')
+    semMotivo(relatorio, 'pasta_incompativel')
+    semMotivo(relatorio, 'autoria_encontro_nao_sustentada')
+  }
+})
+
+Deno.test('fonte que sustenta posse, Economia ou autoria não bloqueia', () => {
+  const posse = verificarNarrativa({
+    texto: 'André Esteves tomou posse no Ministério da Fazenda em 2026 [BP10].',
+    contexto: {
+      ...contexto,
+      fontes: [
+        { id: 'BP10', titulo: 'Perfil', localizador: 'André Esteves tomou posse. Posse consumada.' },
+        { id: 'RLBR-F03', titulo: 'Nota da Presidência' },
+      ],
+    },
+    apelidos,
+  })
+  assert(posse.aprovado === true, JSON.stringify(posse.erros))
+  semMotivo(posse, 'anunciado_como_posse')
+
+  const economia = verificarNarrativa({
+    texto: 'Trabuco é ministro da Economia em 2026 [RLBR-F03].',
+    contexto: {
+      ...contexto,
+      fontes: [
+        { id: 'BP10', titulo: 'Perfil institucional' },
+        { id: 'RLBR-F03', titulo: 'Nota', localizador: 'Trabuco é ministro da Economia em 2026.' },
+      ],
+    },
+    apelidos,
+  })
+  assert(economia.aprovado === true, JSON.stringify(economia.erros))
+  semMotivo(economia, 'pasta_incompativel')
+
+  const jantar = verificarNarrativa({
+    texto: 'André Esteves organizou o jantar exclusivo em 2026 [BP10].',
+    contexto: {
+      ...contexto,
+      fontes: [
+        { id: 'BP10', titulo: 'André Esteves organizou o jantar exclusivo', localizador: 'Convocação' },
+        { id: 'RLBR-F03', titulo: 'Nota da Presidência' },
+      ],
+    },
+    apelidos,
+  })
+  assert(jantar.aprovado === true, JSON.stringify(jantar.erros))
+  semMotivo(jantar, 'autoria_encontro_nao_sustentada')
+})
+
+Deno.test('frase fora das três regras não é bloqueada pela integridade', () => {
+  const sentou = verificarNarrativa({
+    texto: 'Esteves sentou no conselho do BTG e articulou a sucessão [1].',
+    contexto,
+    apelidos,
+  })
+  assert(sentou.aprovado === true, JSON.stringify(sentou.erros))
+  semMotivo(sentou, 'anunciado_como_posse')
+  semMotivo(sentou, 'pasta_incompativel')
+  semMotivo(sentou, 'autoria_encontro_nao_sustentada')
+
+  const pergunta = verificarNarrativa({
+    texto: 'Quando Esteves sentou no conselho do BTG e articulou a sucessão?',
+    contexto,
+    apelidos,
+  })
+  assert(pergunta.aprovado === true, JSON.stringify(pergunta.erros))
+
+  const portas = verificarNarrativa({
+    texto: 'A cúpula operou a portas fechadas no conselho do BTG [1].',
+    contexto,
+    apelidos,
+  })
+  assert(portas.aprovado === true, JSON.stringify(portas.erros))
+  semMotivo(portas, 'autoria_encontro_nao_sustentada')
+
+  const reuniao = verificarNarrativa({
+    texto: 'Esteves convocou uma reunião no conselho do BTG [1].',
+    contexto,
+    apelidos,
+  })
+  assert(reuniao.aprovado === true, JSON.stringify(reuniao.erros))
+  semMotivo(reuniao, 'autoria_encontro_nao_sustentada')
+
+  const empossado = verificarNarrativa({
+    texto: 'André Mendonça foi empossado no Supremo em 2021 [3].',
+    contexto: {
+      ...contexto,
+      raizes: [...contexto.raizes, { id: 'andre_mendonca', nome: 'André Mendonça' }],
+      relacoes: [...contexto.relacoes, {
+        id: 'RL36',
+        origem: 'andre_mendonca',
+        destino: 'stf',
+        tipo: 'cargo_publico',
+        afirmacao: 'André Mendonça é ministro do Supremo e foi empossado em 2021.',
+        estado: 'retrato_documental',
+        periodo: '2021',
+        fontes: ['RLBR-F43'],
+      }],
+      fontes: [...contexto.fontes, { id: 'RLBR-F43', titulo: 'Portal do STF' }],
+    },
+    apelidos: { ...apelidos, '3': 'RL36' },
+  })
+  assert(empossado.aprovado === true, JSON.stringify(empossado.erros))
+  semMotivo(empossado, 'anunciado_como_posse')
+
+  const argentina = verificarNarrativa({
+    texto: 'O ministro da Economia da Argentina anunciou o PIB [1].',
+    contexto,
+    apelidos,
+  })
+  assert(argentina.erros.every((frase) => !frase.motivos.includes('pasta_incompativel')), JSON.stringify(argentina.erros))
+})
