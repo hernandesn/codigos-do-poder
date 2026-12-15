@@ -717,7 +717,6 @@ export function violacoesRotulo(texto: string): Violacao[] {
   return violacoes
 }
 
-const AUSENCIA_ESPECIFICA = /^a base nao (?:tem contexto documentado|traz registro) sobre\b|^a base nao tem cobertura d/
 const ECO_VEICULO = /\b(?:informou|noticiou|publicou)\s*:/i
 
 function normFrase(frase: string): string {
@@ -1010,36 +1009,80 @@ function tokenDaFormulaCinco(frase: string, indice: number, palavra: string): bo
   return /^\s+hip[oó]tese\b/iu.test(frase.slice(indice + palavra.length))
 }
 
-/** Verbo finito na cauda da ausência. Não entra «são»/«esta»: viram nome ou demonstrativo. */
-const VERBO_ORACAO =
-  /\b(?:fica|ficam|ficou|ficar|ganha|ganham|ganhou|ganhar|perde|perdem|perdeu|perder|confirma|confirmam|confirmou|confirmar|recebe|recebem|recebeu|receber|leva|levam|levou|levar|lucra|lucram|lucrou|obtem|obteve|obtiveram|tem|tinha|tinham|estao|estava|estavam|sera|serao|vai|vao|foi|foram|pode|podem|podia|podera|poderia|deve|devem|deveria|faz|fazem|fez|diz|dizem|disse|afirma|afirmam|afirmou|mostra|mostram|mostrou|indica|indicam|indicou|aponta|apontam|apontou|segue|seguem|seguiu|continua|continuam|mantem|detem|controla|controlam|entra|entram|entrou|sai|saem|saiu|passa|passam|passou|cabe|cabem|resta|restam|fecha|fecham|fechou|abre|abrem|abriu|gera|geram|gerou|atinge|atingem|reduz|reduzem|aumenta|aumentam|muda|mudam|mudou|altera|alteram|define|definem|determina|determinam|decide|decidem|aprova|aprovam|vence|vencem|ocupa|ocupam|assume|assumem|deixa|deixam|deixou|toma|tomam|tomou|chega|chegam|chegou|parece|parecem|permite|permitem|impede|impedem|exige|exigem|beneficia|beneficiam|prejudica|prejudicam|favorece|favorecem|permanece|permanecem|resulta|resultam|decorre|decorrem|depende|dependem|compra|compram|comprou|vende|vendem|vendeu|paga|pagam|pagou|repassa|repassam|arrecada|arrecadam|sobe|sobem|cai|caem|cresce|crescem|opera|operam|atua|atuam|participa|participam|inclui|incluem|envolve|envolvem|representa|representam|constitui|constituem|garante|garantem|assegura|asseguram|consolida|consolidam|trata|tratam|significa|significam|importa|importam|basta|bastam|pesa|pesam|vem|vieram)\b/u
-
 /**
- * Segunda oração na cauda. «e o/a» também cobre «é o/a», porque o acento sai na
- * normalização. A fórmula de ausência junta nomes com «nem», não com «e o».
+ * Verbo, gerúndio ou «há» na cauda. «está»/«são» entram: na dúvida a frase exige [n].
+ * O acento já saiu. «estão»/«têm» caem em «estao»/«tem».
  */
-function oracaoAfirmativa(cauda: string): boolean {
-  const limpa = cauda.replace(/\bcitad[oa]s?\b/gu, ' ')
-  if (/\be\s+(?:o|a|os|as|um|uma)\b/u.test(limpa)) return true
-  return VERBO_ORACAO.test(limpa)
+const VERBO_ORACAO =
+  /\b(?:esta|sao|ha|houve|havia|ficando|estando|sendo|havendo|ganhando|perdendo|levando|tendo|favorecendo|recebendo|confirmando|deixando|gerando|mantendo|ocupando|assumindo|apontando|indicando|seguindo|continuando|permanecendo|fica|ficam|ficou|ficar|ganha|ganham|ganhou|ganhar|perde|perdem|perdeu|perder|confirma|confirmam|confirmou|confirmar|recebe|recebem|recebeu|receber|leva|levam|levou|levar|lucra|lucram|lucrou|obtem|obteve|obtiveram|tem|tinha|tinham|estao|estava|estavam|sera|serao|vai|vao|foi|foram|pode|podem|podia|podera|poderia|deve|devem|deveria|faz|fazem|fez|diz|dizem|disse|afirma|afirmam|afirmou|mostra|mostram|mostrou|indica|indicam|indicou|aponta|apontam|apontou|segue|seguem|seguiu|continua|continuam|mantem|detem|controla|controlam|entra|entram|entrou|sai|saem|saiu|passa|passam|passou|cabe|cabem|resta|restam|fecha|fecham|fechou|abre|abrem|abriu|gera|geram|gerou|atinge|atingem|reduz|reduzem|aumenta|aumentam|muda|mudam|mudou|altera|alteram|define|definem|determina|determinam|decide|decidem|aprova|aprovam|vence|vencem|ocupa|ocupam|assume|assumem|deixa|deixam|deixou|toma|tomam|tomou|chega|chegam|chegou|parece|parecem|permite|permitem|impede|impedem|exige|exigem|beneficia|beneficiam|prejudica|prejudicam|favorece|favorecem|permanece|permanecem|resulta|resultam|decorre|decorrem|depende|dependem|compra|compram|comprou|vende|vendem|vendeu|paga|pagam|pagou|repassa|repassam|arrecada|arrecadam|sobe|sobem|cai|caem|cresce|crescem|opera|operam|atua|atuam|participa|participam|inclui|incluem|envolve|envolvem|representa|representam|constitui|constituem|garante|garantem|assegura|asseguram|consolida|consolidam|trata|tratam|significa|significam|importa|importam|basta|bastam|pesa|pesam|vem|vieram)\b/u
+
+/** Até ~10 palavras depois do prefixo. A fórmula do Master cabe em 10. */
+const LIMITE_CAUDA_AUSENCIA = 10
+
+function palavrasCauda(trecho: string): string[] {
+  return trecho.match(/[\p{L}\p{N}]+/gu) ?? []
 }
 
-/** Cauda depois do prefixo de ausência. `null` se o prefixo não abre o corpo. */
+/** Cauda depois do prefixo. `null` se o prefixo não abre a frase. */
 function caudaAusencia(t: string): string | null {
-  const sobre = /^(a base nao (?:tem contexto documentado|traz registro) sobre\b)\s*(.*)$/u.exec(t)
+  const sobre = /^(a base nao (?:traz registro|tem contexto documentado|tem cobertura documentada) sobre)\s+(.*)$/u.exec(t)
   if (sobre) return sobre[2]
-  const cobertura = /^(a base nao tem cobertura d)/u.exec(t)
-  if (!cobertura) return null
-  return t.slice(cobertura[1].length).replace(/^\s+/u, '')
+  const cobertura = /^(a base nao tem cobertura)\s+((?:de|do|da|dos|das)\b.*)$/u.exec(t)
+  if (cobertura) return cobertura[2]
+  return null
+}
+
+/** SN curto: sem verbo, sem fronteira de oração. Vazio não conta. */
+function trechoNominal(trecho: string): boolean {
+  const p = trecho.trim()
+  if (!p || /[;:.]/u.test(p)) return false
+  if (VERBO_ORACAO.test(p)) return false
+  if (/\b(?:que|porque|pois|quando|embora|enquanto)\b/u.test(p)) return false
+  const n = palavrasCauda(p).length
+  return n >= 1 && n <= LIMITE_CAUDA_AUSENCIA
+}
+
+/**
+ * Vírgula só liga outro nome ou adjunto («de Daniel…»). Oração depois da vírgula não.
+ * «nem» da fórmula («nem dos ministros citados», «nem Huaxin») fica. «nem» + predicado não.
+ * «e o/a» cobre «é o/a»: o acento some, e a fórmula não junta nomes com «e o».
+ */
+function caudaNominal(cauda: string): boolean {
+  const c = cauda.trim()
+  if (!trechoNominal(c)) return false
+  if (/\be\s+(?:o|a|os|as|um|uma)\b/u.test(c)) return false
+  const partes = c.split(',')
+  for (let i = 1; i < partes.length; i++) {
+    const p = partes[i].trim()
+    if (!trechoNominal(p)) return false
+    if (/^(?:ficando|estando|sendo|havendo|ganhando|perdendo|levando|tendo|ele|ela|eles|elas|isso|isto)\b/u.test(p)) return false
+    if (/\b(?:com|que)\b/u.test(p)) return false
+  }
+  if (/\bnem\b/u.test(c)) {
+    for (const ped of c.split(/\bnem\b/u).slice(1)) {
+      if (!trechoNominal(ped)) return false
+      if (/\b(?:com|sem|para|por|que)\b/u.test(ped)) return false
+    }
+  }
+  return true
+}
+
+/**
+ * O prefixo só dispensa [n] se a frase inteira for ausência nominal curta.
+ * Segunda oração, verbo ou cauda longa: exige [n].
+ */
+export function ausenciaEspecifica(frase: string): boolean {
+  const t = semAcentos(frase.toLowerCase()).replace(/\s+/g, ' ').replace(/[.!?…]+$/u, '').trim()
+  if (/[.!?…;:]/u.test(t)) return false
+  const cauda = caudaAusencia(t)
+  if (cauda === null) return false
+  return caudaNominal(cauda)
 }
 
 function corpoEhLacuna(n: string): boolean {
   const t = n.replace(/[.!?…]+$/u, '').trim()
   if (t === 'lacuna' || t === 'sem registro no insumo') return true
-  if (/[.!?…]/u.test(t)) return false
-  const cauda = caudaAusencia(t)
-  if (cauda === null) return false
-  return !oracaoAfirmativa(cauda)
+  return ausenciaEspecifica(t)
 }
 
 /**
@@ -1199,7 +1242,7 @@ export function violacoesEnchimento(prosa: string, corpus: string, temLigacao: b
     if (!frase) continue
     if (sentencaRotuloCinco(frase)) continue
     const n = normFrase(frase)
-    if (AUSENCIA_ESPECIFICA.test(n)) {
+    if (ausenciaEspecifica(n)) {
       ausencias++
       if (temLigacao) violacoes.push({ regra: 'R9', codigo: 'enchimento', trecho: frase.slice(0, 80) })
       continue
@@ -1242,7 +1285,7 @@ export function violacoesAnalise(prosa: string): Violacao[] {
       violacoes.push({ regra: 'R9', codigo: 'ausencia_generica', trecho: 'o fato citado no título' })
       continue
     }
-    if (AUSENCIA_ESPECIFICA.test(n) || sentencaCincoIsenta(f)) continue
+    if (ausenciaEspecifica(n) || sentencaCincoIsenta(f)) continue
     if (!/\[\d{1,3}\]/.test(f)) {
       violacoes.push({ regra: 'R4', codigo: 'analise_sem_fonte', trecho: f.slice(0, 80) })
     }
