@@ -14,6 +14,7 @@ import {
   limparFalaRoteiro,
   MODEL_SLUGS,
   modelRequestBody,
+  OpenRouterError,
   prepareChat,
   roteiroHabilitado,
   streamPrepared,
@@ -303,6 +304,7 @@ async function correr(
     correcao?: string
     usage?: Uso | ((chamada: number) => Uso)
     prepared?: ReturnType<typeof preparedDe>
+    injetar?: (input: { body: Record<string, unknown> }, chamada: number) => AsyncGenerator<{ delta?: string; usage?: Uso }>
   },
 ) {
   const eventos: ChatSseEvent[] = []
@@ -338,6 +340,10 @@ async function correr(
         corpos.push(input.body)
         const messages = input.body.messages as Array<{ role: string; content: string }>
         sistemas.push(messages[0].content)
+        if (opcoes?.injetar) {
+          yield* opcoes.injetar(input, chamadas)
+          return
+        }
         const usage = typeof opcoes?.usage === 'function'
           ? opcoes.usage(chamadas)
           : (opcoes?.usage ?? { cost: 0.001, prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 })
@@ -557,14 +563,31 @@ Deno.test('custo ausente grava a reserva e nunca zero', async () => {
 Deno.test('sobra curta devolve o crédito; sem custo, a reserva fica', async () => {
   await semKillSwitch(async () => {
     const curta = () => 'Esteves sentou no conselho do BTG e articulou a sucessão. Curta, siga e encaminhe.'
-    const comCusto = await correr(PERGUNTA, curta, { correcao: CORRECAO_SOLTA, estimate: 0.2 })
+    const erros: string[] = []
+    const original = console.error
+    console.error = (...args: unknown[]) => { erros.push(args.map((item) => String(item)).join(' ')) }
+    let comCusto: Awaited<ReturnType<typeof correr>>
+    try {
+      comCusto = await correr(PERGUNTA, curta, { correcao: CORRECAO_SOLTA, estimate: 0.2 })
+    } finally {
+      console.error = original
+    }
     assert(!comCusto.eventos.some((evento) => evento.event === 'delta'), 'não publica o resto curto')
     const erro = comCusto.eventos.find((evento) => evento.event === 'error')
     assert(erro?.event === 'error' && erro.data.code === 'modelo_indisponivel', 'recusa')
     eq(comCusto.commit, 0, 'não cobra crédito')
     eq(comCusto.releaseCredito, 1, 'devolve crédito')
-    eq(comCusto.releaseOrcamento, 1, 'devolve orçamento')
-    eq(comCusto.logs[0]?.custo_usd, 0, 'custo conhecido zero porque não ficou chamada sem usage.cost')
+    eq(comCusto.releaseOrcamento, 0, 'custo conhecido não devolve o orçamento')
+    eq(comCusto.orcamentos.length, 1, 'grava o gasto')
+    eq(comCusto.orcamentos[0], comCusto.chamadas * 0.001, JSON.stringify(comCusto.orcamentos))
+    eq(comCusto.logs[0]?.custo_usd, comCusto.orcamentos[0], 'log do custo real')
+    assert(comCusto.logs[0]?.custo_usd !== 0, 'não zera custo conhecido')
+    const falha = erros.map((linha) => { try { return JSON.parse(linha) as { evento?: string; motivo?: string; caminho?: string; custo_conhecido?: number } } catch { return null } })
+      .find((item) => item?.evento === 'chat_narrativo_falha')
+    assert(falha, erros.join('\n'))
+    eq(falha.caminho, 'avancado_narrativo', 'caminho')
+    eq(falha.motivo, 'fala_curta', 'motivo')
+    eq(falha.custo_conhecido, comCusto.orcamentos[0], 'custo no log de falha')
 
     const semCusto = await correr(PERGUNTA, curta, {
       correcao: CORRECAO_SOLTA,
@@ -576,6 +599,147 @@ Deno.test('sobra curta devolve o crédito; sem custo, a reserva fica', async () 
     eq(semCusto.orcamentos[0], 0.2, 'grava a reserva')
     eq(semCusto.logs[0]?.custo_usd, 0.2, 'log da reserva')
     assert(semCusto.logs[0]?.custo_usd !== 0, 'nunca zero')
+  })
+})
+
+const USO_FALHA: Uso = { cost: 0.001, prompt_tokens: 2, completion_tokens: 1, total_tokens: 3 }
+
+function falhasNarrativas(linhas: string[]) {
+  return linhas.flatMap((linha) => {
+    try {
+      const item = JSON.parse(linha) as { evento?: string; caminho?: string; etapa?: string; motivo?: string; chamadas?: number; custo_conhecido?: number | null }
+      return item.evento === 'chat_narrativo_falha' ? [item] : []
+    } catch {
+      return []
+    }
+  })
+}
+
+async function espiarErro(fn: () => Promise<void>): Promise<string[]> {
+  const linhas: string[] = []
+  const original = console.error
+  console.error = (...args: unknown[]) => { linhas.push(args.map((item) => String(item)).join(' ')) }
+  try {
+    await fn()
+  } finally {
+    console.error = original
+  }
+  return linhas
+}
+
+function assertFalhaAvancado(
+  corrida: Awaited<ReturnType<typeof correr>>,
+  linhas: string[],
+  motivo: string,
+  etapa: string,
+  proibido: string[],
+) {
+  assert(!corrida.eventos.some((evento) => evento.event === 'delta' || evento.event === 'final'), 'não entrega')
+  const erro = corrida.eventos.find((evento) => evento.event === 'error')
+  assert(erro?.event === 'error' && erro.data.code === 'modelo_indisponivel', JSON.stringify(erro))
+  eq(corrida.commit, 0, 'não debita crédito')
+  eq(corrida.releaseCredito, 1, 'devolve crédito')
+  eq(corrida.releaseOrcamento, 0, 'custo conhecido fica no orçamento')
+  eq(corrida.orcamentos.length, 1, 'grava o gasto')
+  assert(Math.abs((corrida.orcamentos[0] ?? 0) - corrida.chamadas * 0.001) < 1e-9, JSON.stringify(corrida.orcamentos))
+  assert((corrida.orcamentos[0] ?? 0) > 0 && (corrida.orcamentos[0] ?? 0) < 0.2, 'custo real, abaixo da reserva')
+  eq(corrida.logs[0]?.status, 'modelo_indisponivel', corrida.logs[0]?.status ?? '')
+  eq(corrida.logs[0]?.custo_usd, corrida.orcamentos[0], 'log do custo real')
+  const falhas = falhasNarrativas(linhas)
+  eq(falhas.length, 1, linhas.join('\n'))
+  const falha = falhas[0]
+  eq(falha.caminho, 'avancado_narrativo', 'caminho')
+  eq(falha.motivo, motivo, 'motivo')
+  eq(falha.etapa, etapa, 'etapa')
+  eq(falha.chamadas, corrida.chamadas, 'chamadas no log')
+  eq(falha.custo_conhecido, corrida.orcamentos[0], 'custo conhecido')
+  const bruto = linhas.join('\n')
+  for (const trecho of proibido) assert(!bruto.includes(trecho), `log vazou: ${trecho}`)
+  assert(!/sk-|authorization|bearer/i.test(bruto), 'log sem chave')
+}
+
+Deno.test('json truncado no avançado loga parse_json e grava o custo sem débito', async () => {
+  await semKillSwitch(async () => {
+    let corrida: Awaited<ReturnType<typeof correr>> | undefined
+    const linhas = await espiarErro(async () => {
+      corrida = await correr(PERGUNTA, (rel) => falaAprovada(rel), {
+        injetar: async function* () {
+          yield { delta: '{"fala_limpa":"parcial', usage: USO_FALHA }
+        },
+      })
+    })
+    assert(corrida, 'corrida')
+    if (!corrida) return
+    eq(corrida.chamadas, 1, 'uma chamada')
+    assertFalhaAvancado(corrida, linhas, 'parse_json', 'investigacao', [PERGUNTA, 'parcial', 'fala_limpa'])
+  })
+})
+
+Deno.test('fala vazia no avançado loga fala_vazia e grava o custo sem débito', async () => {
+  await semKillSwitch(async () => {
+    let corrida: Awaited<ReturnType<typeof correr>> | undefined
+    const linhas = await espiarErro(async () => {
+      corrida = await correr(PERGUNTA, (rel) => falaAprovada(rel), {
+        injetar: async function* (input) {
+          const messages = input.body.messages as Array<{ content: string }>
+          const etapa = messages[0].content.split('\n')[0]
+          if (etapa === 'ETAPA: voz') {
+            yield { delta: '{"fala_limpa":""}', usage: USO_FALHA }
+            return
+          }
+          yield {
+            delta: respostaDaEtapa(messages[0].content, messages[1].content, (rel) => falaAprovada(rel)),
+            usage: USO_FALHA,
+          }
+        },
+      })
+    })
+    assert(corrida, 'corrida')
+    if (!corrida) return
+    eq(corrida.chamadas, 2, 'investigação e voz')
+    assertFalhaAvancado(corrida, linhas, 'fala_vazia', 'voz', [PERGUNTA, 'fala_limpa'])
+  })
+})
+
+Deno.test('http 400 no avançado loga http_400 e grava o custo sem débito', async () => {
+  await semKillSwitch(async () => {
+    let corrida: Awaited<ReturnType<typeof correr>> | undefined
+    const modelos: string[] = []
+    const linhas = await espiarErro(async () => {
+      corrida = await correr(PERGUNTA, (rel) => falaAprovada(rel), {
+        injetar: async function* (input) {
+          modelos.push(String(input.body.model))
+          yield { delta: '', usage: USO_FALHA }
+          throw new OpenRouterError('modelo_indisponivel', 'http 400')
+        },
+      })
+    })
+    assert(corrida, 'corrida')
+    if (!corrida) return
+    eq(corrida.chamadas, 1, '400 não repete')
+    eq(modelos.length, 1, 'uma chamada ao provedor')
+    eq(modelos[0], MODEL_SLUGS.avancado, modelos.join(','))
+    assertFalhaAvancado(corrida, linhas, 'http_400', 'investigacao', [PERGUNTA, 'http 400'])
+  })
+})
+
+Deno.test('timeout no avançado loga timeout e grava o custo sem débito', async () => {
+  await semKillSwitch(async () => {
+    let corrida: Awaited<ReturnType<typeof correr>> | undefined
+    const linhas = await espiarErro(async () => {
+      corrida = await correr(PERGUNTA, (rel) => falaAprovada(rel), {
+        injetar: async function* () {
+          yield { delta: '', usage: USO_FALHA }
+          const err = new Error('timeout')
+          err.name = 'TimeoutError'
+          throw err
+        },
+      })
+    })
+    assert(corrida, 'corrida')
+    if (!corrida) return
+    eq(corrida.chamadas, 1, 'avançado não cai no básico')
+    assertFalhaAvancado(corrida, linhas, 'timeout', 'investigacao', [PERGUNTA])
   })
 })
 

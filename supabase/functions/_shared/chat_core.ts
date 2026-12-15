@@ -747,8 +747,8 @@ export interface ChatFinal {
    * Com a flag ligada, o Telegram herda o modo porque usa runChat.
    * Se o verificador reprovar, as frases reprovadas saem da fala e entram em avisos.
    * aprovado fica false. Fala curta demais devolve o crédito.
-   * O orçamento só volta se nenhuma chamada ao provedor ficou sem custo.
-   * Custo ausente em qualquer chamada liquida a reserva inteira.
+   * Sem entrega, o crédito volta. O orçamento diário fica com o custo conhecido,
+   * nunca acima da reserva. Custo ausente liquida a reserva inteira, nunca 0.
    */
   roteiro?: { tese: string; aprovado: boolean; correcoes: number }
 }
@@ -7619,6 +7619,87 @@ function waitForRetry(ms: number, signal: AbortSignal): Promise<void> {
   })
 }
 
+function etapaDoPrompt(content: string): string {
+  const linha = (content.split('\n')[0] ?? '').trim()
+  const achado = linha.match(/^ETAPA:\s*(\S+)/)
+  return achado?.[1] ?? 'inicio'
+}
+
+function motivoHttp(texto: string): string | null {
+  const achado = texto.match(/\bhttp[_\s]+(\d{3})\b/i)
+  return achado ? `http_${achado[1]}` : null
+}
+
+/** Motivo estável, sem texto do usuário, sem texto do modelo e sem chave. */
+function motivoDeErro(err: unknown): string {
+  const nome = err instanceof Error ? err.name : ''
+  const mensagem = err instanceof Error ? err.message : ''
+  const http = motivoHttp(`${nome} ${mensagem}`)
+  if (http) return http
+  if (nome === 'TimeoutError' || /timeout|timed out|roteiro_timeout/i.test(mensagem)) return 'timeout'
+  if (nome === 'AbortError' || /\babort/i.test(mensagem)) return 'abortado'
+  if (/json_ausente|unexpected|etapa_invalida|\bjson\b/i.test(mensagem)) return 'parse_json'
+  if (/voz_vazia|fala_vazia/i.test(mensagem)) return 'fala_vazia'
+  return 'outro'
+}
+
+function motivoDaFalhaNarrativa(opts: {
+  estouroTeto: boolean
+  ultimo: string | null
+  motor?: string
+  fala: string
+  reprovadas: number
+  curta: boolean
+}): string {
+  if (opts.estouroTeto) return 'orcamento'
+  const candidatos = [opts.ultimo, opts.motor].filter((item): item is string => !!item && item.length > 0)
+  for (const item of candidatos) {
+    const http = motivoHttp(item)
+    if (http) return http
+    if (/timeout|timed out|roteiro_timeout/i.test(item)) return 'timeout'
+    if (item === 'abortado' || /\babort/i.test(item)) return 'abortado'
+  }
+  for (const item of candidatos) {
+    if (/json_ausente|unexpected|etapa_invalida|\bjson\b/i.test(item)) return 'parse_json'
+    if (/voz_vazia|fala_vazia/i.test(item)) return 'fala_vazia'
+  }
+  if (!opts.fala && opts.reprovadas > 0) return 'verificador_reprovou_tudo'
+  if (!opts.fala) return 'fala_vazia'
+  if (opts.curta) return 'fala_curta'
+  return 'outro'
+}
+
+function logFalhaNarrativa(
+  caminho: 'avancado_narrativo' | 'roteiro',
+  etapa: string,
+  motivo: string,
+  chamadas: number,
+  custoConhecido: number | null,
+): void {
+  console.error(JSON.stringify({
+    evento: 'chat_narrativo_falha',
+    caminho,
+    etapa,
+    motivo,
+    chamadas,
+    custo_conhecido: custoConhecido,
+  }))
+}
+
+async function soltarCreditoEGravarOrcamento(db: ChatDb, prepared: PreparedReady, valor: number): Promise<void> {
+  await runIsolated([
+    {
+      run: async () => { await db.releaseReserve(prepared.reservation) },
+      label: 'chat_release_failed',
+      detail: releaseFailureDetail(prepared.reservation),
+    },
+    {
+      run: () => db.commitBudget(prepared.reservation.pedidoId, valor),
+      label: 'chat_budget_commit_failed',
+    },
+  ])
+}
+
 type EntradaStream = {
   prepared: PreparedReady
   db: ChatDb
@@ -7632,11 +7713,10 @@ type EntradaStream = {
 /**
  * Motor narrativo. Import dinâmico para não criar ciclo com narrative_engine.
  * Não passa pela trava jurídica do chat: a salvaguarda é o verificador por elo.
- * Fala vazia, ou o que sobra curto demais depois de tirar frase reprovada, devolve o crédito.
- * O orçamento volta só quando nenhuma chamada ao provedor aconteceu, ou quando toda chamada trouxe usage.cost.
- * Se alguma chamada não trouxe custo, ou a chamada começou e não fechou com custo, o custo é desconhecido:
- * commitBudget fica com a reserva inteira, nunca 0.
- * Sem erro, a fala sai inteira. Com erro, só o que passou, e o aviso lista o que saiu.
+ * Fala vazia, ou o que sobra curto demais depois de tirar frase reprovada, devolve o crédito
+ * e não debita. O orçamento diário recebe o custo conhecido, nunca acima da reserva.
+ * Se alguma chamada não trouxe custo, commitBudget fica com a reserva inteira, nunca 0.
+ * Sem chamada, crédito e orçamento voltam. Sem erro, a fala sai inteira.
  */
 async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
   const { prepared, db, emit } = input
@@ -7647,11 +7727,19 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
   let chamadasSemCusto = 0
   let custoSoma = 0
   let avisouCustoDesconhecido = false
+  let ultimaEtapa = 'inicio'
+  let ultimoMotivo: string | null = null
+  let estouroTeto = false
   const custoDesconhecido = () => chamadasIniciadas > 0 && chamadasSemCusto > 0
   const valorCusto = () => {
     if (custoDesconhecido()) return prepared.estimate
     return custoSoma > prepared.estimate ? prepared.estimate : custoSoma
   }
+  const custoParaLog = () => {
+    if (chamadasIniciadas === 0) return 0
+    return valorCusto()
+  }
+  const custoConhecido = (): number | null => (custoDesconhecido() || chamadasIniciadas === 0) ? null : valorCusto()
   const registrarCustoDesconhecido = () => {
     if (!custoDesconhecido() || avisouCustoDesconhecido) return
     avisouCustoDesconhecido = true
@@ -7660,23 +7748,27 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
   const liberar = async () => {
     if (fechado) return
     fechado = true
-    // Chamada paga sem usage.cost: não solta a reserva e não grava 0.
-    if (custoDesconhecido()) {
-      registrarCustoDesconhecido()
-      await runIsolated([
-        {
-          run: async () => { await db.releaseReserve(prepared.reservation) },
-          label: 'chat_release_failed',
-          detail: releaseFailureDetail(prepared.reservation),
-        },
-        {
-          run: () => db.commitBudget(prepared.reservation.pedidoId, prepared.estimate),
-          label: 'chat_budget_commit_failed',
-        },
-      ])
+    if (chamadasIniciadas === 0) {
+      await releasePair(db, prepared.reservation, prepared.reservation.pedidoId)
       return
     }
-    await releasePair(db, prepared.reservation, prepared.reservation.pedidoId)
+    // Sem usage.cost: não solta o orçamento e não grava 0.
+    if (custoDesconhecido()) {
+      registrarCustoDesconhecido()
+      await soltarCreditoEGravarOrcamento(db, prepared, prepared.estimate)
+      return
+    }
+    await soltarCreditoEGravarOrcamento(db, prepared, valorCusto())
+  }
+  const publicarFalha = async (motivo: string, code: ChatErrorCode) => {
+    const custoLog = custoParaLog()
+    const conhecido = custoConhecido()
+    const etapa = ultimaEtapa
+    const chamadas = chamadasIniciadas
+    await liberar()
+    if (chamadas > 0) logFalhaNarrativa('roteiro', etapa, motivo, chamadas, conhecido)
+    emit({ event: 'error', data: { code, message: chatErrorMessage(code) } })
+    await safeLog(db, logRow(prepared, { ...usage, cost: custoLog }, code, started))
   }
   try {
     input.signal.throwIfAborted()
@@ -7700,6 +7792,7 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
     const llm = {
       async complete(messages: Array<{ role: 'system' | 'user'; content: string }>, opts?: { maxTokens?: number; temperature?: number }) {
         input.signal.throwIfAborted()
+        ultimaEtapa = etapaDoPrompt(messages[0]?.content ?? '')
         const maxTokens = Math.min(opts?.maxTokens ?? plano.maxTokens, plano.maxTokens)
         const enviar = async (modelo: 'avancado' | 'basico', recorteJson: string | null) => {
           const preparadas = messages.map((mensagem) => mensagem.role === 'user'
@@ -7725,10 +7818,16 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
           try {
             for await (const chunk of input.openrouter.stream({ body, signal: prazo.signal })) {
               const parte = chunk.usage?.cost
-              if (typeof parte === 'number' && Number.isFinite(parte) && gastoTeto + parte > ROTEIRO_TETO_USD + 1e-9) break
+              if (typeof parte === 'number' && Number.isFinite(parte) && gastoTeto + parte > ROTEIRO_TETO_USD + 1e-9) {
+                estouroTeto = true
+                break
+              }
               if (chunk.delta) {
                 const extra = bytesUtf8(chunk.delta) * preco
-                if (gastoTeto + saidaUsd + extra > ROTEIRO_TETO_USD + 1e-9) break
+                if (gastoTeto + saidaUsd + extra > ROTEIRO_TETO_USD + 1e-9) {
+                  estouroTeto = true
+                  break
+                }
                 texto += chunk.delta
                 saidaUsd += extra
               }
@@ -7759,13 +7858,28 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
           return texto
         }
         try {
-          return await enviar('avancado', plano.recorteJson)
+          const texto = await enviar('avancado', plano.recorteJson)
+          ultimoMotivo = null
+          return texto
         } catch (err) {
-          if (input.signal.aborted) throw err
+          if (input.signal.aborted) {
+            ultimoMotivo = 'abortado'
+            throw err
+          }
           const prazoEstourou = err instanceof Error && (err.name === 'AbortError' || err.name === 'TimeoutError')
-          if (!prazoEstourou) throw err
+          if (!prazoEstourou) {
+            ultimoMotivo = motivoDeErro(err)
+            throw err
+          }
           // Segunda tentativa no modelo básico, sem o recorte. Não reenvia o contexto enorme.
-          return await enviar('basico', null)
+          try {
+            const texto = await enviar('basico', null)
+            ultimoMotivo = null
+            return texto
+          } catch (err2) {
+            ultimoMotivo = input.signal.aborted ? 'abortado' : motivoDeErro(err2)
+            throw err2
+          }
         }
       },
     }
@@ -7781,10 +7895,16 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
       : resultado.fala_limpa.trim()
     fala = limparFalaRoteiro(fala, prepared.context, prepared.apelidos)
     if (!fala || (reprovadas.length > 0 && falaCurtaDemais(fala))) {
-      const custoLog = custoDesconhecido() ? prepared.estimate : 0
-      await liberar()
-      emit({ event: 'error', data: { code: 'modelo_indisponivel', message: chatErrorMessage('modelo_indisponivel') } })
-      await safeLog(db, logRow(prepared, { ...usage, cost: custoLog }, 'modelo_indisponivel', started))
+      const motivo = motivoDaFalhaNarrativa({
+        estouroTeto,
+        ultimo: ultimoMotivo,
+        motor: resultado.motivo,
+        fala,
+        reprovadas: reprovadas.length,
+        curta: falaCurtaDemais(fala),
+      })
+      const code: ChatErrorCode = motivo === 'abortado' ? 'abortado' : 'modelo_indisponivel'
+      await publicarFalha(motivo, code)
       return 200
     }
     const relConhecidos = new Set((prepared.context.relacoes ?? []).map((rel) => rel.id).filter(Boolean))
@@ -7827,8 +7947,7 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
       balances = await db.commitCredits(prepared.reservation)
       fechado = true
     } catch {
-      await liberar()
-      emit({ event: 'error', data: { code: 'modelo_indisponivel', message: chatErrorMessage('modelo_indisponivel') } })
+      await publicarFalha('outro', 'modelo_indisponivel')
       return 200
     }
     const custo = valorCusto()
@@ -7873,10 +7992,19 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
     await safeLog(db, logRow(prepared, { ...usage, cost: custo }, statusLog, started))
     return 200
   } catch (err) {
-    const custoLog = custoDesconhecido() ? prepared.estimate : 0
-    if (!fechado) await liberar()
     const userAbort = isAbortError(err, input.signal) && (input.isUserAbort ? input.isUserAbort() : true)
-    const code: ChatErrorCode = userAbort ? 'abortado' : 'rede'
+    const motivo = userAbort ? 'abortado' : (estouroTeto ? 'orcamento' : motivoDeErro(err))
+    const code: ChatErrorCode = userAbort
+      ? 'abortado'
+      : (motivo === 'timeout' || motivo.startsWith('http_') || motivo === 'parse_json' || motivo === 'orcamento')
+        ? 'modelo_indisponivel'
+        : 'rede'
+    if (code === 'modelo_indisponivel' || code === 'abortado') {
+      await publicarFalha(motivo, code)
+      return 200
+    }
+    const custoLog = custoParaLog()
+    if (!fechado) await liberar()
     emit({ event: 'error', data: { code, message: chatErrorMessage(code) } })
     await safeLog(db, logRow(prepared, { ...usage, cost: custoLog }, code, started))
     return 200
@@ -7892,7 +8020,8 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
  * (doxxing, ameaça, instrução de crime) descem ao mesmo filtro do chat legado
  * antes do motor. Frase operacional na fala sai mesmo com HIPÓTESE e âncora.
  * IDs crus e snake_case fora do mapa saem em limparFalaRoteiro.
- * Fala vazia, ou o que sobra curto demais depois de tirar frase reprovada, devolve o crédito.
+ * Fala vazia, ou o que sobra curto demais depois de tirar frase reprovada, devolve o crédito
+ * e não debita. O orçamento diário recebe o custo conhecido, nunca acima da reserva.
  * Custo ausente em qualquer chamada liquida a reserva inteira, nunca 0.
  */
 async function streamAvancadoNarrativo(input: EntradaStream): Promise<number> {
@@ -7911,12 +8040,19 @@ async function streamAvancadoNarrativo(input: EntradaStream): Promise<number> {
   let chamadasSemCusto = 0
   let custoSoma = 0
   let avisouCustoDesconhecido = false
+  let ultimaEtapa = 'inicio'
+  let ultimoMotivo: string | null = null
   const custoDesconhecido = () => chamadasIniciadas > 0 && chamadasSemCusto > 0
   // Commit não passa da reserva. Byte-fallback (~1 token/byte) pode cobrar ~4× na chave.
   const valorCusto = () => {
     if (custoDesconhecido()) return prepared.estimate
     return custoSoma > prepared.estimate ? prepared.estimate : custoSoma
   }
+  const custoParaLog = () => {
+    if (chamadasIniciadas === 0) return 0
+    return valorCusto()
+  }
+  const custoConhecido = (): number | null => (custoDesconhecido() || chamadasIniciadas === 0) ? null : valorCusto()
   const registrarCustoDesconhecido = () => {
     if (!custoDesconhecido() || avisouCustoDesconhecido) return
     avisouCustoDesconhecido = true
@@ -7925,22 +8061,26 @@ async function streamAvancadoNarrativo(input: EntradaStream): Promise<number> {
   const liberar = async () => {
     if (fechado) return
     fechado = true
-    if (custoDesconhecido()) {
-      registrarCustoDesconhecido()
-      await runIsolated([
-        {
-          run: async () => { await db.releaseReserve(prepared.reservation) },
-          label: 'chat_release_failed',
-          detail: releaseFailureDetail(prepared.reservation),
-        },
-        {
-          run: () => db.commitBudget(prepared.reservation.pedidoId, prepared.estimate),
-          label: 'chat_budget_commit_failed',
-        },
-      ])
+    if (chamadasIniciadas === 0) {
+      await releasePair(db, prepared.reservation, prepared.reservation.pedidoId)
       return
     }
-    await releasePair(db, prepared.reservation, prepared.reservation.pedidoId)
+    if (custoDesconhecido()) {
+      registrarCustoDesconhecido()
+      await soltarCreditoEGravarOrcamento(db, prepared, prepared.estimate)
+      return
+    }
+    await soltarCreditoEGravarOrcamento(db, prepared, valorCusto())
+  }
+  const publicarFalha = async (motivo: string, code: ChatErrorCode) => {
+    const custoLog = custoParaLog()
+    const conhecido = custoConhecido()
+    const etapa = ultimaEtapa
+    const chamadas = chamadasIniciadas
+    await liberar()
+    if (chamadas > 0) logFalhaNarrativa('avancado_narrativo', etapa, motivo, chamadas, conhecido)
+    emit({ event: 'error', data: { code, message: chatErrorMessage(code) } })
+    await safeLog(db, logRow(prepared, { ...usage, cost: custoLog }, code, started))
   }
   emit({ event: 'meta', data: prepared.meta })
   try {
@@ -7953,6 +8093,7 @@ async function streamAvancadoNarrativo(input: EntradaStream): Promise<number> {
     const llm = {
       async complete(messages: Array<{ role: 'system' | 'user'; content: string }>, opts?: { maxTokens?: number; temperature?: number }) {
         input.signal.throwIfAborted()
+        ultimaEtapa = etapaDoPrompt(messages[0]?.content ?? '')
         const body: Record<string, unknown> = {
           model: MODEL_SLUGS.avancado,
           messages,
@@ -7976,6 +8117,10 @@ async function streamAvancadoNarrativo(input: EntradaStream): Promise<number> {
             }
             if (chunk.delta) texto += chunk.delta
           }
+          ultimoMotivo = null
+        } catch (err) {
+          ultimoMotivo = input.signal.aborted ? 'abortado' : motivoDeErro(err)
+          throw err
         } finally {
           if (conheceuCusto && typeof local?.cost === 'number') custoSoma += local.cost
           else chamadasSemCusto += 1
@@ -8013,10 +8158,16 @@ async function streamAvancadoNarrativo(input: EntradaStream): Promise<number> {
       : resultado.fala_limpa.trim()
     fala = limparFalaRoteiro(fala, prepared.context, prepared.apelidos)
     if (!fala || (reprovadas.length > 0 && falaCurtaDemais(fala))) {
-      const custoLog = custoDesconhecido() ? prepared.estimate : 0
-      await liberar()
-      emit({ event: 'error', data: { code: 'modelo_indisponivel', message: chatErrorMessage('modelo_indisponivel') } })
-      await safeLog(db, logRow(prepared, { ...usage, cost: custoLog }, 'modelo_indisponivel', started))
+      const motivo = motivoDaFalhaNarrativa({
+        estouroTeto: false,
+        ultimo: ultimoMotivo,
+        motor: resultado.motivo,
+        fala,
+        reprovadas: reprovadas.length,
+        curta: falaCurtaDemais(fala),
+      })
+      const code: ChatErrorCode = motivo === 'abortado' ? 'abortado' : 'modelo_indisponivel'
+      await publicarFalha(motivo, code)
       return 200
     }
     const relConhecidos = new Set((prepared.context.relacoes ?? []).map((rel) => rel.id).filter(Boolean))
@@ -8064,8 +8215,7 @@ async function streamAvancadoNarrativo(input: EntradaStream): Promise<number> {
       balances = await db.commitCredits(prepared.reservation)
       fechado = true
     } catch {
-      await liberar()
-      emit({ event: 'error', data: { code: 'modelo_indisponivel', message: chatErrorMessage('modelo_indisponivel') } })
+      await publicarFalha('outro', 'modelo_indisponivel')
       return 200
     }
     const custo = valorCusto()
@@ -8099,10 +8249,19 @@ async function streamAvancadoNarrativo(input: EntradaStream): Promise<number> {
     await safeLog(db, logRow(prepared, { ...usage, cost: custo }, statusLog, started))
     return 200
   } catch (err) {
-    const custoLog = custoDesconhecido() ? prepared.estimate : 0
-    if (!fechado) await liberar()
     const userAbort = isAbortError(err, input.signal) && (input.isUserAbort ? input.isUserAbort() : true)
-    const code: ChatErrorCode = userAbort ? 'abortado' : 'rede'
+    const motivo = userAbort ? 'abortado' : motivoDeErro(err)
+    const code: ChatErrorCode = userAbort
+      ? 'abortado'
+      : (motivo === 'timeout' || motivo.startsWith('http_') || motivo === 'parse_json' || motivo === 'orcamento')
+        ? 'modelo_indisponivel'
+        : 'rede'
+    if (code === 'modelo_indisponivel' || code === 'abortado') {
+      await publicarFalha(motivo, code)
+      return 200
+    }
+    const custoLog = custoParaLog()
+    if (!fechado) await liberar()
     emit({ event: 'error', data: { code, message: chatErrorMessage(code) } })
     await safeLog(db, logRow(prepared, { ...usage, cost: custoLog }, code, started))
     return 200
