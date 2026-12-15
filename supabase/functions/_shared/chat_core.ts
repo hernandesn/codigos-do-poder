@@ -588,6 +588,8 @@ export const AVANCADO_NARRATIVO_PRAZO_CORRECAO_MS = 15_000
  * fica o provider do pedido, que só traz max_price. A repetição ignora quem
  * travou. O id 190 não devolveu o nome no stream; o slug é z-ai/glm-5.3.
  */
+/** O nome do provedor vem do stream (dado externo): só slug curto entra em provider.ignore. */
+export const NOME_PROVEDOR_VALIDO = /^[A-Za-z0-9][A-Za-z0-9._ -]{0,63}$/
 export const AVANCADO_PROVEDOR_CONHECIDO = 'z-ai'
 export const AVANCADO_PROVEDORES_ORDEM = ['z-ai', 'DeepInfra', 'Novita', 'AtlasCloud'] as const
 
@@ -8542,7 +8544,8 @@ async function streamAvancadoNarrativo(input: EntradaStream): Promise<number> {
             reasoning: CHAT_REASONING.avancado,
           }
           if (providerBody) body.provider = providerBody
-          const prazo = prazoDaChamada(input.signal, prazoMs, 'avancado_timeout')
+          const restanteMs = Math.max(0, CHAT_NARRATIVO_TIMEOUT_MS - (Date.now() - started))
+          const prazo = prazoDaChamada(input.signal, Math.min(prazoMs, restanteMs), 'avancado_timeout')
           chamadasIniciadas += 1
           let texto = ''
           let local: OpenRouterUsage | undefined
@@ -8551,7 +8554,7 @@ async function streamAvancadoNarrativo(input: EntradaStream): Promise<number> {
           provedorVisto = ''
           try {
             for await (const chunk of input.openrouter.stream({ body, signal: prazo.signal })) {
-              if (typeof chunk.provider === 'string' && chunk.provider.trim()) provedorVisto = chunk.provider.trim()
+              if (typeof chunk.provider === 'string' && NOME_PROVEDOR_VALIDO.test(chunk.provider.trim())) provedorVisto = chunk.provider.trim()
               if (chunk.usage) {
                 local = { ...local, ...chunk.usage }
                 const parte = chunk.usage.cost

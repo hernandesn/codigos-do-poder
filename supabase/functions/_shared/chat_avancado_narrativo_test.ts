@@ -30,6 +30,7 @@ import {
   modelRequestBody,
   OpenRouterError,
   modoDoPedidoParaPrazo,
+  NOME_PROVEDOR_VALIDO,
   prazoAbortoChatMs,
   prazoDaEtapaAvancado,
   prepareChat,
@@ -2061,4 +2062,9 @@ Deno.test('handler e o Telegram criam o sinal do modo', async () => {
     resetMemoryForTests()
     for (const nome of Object.keys(envAntes) as Array<keyof typeof envAntes>) restaurarEnv(nome)
   }
+})
+
+Deno.test('nome de provedor do stream só entra em provider.ignore se for slug curto', () => {
+  for (const ok of ['Wafer', 'Sail Research', 'z-ai', 'DeepInfra', 'Novita.ai']) assert(NOME_PROVEDOR_VALIDO.test(ok), ok)
+  for (const ruim of ['', ' ', 'a'.repeat(65), 'x"],"order":["y', 'a\nb', '<script>', '../x', '-x']) assert(!NOME_PROVEDOR_VALIDO.test(ruim), JSON.stringify(ruim))
 })

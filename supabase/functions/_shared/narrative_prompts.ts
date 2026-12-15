@@ -66,7 +66,7 @@ export type EtapaLlm = (typeof ETAPAS_LLM)[number]
  * Medido nos schemas, nos fakes dos testes e nos logs do fix3:
  * - investigador: chat_logs 187 cortou em 1.648 tokens no teto de ~1.500. 3.000 cabe.
  * - hipóteses: o prompt pede de três a cinco. Uma hipótese do fake tem ~400 caracteres;
- *   cinco ficam perto de 800–1.000 tokens. 1.500 cobre.
+ *   cinco ficam perto de 800–1.000 tokens. Medido com o GLM real (validação local 15/12): a saída passou de 1.527 tokens e o JSON cortou em 1.500. 2.500 cabe.
  * - diretor: 450–600 palavras, mais cenas e mapa de prints (~1.600–2.500 tokens).
  *   chat_logs 188 cortou o JSON no teto de ~1.500 (parse_json, 6.069 tokens de saída
  *   nas quatro chamadas). 3.000 cabe o arco.
@@ -77,7 +77,7 @@ export type EtapaLlm = (typeof ETAPAS_LLM)[number]
  */
 export const ROTEIRO_MAX_TOKENS_POR_ETAPA: Readonly<Record<EtapaLlm, number>> = {
   investigador: 3000,
-  hipoteses: 1500,
+  hipoteses: 2500,
   diretor: 3000,
   voz: 3000,
   correcao: 1500,
