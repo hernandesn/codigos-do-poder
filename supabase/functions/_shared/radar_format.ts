@@ -20,8 +20,10 @@ import {
   semFalsoCrime,
   nomesPropriosR5,
   violacoesAnalise,
+  violacoesCincoPerguntas,
   violacoesEnchimento,
   violacoesResumo,
+  sentencaCincoIsenta,
   violacoesFeitas,
   violacoesSegundaFrase,
   violacoesIngles,
@@ -685,7 +687,14 @@ export function avaliarRedacao(item: RadarItem, nomes: string[]): Violacao[] {
   }
   if (item.aviso?.startsWith('base_sem_cobertura:')) vs.push(...violacoesImpacto(prosa))
   if (item.contexto_pesquisa) vs.push(...violacoesMaster(prosa, item.contexto_pesquisa))
+  if (exigeCincoPerguntas(item, prosa)) vs.push(...violacoesCincoPerguntas(prosa, fontes.length))
   return vs
+}
+
+/** Análise do item brasileiro, fora do item curto e do parágrafo único. */
+export function exigeCincoPerguntas(item: RadarItem, prosa: string): boolean {
+  if (item.brasileiro !== true || item._curto === true) return false
+  return prosa.replace(/\r\n/g, '\n').split(/\n\s*\n/).filter((p) => p.trim()).length >= 2
 }
 
 const LIMITE_REDACAO_MASTER = 2400
@@ -711,7 +720,7 @@ export function violacoesMaster(
     const citada = /\[\d{1,3}\]/.test(f)
     const ausencia = /^a base nao (?:tem contexto documentado|traz registro) sobre\b|^a base nao tem cobertura d/.test(n)
     const linha = datas.some((d) => f.includes(d)) || [...assinaturas].some((a) => f.includes(a))
-    if (!citada && !ausencia) {
+    if (!citada && !ausencia && !sentencaCincoIsenta(f)) {
       saida.push({
         regra: 'R4',
         codigo: linha ? 'linha_sem_fonte' : 'fato_sem_fonte',
