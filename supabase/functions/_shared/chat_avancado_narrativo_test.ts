@@ -845,6 +845,87 @@ Deno.test('repetição de json truncado não sai quando a reserva não cabe', as
   })
 })
 
+Deno.test('investigação e voz truncadas não geram quarta chamada e não passam da reserva', async () => {
+  await semKillSwitch(async () => {
+    const estimate = 0.2
+    let corrida: Awaited<ReturnType<typeof correr>> | undefined
+    const linhas = await espiarErro(async () => {
+      corrida = await correr(PERGUNTA, (rel) => falaAprovada(rel), {
+        estimate,
+        injetar: async function* (input) {
+          const messages = input.body.messages as Array<{ content: string }>
+          const etapa = messages[0].content.split('\n')[0]
+          if (etapa === 'ETAPA: investigacao' && input.body.max_tokens === AVANCADO_NARRATIVO_MAX_TOKENS) {
+            yield { delta: '{"fala_limpa":', usage: USO_FALHA }
+            return
+          }
+          if (etapa === 'ETAPA: investigacao') {
+            yield {
+              delta: respostaDaEtapa(messages[0].content, messages[1].content, (rel) => falaAprovada(rel)),
+              usage: USO_FALHA,
+            }
+            return
+          }
+          yield { delta: '{"fala_limpa":', usage: USO_FALHA }
+        },
+      })
+    })
+    assert(corrida, 'corrida')
+    if (!corrida) return
+    eq(corrida.chamadas, 3, 'investigação, uma repetição e a voz sem quarta chamada')
+    eq(corrida.corpos[1]?.max_tokens, AVANCADO_NARRATIVO_RETRY_MAX_TOKENS, 'a única repetição é curta')
+    eq(corrida.corpos.filter((corpo) => corpo.max_tokens === AVANCADO_NARRATIVO_RETRY_MAX_TOKENS).length, 1, 'uma repetição no pedido')
+    eq(corrida.commit, 0, 'voz inválida não entrega')
+    assert((corrida.orcamentos[0] ?? estimate + 1) <= estimate + 1e-9, JSON.stringify(corrida.orcamentos))
+    eq(falhasNarrativas(linhas)[0]?.motivo, 'parse_json', linhas.join('\n'))
+    eq(falhasNarrativas(linhas)[0]?.etapa, 'voz', 'morre na voz, sem repetir de novo')
+  })
+})
+
+Deno.test('sem custo conhecido o avançado não repete o json truncado', async () => {
+  await semKillSwitch(async () => {
+    const estimate = 0.2
+    let corrida: Awaited<ReturnType<typeof correr>> | undefined
+    const linhas = await espiarErro(async () => {
+      corrida = await correr(PERGUNTA, (rel) => falaAprovada(rel), {
+        estimate,
+        injetar: async function* () {
+          yield { delta: '{"fala_limpa":', usage: { prompt_tokens: 4, completion_tokens: 3, total_tokens: 7 } }
+        },
+      })
+    })
+    assert(corrida, 'corrida')
+    if (!corrida) return
+    eq(corrida.chamadas, 1, 'sem custo não há segunda chamada')
+    eq(corrida.commit, 0, 'não debita')
+    eq(corrida.orcamentos[0], estimate, 'grava a reserva, não zero')
+    assert((corrida.orcamentos[0] ?? estimate + 1) <= estimate + 1e-9, 'não passa da reserva')
+    eq(falhasNarrativas(linhas)[0]?.motivo, 'parse_json', linhas.join('\n'))
+    eq(falhasNarrativas(linhas)[0]?.custo_conhecido, null, 'custo desconhecido')
+  })
+})
+
+Deno.test('repetição não abre se esta chamada e as etapas seguintes não cabem na reserva', async () => {
+  await semKillSwitch(async () => {
+    const estimate = 0.02
+    let corrida: Awaited<ReturnType<typeof correr>> | undefined
+    const linhas = await espiarErro(async () => {
+      corrida = await correr(PERGUNTA, (rel) => falaAprovada(rel), {
+        estimate,
+        injetar: async function* () {
+          yield { delta: '{"fala_limpa":', usage: { cost: 0.015, prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }
+        },
+      })
+    })
+    assert(corrida, 'corrida')
+    if (!corrida) return
+    eq(corrida.chamadas, 1, 'não repete: voz e correção ainda precisariam caber')
+    eq(corrida.commit, 0, 'não debita')
+    assert((corrida.orcamentos[0] ?? estimate + 1) <= estimate + 1e-9, JSON.stringify(corrida.orcamentos))
+    eq(falhasNarrativas(linhas)[0]?.motivo, 'parse_json', linhas.join('\n'))
+  })
+})
+
 const FRASE_RUIM = 'O banco fechou o acordo no elo [99999].'
 
 function falaComFraseRuim(rel: { id?: string; afirmacao?: string }): string {

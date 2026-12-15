@@ -461,6 +461,20 @@ export function estimarOrcamentoAvancadoNarrativo(pergunta: string, recorteJson:
   return Math.ceil(soma * 1_000_000) / 1_000_000
 }
 
+/** Custo teto de uma chamada do avançado: ceil(bytes/4) + max_tokens, no preço do GLM. */
+function estimarCustoMensagensAvancado(messages: Array<{ content: string }>, maxTokens: number): number {
+  let bytes = 0
+  for (const mensagem of messages) bytes += bytesUtf8(mensagem.content)
+  return (Math.ceil(bytes / 4) + maxTokens) * CHAT_OUTPUT_USD_PER_TOKEN.avancado
+}
+
+/** Etapas do avançado que ainda não rodaram, fora a que está sendo repetida. */
+function etapasAindaVaoRodar(etapa: string): number {
+  if (etapa === 'investigacao') return 2
+  if (etapa === 'voz') return 1
+  return 0
+}
+
 /**
  * Preço de lista OpenRouter em USD/token, em 2026-11-17. Não é o teto de max_price.
  * Básico (DeepSeek V4.1 Flash): prompt 0.000000036, completion 0.0000005.
@@ -8096,7 +8110,9 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
 /**
  * Chat avançado com o motor narrativo. Não é o roteiro: investigação com hipóteses,
  * voz, e uma correção do trecho se a fatia da reserva couber. JSON cortado tenta
- * fechar o objeto e, se continuar inválido, uma repetição curta, sem passar da reserva.
+ * fechar o objeto. Se continuar inválido, no máximo uma repetição curta no pedido
+ * inteiro, e só com custo conhecido: custo já gasto + custo desta chamada + custo
+ * das etapas que ainda vão rodar tem de caber na reserva. Sem custo conhecido, não repete.
  * SSE igual ao avançado que o cliente já lê: meta, um delta, final. O delta é a fala
  * já verificada, não o JSON do modelo, porque a frase só existe depois do verificador.
  * O final não leva a chave `roteiro`. Pressão ilegal e pedido operacional
@@ -8173,6 +8189,7 @@ async function streamAvancadoNarrativo(input: EntradaStream): Promise<number> {
     const provedor = provider && typeof provider === 'object' && !Array.isArray(provider)
       ? provider as Record<string, unknown>
       : undefined
+    let repeticoesPedido = 0
     const llm = {
       async complete(messages: Array<{ role: 'system' | 'user'; content: string }>, opts?: { maxTokens?: number; temperature?: number }) {
         input.signal.throwIfAborted()
@@ -8221,16 +8238,19 @@ async function streamAvancadoNarrativo(input: EntradaStream): Promise<number> {
         const primeiro = await pedir(maxTokens)
         const reparado = repararTextoJson(primeiro)
         if (reparado !== null) return reparado
-        const cabeRepetir = !input.signal.aborted && (
-          custoDesconhecido()
-            ? chamadasIniciadas < AVANCADO_NARRATIVO_CHAMADAS + 1
-            : custoSoma + prepared.estimate / AVANCADO_NARRATIVO_CHAMADAS <= prepared.estimate + 1e-9
-        )
+        const tetoRetry = Math.min(maxTokens, AVANCADO_NARRATIVO_RETRY_MAX_TOKENS)
+        const custoRetry = estimarCustoMensagensAvancado(messages, tetoRetry)
+        const futuras = (prepared.estimate / AVANCADO_NARRATIVO_CHAMADAS) * etapasAindaVaoRodar(ultimaEtapa)
+        const cabeRepetir = !input.signal.aborted
+          && !custoDesconhecido()
+          && repeticoesPedido < 1
+          && custoSoma + custoRetry + futuras <= prepared.estimate + 1e-9
         if (!cabeRepetir) {
           ultimoMotivo = 'parse_json'
           return primeiro
         }
-        const segundo = await pedir(Math.min(maxTokens, AVANCADO_NARRATIVO_RETRY_MAX_TOKENS))
+        repeticoesPedido += 1
+        const segundo = await pedir(tetoRetry)
         const deNovo = repararTextoJson(segundo)
         if (deNovo !== null) return deNovo
         ultimoMotivo = 'parse_json'
