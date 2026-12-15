@@ -1,4 +1,4 @@
-import { assuntoDeTituloOmitido, avaliarRedacao, buildRadarMessages, contextoDaMensagem, diaCuiaba, embalar, nomesDoItem, noticiaIncoerente, normalizarUrlFonte, normalizarSiglas, perguntaDeContingencia, polirTextoEditorial, prepararTituloFonte, RadarVazioError, semArtigoVeiculo, semFraseBase, violacoesDoDia, violacoesMaster } from './radar_format.ts'
+import { assuntoDeTituloOmitido, avaliarRedacao, buildRadarMessages, contextoDaMensagem, diaCuiaba, embalar, exigeCincoPerguntas, nomesDoItem, noticiaIncoerente, normalizarUrlFonte, normalizarSiglas, perguntaDeContingencia, polirTextoEditorial, prepararTituloFonte, RadarVazioError, semArtigoVeiculo, semFraseBase, violacoesDoDia, violacoesMaster } from './radar_format.ts'
 import { ausenciaGenerica, lintRadarPartes, RadarLintError, resumoCopiaTitulo, textoPlanoDeHtml, violacoesAnalise, violacoesResumo } from './radar_lint.ts'
 import { jsonCanonico, validateRadarPayload, type RadarLigacao, type RadarPayload } from './radar_payload.ts'
 import { payloadMinimo } from './radar_payload_test.ts'
@@ -761,7 +761,7 @@ Deno.test('aviso de base sem cobertura entra no relatório', () => {
     ]
     item.fontes_item = [{ titulo: item.titulo, editor: 'Folha', url: item.link }]
     item.contexto_base = { atores: [], ligacoes: [], vazio: ['Banco Master', 'Daniel Vorcaro'] }
-    item.redacao = `A Folha descreveu o envio dos relatórios [1].\n\n${linha}`
+    item.redacao = `A Folha descreveu o envio dos relatórios [1].\n\n${linha}\n\nPor que agora: a Folha descreveu o envio dos relatórios [1]. Quem ganha: lacuna. Quem perde: lacuna. Alianças: lacuna. Próximo movimento: lacuna.`
   })
   const payload = validateRadarPayload(bruto)
   assert(payload?.itens[0].aviso === 'base_sem_cobertura:Banco Master')
@@ -858,14 +858,15 @@ function itemComProsa(id: string, titulo: string, redacao: string, brasileiro = 
 
 Deno.test('não há fecho genérico, com ou sem limite no item', () => {
   const frase = 'Nenhuma das ligações acima indica, por si só, relação com os fatos do dia'
-  const comLimite = 'A Folha descreveu o fato de Entidade A em dezembro [1].\n\nEm 2020, a Entidade A ocupou o cargo registrado e o limite do registro não fecha o fato [1]. O deslocamento muda a posição de Entidade A no período de 2020 [1].'
+  const cinco = ' Por que agora: o registro do dia entrou na coleta [1]. Quem ganha: lacuna. Quem perde: lacuna. Alianças: lacuna. Próximo movimento: lacuna.'
+  const comLimite = 'A Folha descreveu o fato de Entidade A em dezembro [1].\n\nEm 2020, a Entidade A ocupou o cargo registrado e o limite do registro não fecha o fato [1]. O deslocamento muda a posição de Entidade A no período de 2020 [1].' + cinco
   const sem = montar(payloadMinimo((base) => {
     base.versao = 2
     base.itens = [itemComProsa('n0', 'Fato distinto publicado no dia', comLimite)]
   }))
   assert(sem.plano.includes('não fecha o fato'), sem.plano)
   assert(!sem.plano.includes(frase), sem.plano)
-  const semLimite = 'A Folha descreveu o fato de Entidade A em dezembro [1].\n\nEm 2020, a Entidade A ocupou o cargo registrado no período indicado [1]. O deslocamento muda a posição de Entidade A no controle anotado em 2020 [1].'
+  const semLimite = 'A Folha descreveu o fato de Entidade A em dezembro [1].\n\nEm 2020, a Entidade A ocupou o cargo registrado no período indicado [1]. O deslocamento muda a posição de Entidade A no controle anotado em 2020 [1].' + cinco
   const comFecho = montar(payloadMinimo((base) => {
     base.versao = 2
     base.itens = [itemComProsa('n0', 'Fato distinto publicado no dia', semLimite)]
@@ -881,7 +882,7 @@ Deno.test('item longo divide em partes sem cortar frase', () => {
   const redacao = `A Folha descreveu o fato de Entidade A em dezembro [1].\n\n${[frase, frase, frase].join(' ')}`
   const { msg, plano } = montar(payloadMinimo((base) => {
     base.versao = 2
-    base.itens = [itemComProsa('n0', 'Imposto novo sobre o registro do dia', redacao)]
+    base.itens = [itemComProsa('n0', 'Imposto novo sobre o registro do dia', redacao, false)]
   }))
   assert(msg.partes.length > 1, String(msg.partes.length))
   assert(msg.partes.every((p) => p.length <= 3900))
@@ -989,4 +990,27 @@ Deno.test('embalar equilibra 4 partes sem passar do teto nem mudar a ordem', () 
 Deno.test('embalar deixa mensagem de uma parte sem cabeçalho de split', () => {
   equal(embalar(['unico']), ['unico'])
   equal(embalar(['aa', 'bb']), ['aa\n\nbb'])
+})
+
+const CINCO_LACUNA = 'Por que agora: o registro do dia entrou na coleta [1]. Quem ganha: lacuna. Quem perde: lacuna. Alianças: lacuna. Próximo movimento: lacuna.'
+
+Deno.test('item brasileiro com análise exige as cinco perguntas ou a lacuna', () => {
+  const titulo = 'Fato distinto publicado no dia'
+  const base = 'A Folha descreveu o fato de Entidade A em dezembro [1].\n\nEm 2020, a Entidade A ocupou o cargo registrado [1]. O deslocamento muda a posição de Entidade A em 2020 [1].'
+  const sem = itemComProsa('n0', titulo, base)
+  assert(exigeCincoPerguntas(sem, base))
+  const vsSem = avaliarRedacao(sem, nomesDoItem(sem))
+  assert(vsSem.some((v) => v.codigo === 'cinco_ausente'), JSON.stringify(vsSem))
+  const com = itemComProsa('n0', titulo, `${base}\n\n${CINCO_LACUNA}`)
+  const vsCom = avaliarRedacao(com, nomesDoItem(com))
+  assert(!vsCom.some((v) => v.codigo === 'cinco_ausente' || v.codigo === 'cinco_sem_ancora' || v.codigo === 'palavras'), JSON.stringify(vsCom))
+  assert(vsCom.length === 0, JSON.stringify(vsCom))
+  const um = 'Folha publicou o registro de Entidade A sobre o fato do dia [1].'
+  const curto = itemComProsa('n1', 'Imposto brasileiro do dia', um)
+  assert(!exigeCincoPerguntas(curto, um))
+  assert(!avaliarRedacao(curto, nomesDoItem(curto)).some((v) => v.codigo === 'cinco_ausente'))
+  const fora = itemComProsa('n2', titulo, base, false)
+  assert(!exigeCincoPerguntas(fora, base))
+  curto._curto = true
+  assert(!exigeCincoPerguntas(curto, `${um}\n\n${CINCO_LACUNA}`))
 })
