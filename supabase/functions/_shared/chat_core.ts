@@ -3,7 +3,7 @@
 
 import { isPautaRequest, isIllegalPressure, pautaSearchQuery, expandPautaContext, buildPautaAnswer, publicChatText, publicLocator, publicAccessNote, safePublicClaim, sanitizePublicContext, sanitizePublicFonte, isInternalSource, isInternalText, namesCitingFonte, type PautaPlan } from './pauta.ts'
 import { ETAPAS_LLM, ROTEIRO_MAX_TOKENS, systemDaEtapa, textoMensagemEtapa } from './narrative_prompts.ts'
-import { dividirAfirmacoes, falaCurtaDemais, juntarFrasesAprovadas } from './narrative_verify.ts'
+import { dividirAfirmacoes, falaCurtaDemais, juntarFrasesAprovadas, verificarNarrativa } from './narrative_verify.ts'
 export { isPautaRequest, isIllegalPressure, pautaSearchQuery } from './pauta.ts'
 
 import type {
@@ -7333,9 +7333,10 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
     const mantidas = new Set(dividirAfirmacoes(reprovadas.length ? juntarFrasesAprovadas(resultado.fala_limpa, reprovadas) : resultado.fala_limpa))
     for (const frase of resultado.verificacao.avisos) {
       if (reprovadas.length && !mantidas.has(frase.frase)) continue
+      const limpa = limparFalaRoteiro(frase.frase, prepared.context, prepared.apelidos)
       avisos.push({
         tipo: 'outro',
-        texto: `${frase.motivos.join(', ')}: ${frase.frase.slice(0, 160)}`,
+        texto: `${frase.motivos.join(', ')}: ${limpa.slice(0, 160)}`,
       })
     }
     for (const frase of reprovadas) {
@@ -7362,6 +7363,12 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
       console.error(JSON.stringify({ evento: 'chat_budget_commit_failed' }))
     }
     emit({ event: 'delta', data: { text: fala } })
+    const teseLimpa = limparFalaRoteiro(resultado.roteiro.tese || '', prepared.context, prepared.apelidos)
+    const motivosIntegridade = new Set(['anunciado_como_posse', 'pasta_incompativel', 'autoria_encontro_nao_sustentada'])
+    const teseReprova = teseLimpa
+      ? verificarNarrativa({ texto: teseLimpa, contexto: prepared.context, apelidos: prepared.apelidos })
+        .erros.some((frase) => frase.motivos.some((motivo) => motivosIntegridade.has(motivo)))
+      : false
     const final: ChatFinal = {
       conversa_id: prepared.conversaId,
       blocos: [{
@@ -7380,8 +7387,8 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
       gratis_restantes: balances.gratis_restantes,
       saldo_pago: balances.pago,
       roteiro: {
-        tese: resultado.roteiro.tese,
-        aprovado: resultado.verificacao.aprovado,
+        tese: teseReprova ? '' : teseLimpa,
+        aprovado: resultado.verificacao.aprovado && !teseReprova,
         correcoes: resultado.correcoes,
       },
     }
