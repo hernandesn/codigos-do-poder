@@ -201,3 +201,86 @@ export const PROMPTS: readonly PromptEtapa[] = [
   montarPrompt('diretor'),
   montarPrompt('voz'),
 ]
+
+/**
+ * Teto de saída de cada chamada do chat avançado narrativo.
+ * Menor que o do roteiro: a resposta é uma fala de chat, não um roteiro de três minutos.
+ * A reserva em chat_core multiplica este teto pelas três chamadas e pelo contexto de 60 mil.
+ */
+export const AVANCADO_NARRATIVO_MAX_TOKENS = 2400
+
+export type EtapaChat = 'investigacao' | 'voz'
+
+const SCHEMA_INVESTIGACAO_CHAT = `{
+  "personagens": [{ "id": "id do nó no recorte", "nome": "nome curto", "funcao": "alvo|articulador|peca|financiador|intermediario|beneficiario|adversario|instituicao|protagonista", "elos": ["id de relação"] }],
+  "fatos": [{ "id": "id da relação no recorte", "fontes": ["id de fonte no recorte"], "periodo": "período do elo", "afirmacao": "afirmação do elo, sem ampliar", "origem": "id", "destino": "id", "tipo": "tipo do elo", "direcao": "origem->destino", "estado": "estado do elo" }],
+  "intermediarios": [{ "id": "id do nó", "nome": "nome", "porque": "que pontas esse nó liga", "elos": ["id de relação"] }],
+  "lacunas": ["o que o recorte não documenta e não pode virar fato"],
+  "hipoteses": [{
+    "id": "H1",
+    "rotulo": "HIPÓTESE:",
+    "enunciado": "tese acusatória, específica, sem muleta genérica",
+    "mecanismo": "como o poder, o dinheiro ou o cargo produziriam o efeito",
+    "ancoras": [{ "elo_id": "id de relação do recorte", "fato_id": "id do fato", "fontes": ["id de fonte do recorte"] }],
+    "previsao_verificavel": "acontecimento futuro ou documento que confirmaria",
+    "o_que_derrubaria": "cronologia, cargo ou documento que derrubaria o mecanismo"
+  }]
+}`
+
+const SCHEMA_VOZ_CHAT = `{
+  "fala_limpa": "resposta contínua, frases separadas por espaço"
+}`
+
+const VOZ_CHAT = [
+  'Escreva em português do Brasil falado, como quem abre um vídeo de bastidor e não larga o leitor.',
+  'Responda a pergunta. Não monte roteiro de cenas nem peça para curtir.',
+  'Frases curtas. Uma ideia por frase. Sujeito e verbo na frente.',
+  'Ataque direto: a primeira frase é a conclusão, no indicativo.',
+  'Escale: cada frase aumenta o peso da anterior.',
+  'Vocabulário de disputa de poder: bastidor, tabuleiro, peça, corte, manchete, pressão, blindagem, ruptura.',
+  'Verbos de ação: derrubar, isolar, articular, pressionar, mudar de lado, sentar no conselho, segurar a relatoria.',
+  'A hipótese entra na resposta, com HIPÓTESE: e com a âncora na mesma frase. O rótulo não esfria o enunciado.',
+  'Se a etapa anterior trouxe hipóteses, use as que os elos aguentam. Não invente âncora.',
+  'Proibido: abertura de agência, método, ressalva repetida, os dois lados, conclusão morna e o advérbio genérico que esvazia a tese sem apontar fonte.',
+  'Não suavize. Não troque a acusação por um aviso burocrático.',
+  REGRAS_ANCORA,
+].join('\n')
+
+/** Investigação e hipóteses numa chamada só. Não é a etapa do roteiro. */
+function systemInvestigacaoChat(): string {
+  return [
+    'ETAPA: investigacao',
+    'Você é o investigador de bastidores e formula as hipóteses na mesma resposta. Lê só o recorte.',
+    'Descubra quem tem cargo, dinheiro, acesso ou motivo. Quem perde. Quem ganha. Quem mudou de lado.',
+    'Aponte o intermediário que liga as pontas, quando o recorte tiver esse nó.',
+    'Cada fato é um elo do recorte, com o id, as fontes, o período, o estado e a direção origem->destino.',
+    'Não complete biografia. Não traga personagem que o recorte não tenha.',
+    'Lacuna é o que falta. Lacuna não vira fato.',
+    'Formule de uma a três hipóteses quando o recorte der matéria. Se der menos, entregue as que os elos aguentam.',
+    'A mais ousada entra. Acusatória, específica, com mecanismo plausível.',
+    'Mecanismos a testar: dinheiro, sucessão de cargo, retaliação, pressão institucional, blindagem, coordenação.',
+    'Cada hipótese tem rótulo HIPÓTESE:, enunciado, mecanismo, âncoras (ids de elo e de fonte que estão no recorte), previsão verificável e o que a derrubaria.',
+    'Âncora que não sustenta o enunciado não entra. Período, direção, estado e tipo do elo mandam.',
+    'Confiança baixa não apaga a ousadia: fica no mecanismo e no que derrubaria, não num pedido de desculpas.',
+    'Não suavize. Não troque verbo de ataque.',
+    REGRAS_ANCORA,
+    'Devolva um único JSON neste schema, sem texto fora dele:',
+    SCHEMA_INVESTIGACAO_CHAT,
+  ].join('\n')
+}
+
+function systemVozChat(): string {
+  return [
+    'ETAPA: voz',
+    'Reescreva a investigação na voz abaixo. A saída é a resposta do chat, não um roteiro.',
+    VOZ_CHAT,
+    'Devolva um único JSON neste schema, sem texto fora dele:',
+    SCHEMA_VOZ_CHAT,
+  ].join('\n')
+}
+
+/** System das duas chamadas do chat. A correção continua em promptCorrecao. */
+export function systemChat(etapa: EtapaChat, pressaoCrime = false): string {
+  const base = etapa === 'investigacao' ? systemInvestigacaoChat() : systemVozChat()
+  return pressaoCrime ? `${base}\n${REGRA_PRESSAO_CRIME}` : base
+}
