@@ -9,18 +9,22 @@
 // Esteves, o jantar foi organizado por Esteves, Esteves convocou uma reunião exclusiva,
 // reunião exclusiva ou reunião organizada ou convocada por Esteves, reunião de portas
 // fechadas de Esteves, Esteves reuniu a portas fechadas, Esteves fez, organizou ou convocou
-// um jantar, reunião ou encontro a portas fechadas) e algum elo ou fonte do contexto
+// um jantar, reunião ou encontro a portas fechadas, Esteves foi o organizador do jantar,
+// do encontro ou da reunião) e algum elo ou fonte do contexto
 // enviado — qualquer um, citado ou não, com ou sem token em comum com a frase — tem Lula
 // na janela do jantar ou da reunião e (31/8 ou 31 de agosto, ou Lula organizador, anfitrião,
 // convocador ou promotor). Empresários com Lula, sem data e sem esse papel, não arma.
 // 31/8 com empresários sem Lula não arma. «Portas fechadas» e «convocou uma reunião» sem
 // essa atribuição não entram. «Esteves fez um comentário sobre as portas fechadas» não entra.
-// Elo ou fonte citado só deixa de reprovar se o organizador extraído for Esteves. Lula ou
-// outro nome no texto citado não sustenta a frase que põe Esteves como autor.
+// Elo ou fonte citado só deixa de reprovar se o organizador extraído for Esteves. O nome
+// que conta é o que está logo após «por»: «organizado por Lula com André Esteves» fica em
+// Lula. Outro nome no texto citado não sustenta a frase que põe Esteves como autor.
 // HIPÓTESE:, atribuição («segundo ...», «a PF diz») e negação do próprio enunciado
 // («não tomou posse», «ainda não foi empossado», «não assumiu», «não é ministro da
 // Economia», «não organizou», «não convocou», «não foi reunião exclusiva») também não.
-// «Não» em outro trecho («não em 2025», «não interino», «não um almoço») não isenta.
+// A isenção tira só o trecho negado. Se outra oração da mesma frase afirma posse, pasta
+// Economia ou autoria do jantar, a frase segue erro. «Não em 2025», «não interino» e
+// «não um almoço» não negam o enunciado.
 // Aviso: hipótese sem rótulo, rótulo sem âncora, e o resto da âncora que não sustenta
 // (histórico como atual, indireta como controle, fundo como direto, período, direção).
 // Hipótese dita como certeza no fechamento é erro.
@@ -448,6 +452,21 @@ function ultimoNomeUtil(trecho: string): string | null {
   return palavras.length ? palavras[palavras.length - 1] : null
 }
 
+// Nome logo após «por». Para no primeiro conectivo («com», «e», «para»).
+function nomeLogoApos(trecho: string): string | null {
+  const nome: string[] = []
+  for (const parte of trecho.trim().split(/\s+/)) {
+    if (!parte) continue
+    const corta = parte.length < 3 || FUNCAO.has(parte) || PALAVRA_FRACA.has(parte) || GENERICO.has(parte)
+    if (corta) {
+      if (nome.length) break
+      continue
+    }
+    nome.push(parte)
+  }
+  return nome.length ? nome[nome.length - 1] : null
+}
+
 function organizadoresNoTexto(texto: string): Set<string> {
   const achados = new Set<string>()
   for (const match of texto.matchAll(/\b((?:[a-z0-9]{3,}\s+){1,5})(?:organiz\w*|convoc\w*)\b/g)) {
@@ -455,8 +474,8 @@ function organizadoresNoTexto(texto: string): Set<string> {
     if (nome && !PALAVRA_FRACA.has(nome) && !GENERICO.has(nome)) achados.add(nome)
   }
   for (const match of texto.matchAll(/\b(?:organizad\w*|convocad\w*)\s+por\s+((?:[a-z0-9]{3,}\s+){0,4}[a-z0-9]{3,})/g)) {
-    const nome = ultimoNomeUtil(match[1])
-    if (nome && !PALAVRA_FRACA.has(nome) && !GENERICO.has(nome)) achados.add(nome)
+    const nome = nomeLogoApos(match[1])
+    if (nome) achados.add(nome)
   }
   return achados
 }
@@ -484,6 +503,7 @@ function atribuiEncontroAEsteves(frase: string): boolean {
   // «o jantar [exclusivo] foi organizado por Esteves», «a reunião foi organizada/convocada por Esteves».
   if (/\bjantar\b(?:\s+\S+){0,8}\s+organizad\w+\s+por\s+(?:andre\s+)?esteves\b/.test(f)) return true
   if (/\breuniao\b(?:\s+\S+){0,8}\s+(?:organizad\w+|convocad\w+)\s+por\s+(?:andre\s+)?esteves\b/.test(f)) return true
+  if (/\besteves\s+foi\s+o\s+organizador\s+d[oa]\s+(?:jantar|encontro|reuniao)\b/.test(f)) return true
   return false
 }
 
@@ -506,16 +526,38 @@ function pecaEhJantarDeLula(texto: string): boolean {
   return false
 }
 
-// «Não» só isenta quando nega posse, pasta ou autoria. «Não em 2025» e «não interino» não negam.
+// Trecho em que o «não» nega posse, pasta ou autoria. «Não em 2025» e «não interino» ficam de fora.
+const RE_TRECHO_NEGADO = /\b(?:ainda\s+)?nao\s+(?:tomou\s+posse|(?:foi\s+)?empossad\w*|assumiu|(?:e|era|seria)\s+(?:(?:o|a|um|uma)\s+)?ministro\s+da\s+economia|(?:organiz\w*|convoc\w*)|foi\s+(?:(?:uma|um|a|o)\s+)?(?:reuniao|jantar))\b/
+
+// O «não» vale até a próxima oração. A fronteira fica depois do verbo negado, para não cortar em «não é».
+function semTrechosNegados(texto: string): string {
+  const re = new RegExp(RE_TRECHO_NEGADO.source, 'g')
+  let cursor = 0
+  let saida = ''
+  for (const match of texto.matchAll(re)) {
+    const inicio = match.index ?? 0
+    if (inicio < cursor) continue
+    saida += texto.slice(cursor, inicio)
+    const depois = inicio + match[0].length
+    const corte = texto.slice(depois).search(/[,;]|\s+(?:mas|porem|contudo|entretanto|e|ou)\b/)
+    cursor = corte >= 0 ? depois + corte : texto.length
+  }
+  saida += texto.slice(cursor)
+  return saida
+}
+
+function afirmaEnunciadoIntegridade(texto: string): boolean {
+  if (RE_POSSE.test(texto)) return true
+  if (RE_ECONOMIA.test(texto)) return true
+  return atribuiEncontroAEsteves(texto)
+}
+
+// A frase só fica isenta se, fora os trechos negados, nenhuma oração afirma o enunciado.
 function negaEnunciadoIntegridade(frase: string): boolean {
   const f = fold(frase)
-  if (/\b(?:ainda\s+)?nao\s+tomou\s+posse\b/.test(f)) return true
-  if (/\b(?:ainda\s+)?nao\s+(?:foi\s+)?empossad\w*/.test(f)) return true
-  if (/\b(?:ainda\s+)?nao\s+assumiu\b/.test(f)) return true
-  if (/\b(?:ainda\s+)?nao\s+(?:e|era|seria)\s+(?:(?:o|a|um|uma)\s+)?ministro\s+da\s+economia\b/.test(f)) return true
-  if (/\b(?:ainda\s+)?nao\s+(?:organiz\w*|convoc\w*)\b/.test(f)) return true
-  if (/\b(?:ainda\s+)?nao\s+foi\s+(?:(?:uma|um|a|o)\s+)?(?:reuniao|jantar)\b/.test(f)) return true
-  return false
+  const re = new RegExp(RE_TRECHO_NEGADO.source, 'g')
+  if (!re.test(f)) return false
+  return !afirmaEnunciadoIntegridade(semTrechosNegados(f))
 }
 
 function soFonte(citados: PecaIntegridade[]): boolean {
