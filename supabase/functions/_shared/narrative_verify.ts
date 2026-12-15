@@ -10,12 +10,15 @@
 // reunião exclusiva ou reunião organizada ou convocada por Esteves, reunião de portas
 // fechadas de Esteves, Esteves reuniu a portas fechadas, Esteves fez, organizou ou convocou
 // um jantar, reunião ou encontro a portas fechadas, Esteves foi o organizador do jantar,
-// do encontro ou da reunião) e algum elo ou fonte do contexto
+// do encontro ou da reunião, não organizou apenas X mas também o jantar, o encontro ou a
+// reunião exclusiva, organizou e também o jantar) e algum elo ou fonte do contexto
 // enviado — qualquer um, citado ou não, com ou sem token em comum com a frase — tem Lula
 // na janela do jantar ou da reunião e (31/8 ou 31 de agosto, ou Lula organizador, anfitrião,
 // convocador ou promotor). Empresários com Lula, sem data e sem esse papel, não arma.
 // 31/8 com empresários sem Lula não arma. «Portas fechadas» e «convocou uma reunião» sem
 // essa atribuição não entram. «Esteves fez um comentário sobre as portas fechadas» não entra.
+// «jantar de Esteves» e «jantar exclusivo de André Esteves» atribuem mesmo com o verbo
+// negado e outro sujeito. «Não foi reunião exclusiva de Esteves» continua negação do predicado.
 // Elo ou fonte citado só deixa de reprovar se o organizador extraído for Esteves. O nome
 // que conta é o que está logo após «por»: «organizado por Lula com André Esteves» fica em
 // Lula. Outro nome no texto citado não sustenta a frase que põe Esteves como autor.
@@ -30,7 +33,11 @@
 // encontro, portas fechadas, organiz*, convoc*, consumad*, «já é» nem outro não/nunca/jamais.
 // Exceção só no complemento do verbo negado: «no/o Ministério da Fazenda» e «da Fazenda»
 // quando o verbo é posse ou assumiu; jantar, reunião ou encontro como objeto de organizou,
-// convocou ou «foi reunião/jantar». Cabe uma segunda negação «e não …» com a mesma regra.
+// convocou ou «foi reunião/jantar». O objeto não apaga «jantar [exclusivo] de [André]
+// Esteves». Cabe uma segunda negação «e não …» com a mesma regra.
+// Posse inclui «já é o/a ministro/ministra». Economia é a pasta nomeada (ministério,
+// ministro, ministra ou pasta da Economia) e «da Economia» depois de contraste «e sim» ou
+// «mas», inclusive quando o núcleo é «ministro da Fazenda».
 // Travessão, dois pontos, ponto e vírgula, parênteses, colchetes de conteúdo, vírgula,
 // «e sim», «mas», «ou», «é verdade que» e qualquer outra oração não isentam. «Não em 2025»,
 // «não interino» e «não um almoço» não negam o enunciado.
@@ -330,8 +337,9 @@ export function juntarFrasesAprovadas(texto: string, erros: readonly { frase: st
 const MARCA_SUAVE = /\b(muito provavel|suspeito que|a suspeita|como interpretacao)\b/
 const CERTEZA = /\b(decide quem manda|vai expulsar|queda e iminente|o sistema vai|a briga real|quem ganha forca|quem ganha o comando)\b/
 
-const RE_POSSE = /\b(tomou posse|empossad|ja e ministro|ja assumiu|assumiu o ministerio|posse consumada)\b/
-const RE_ECONOMIA = /\b(ministerio da economia|ministro da economia)\b/
+const RE_POSSE = /\b(tomou posse|empossad|ja e (?:(?:o|a|um|uma) )?(?:ministro|ministra)|ja assumiu|assumiu o ministerio|posse consumada)\b/
+// Pasta nomeada, ou «da economia» no contraste («e sim», «mas») — também depois de «ministro da Fazenda».
+const RE_ECONOMIA = /\b(?:ministerio|ministro|ministra|pasta)\s+da\s+economia\b|\bministro\s+da\s+fazenda\b(?:\s+\S+){0,16}\s+da\s+economia\b|\b(?:e\s+sim|mas)\b(?:\s+\S+){0,16}\s+da\s+economia\b/
 
 // Não ligam dois assuntos diferentes. Fazenda, nome de pessoa e órgão específico ficam de fora.
 const PALAVRA_FRACA = new Set([
@@ -449,7 +457,7 @@ function indicaAnuncio(peca: PecaIntegridade): boolean {
 }
 
 function sustentaPosse(texto: string): boolean {
-  return /\b(tomou posse|empossad|ja e ministro|ja assumiu|assumiu o ministerio|posse consumada|termo de posse)\b/.test(texto)
+  return RE_POSSE.test(texto) || /\btermo de posse\b/.test(texto)
 }
 
 function sustentaEconomia(texto: string): boolean {
@@ -517,6 +525,10 @@ function atribuiEncontroAEsteves(frase: string): boolean {
   if (/\besteves\b[\s\S]*\borganiz\w+\s+(?:(?:o|um|uma)\s+)?jantar\b/.test(f)) return true
   if (/\besteves\b[\s\S]*\b(?:convoc\w+|organiz\w+)\s+(?:(?:a|o|uma|um)\s+)?reuniao\s+exclusiva\b/.test(f)) return true
   if (/\besteves\b[\s\S]*\b(?:organiz\w+|convoc\w+)\b[\s\S]*\be\s+sim\s+(?:(?:o|a|um|uma)\s+)?(?:jantar|reuniao\s+exclusiva)\b/.test(f)) return true
+  // «não organizou apenas o almoço, mas também o jantar/encontro/reunião exclusiva».
+  if (/\besteves\b[\s\S]*\b(?:organiz\w+|convoc\w+)\s+apenas\b[\s\S]*\bmas\s+tambem\s+(?:(?:o|a|um|uma)\s+)?(?:jantar(?:\s+exclusiv\w+)?|encontro|reuniao\s+exclusiv\w+)\b/.test(f)) return true
+  // «organizou … e também o jantar».
+  if (/\besteves\b[\s\S]*\borganiz\w+\b[\s\S]*\be\s+tambem\s+(?:(?:o|a|um|uma)\s+)?jantar\b/.test(f)) return true
   return false
 }
 
@@ -588,6 +600,8 @@ function residuoForaDoVerbo(texto: string, verbo: string): string {
 }
 
 function temLexicoForaDoVerbo(texto: string, verbo = ''): boolean {
+  // Tirar «jantar» do objeto deixaria «de Esteves». O sintagma ainda atribui o jantar.
+  if (/\bjantar(?:\s+exclusiv\w+)?\s+de\s+(?:andre\s+)?esteves\b/.test(fold(texto))) return true
   return RE_LEXICO_FORA_VERBO.test(residuoForaDoVerbo(texto, verbo))
 }
 
