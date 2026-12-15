@@ -282,7 +282,7 @@ test('/privacidade/ só afirma o que o código publica', () => {
   assert.equal(/avançado/i.test(priv), false);
   assert.equal(priv.includes('vendemos'), false);
   assert.equal(priv.includes('não vendemos'), false);
-  assert.doesNotMatch(priv, /\b\d+\s*(dia|dias|mês|meses|ano|anos)\b/i);
+  assert.deepEqual([...priv.matchAll(/\b\d+\s*(?:dia|dias|mês|meses|ano|anos)\b/gi)].map(m => m[0]), ['90 dias']);
   assert.doesNotMatch(priv, /reten[cç][aã]o de \d+/i);
   assert.match(priv, /Não há coluna para o texto da pergunta/);
   assert.match(priv, /A função do chat recebe a mensagem atual e não recebe o texto das perguntas anteriores\. No mesmo pedido seguem o modo escolhido, até 3 ids de ficha, a vista e, se já houver, o id da conversa\./);
@@ -291,8 +291,14 @@ test('/privacidade/ só afirma o que o código publica', () => {
   assert.match(priv, /200 no dia/);
   assert.match(priv, /10 minutos/);
   assert.match(priv, /codigos-do-poder:auth:v1/);
-  assert.match(priv, /Ainda não há prazo de retenção definido/);
+  assert.match(priv, /O prazo definido para guardar os registros de uso é de 90 dias\./);
+  assert.match(priv, /A rotina que os apaga ainda não está no código publicado\./);
+  assert.match(priv, /A exclusão de conta está prevista, mas ainda não existe\./);
+  assert.doesNotMatch(priv, /Ainda não há prazo de retenção definido/);
+  assert.doesNotMatch(priv, /exclusão automática/);
   assert.match(priv, /Ainda não há um canal público de contato/);
+  assert.match(priv, /continua sem canal público de contato, que será indicado nesta página quando existir\./);
+  assert.match(priv, /Desvincular o Telegram está no código\. Apagar a conta, não\./);
   assert.match(priv, /<a href="\/">capa<\/a>/);
   assert.match(priv, /<a href="\/metodo\/">método<\/a>/);
   assert.match(priv, /<h1>Privacidade<\/h1>/);
