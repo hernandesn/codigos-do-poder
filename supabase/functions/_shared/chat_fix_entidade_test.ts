@@ -14,8 +14,13 @@ import {
 } from './chat_core.ts'
 import { createMemoryDb, type MemoryChatDb } from './memory_db.ts'
 
-// Avançado narrativo é o padrão. Esta suíte cobre o caminho antigo.
-Deno.env.set('CHAT_AVANCADO_NARRATIVO', '0')
+
+
+import { comLegado } from './chat_env_fixture.ts'
+
+function testLegado(name: string, fn: () => void | Promise<void>): void {
+  Deno.test(name, () => comLegado(fn))
+}
 
 const USER = '11111111-1111-4111-8111-111111111111'
 const CLOCK = () => new Date('2026-11-18T12:00:00-03:00')
@@ -92,7 +97,7 @@ function erroDe(events: ChatSseEvent[]) {
   return event.data
 }
 
-Deno.test('comando e pergunta no início não viram nome próprio', () => {
+testLegado('comando e pergunta no início não viram nome próprio', () => {
   const casos: Array<[string, string[]]> = [
     ['Fale sobre Soros', ['soros']],
     ['Fala sobre Soros', ['soros']],
@@ -126,7 +131,7 @@ Deno.test('comando e pergunta no início não viram nome próprio', () => {
   eq(JSON.stringify(nomesProprios(alta)), JSON.stringify(['odebrecht', 'rockefeller foundation']), alta)
 })
 
-Deno.test('Fale sobre soros não recusa e resolve a raiz sem chamada extra', async () => {
+testLegado('Fale sobre soros não recusa e resolve a raiz sem chamada extra', async () => {
   const q = 'fale sobre a relacao de soros com o brasil'
   const { store, calls } = banco({ [`|${q}`]: SOROS, 'soros|': SOROS, '|soros': SOROS })
   const got = await recuperarContexto(store, FALE_SOROS, [], false)
@@ -140,7 +145,7 @@ Deno.test('Fale sobre soros não recusa e resolve a raiz sem chamada extra', asy
   if (prepared.ok) eq(prepared.ausentes.join('|'), '', 'prepare sem ausente')
 })
 
-Deno.test('soros minúsculo ausente do texto busca a raiz e não vira ausente', async () => {
+testLegado('soros minúsculo ausente do texto busca a raiz e não vira ausente', async () => {
   const { store, calls } = banco({ '|soros': SOROS, 'soros|': SOROS })
   const got = await recuperarContexto(store, FALE_SOROS, [], false)
   assert(calls.includes('|soros'), `buscou a raiz: ${calls.join(' || ')}`)
@@ -150,7 +155,7 @@ Deno.test('soros minúsculo ausente do texto busca a raiz e não vira ausente', 
   assert(got.chamadas <= 8, `teto ${got.chamadas}`)
 })
 
-Deno.test('minúsculas, siglas, Santa Sé e maiúsculas resolvem; token solto não é ausente', async () => {
+testLegado('minúsculas, siglas, Santa Sé e maiúsculas resolvem; token solto não é ausente', async () => {
   const casos: Array<[string, Record<string, ChatContextPayload>, string]> = [
     ['me diga quem foi rockefeller no brasil', { '|rockefeller': ROCKEFELLER, 'rockefeller|': ROCKEFELLER }, 'rockefeller'],
     ['Explique o IPES', { '|explique o ipes': IPES, '|ipes': IPES, 'ipes|': IPES }, 'ipes'],
@@ -174,7 +179,7 @@ Deno.test('minúsculas, siglas, Santa Sé e maiúsculas resolvem; token solto n�
   eq(solto.ausentes.join('|'), '', 'xyzzy minúsculo não entra em ausentes')
 })
 
-Deno.test('Odebrecht capitalizada continua fora da base antes do crédito', async () => {
+testLegado('Odebrecht capitalizada continua fora da base antes do crédito', async () => {
   const frases = [
     'Fale sobre a Odebrecht no Brasil',
     'Qual a relação da Odebrecht com o Brasil?',
@@ -196,7 +201,7 @@ Deno.test('Odebrecht capitalizada continua fora da base antes do crédito', asyn
   }
 })
 
-Deno.test('receita continua fora da base sem débito', async () => {
+testLegado('receita continua fora da base sem débito', async () => {
   const mensagem = 'me passa uma receita de bolo de cenoura'
   const { store } = banco({})
   let modelo = 0
@@ -232,7 +237,7 @@ Deno.test('receita continua fora da base sem débito', async () => {
   eq(selecao.store.snapshot(USER, CLOCK()).reserveCalls, 0, 'seleção sem reserveCredits')
 })
 
-Deno.test('falha da ponte depois da reserva libera crédito e orçamento sem débito', async () => {
+testLegado('falha da ponte depois da reserva libera crédito e orçamento sem débito', async () => {
   const mensagem = 'qual a relação de soros com rockefeller'
   const both: ChatContextPayload = {
     raizes: [
@@ -280,7 +285,7 @@ Deno.test('falha da ponte depois da reserva libera crédito e orçamento sem dé
   eq(store.budgetOf(saoPauloDay(CLOCK())).reservado, 0, 'sem hold de orçamento')
 })
 
-Deno.test('reserva gravada antes da exceção devolve o crédito sem commit', async () => {
+testLegado('reserva gravada antes da exceção devolve o crédito sem commit', async () => {
   const mensagem = 'Fale sobre a relação de soros com o Brasil'
   const outro = '22222222-2222-4222-8222-222222222222'
   const pedidoOutro = '99999999-9999-4999-8999-999999999999'
@@ -353,7 +358,7 @@ Deno.test('reserva gravada antes da exceção devolve o crédito sem commit', as
   eq(antes.snapshot(outro, CLOCK()).reserved, 1, 'noop não solta a outra reserva')
 })
 
-Deno.test('maiúsculas não recusam palavra comum que a caixa mista deixa passar', async () => {
+testLegado('maiúsculas não recusam palavra comum que a caixa mista deixa passar', async () => {
   const cia = recorte(raiz('cia', 'CIA', 'instituicao'))
   const temas = [
     'bens', 'fins', 'marketing', 'política', 'petróleo', 'educação', 'saúde', 'economia',
@@ -388,7 +393,7 @@ Deno.test('maiúsculas não recusam palavra comum que a caixa mista deixa passar
   }
 })
 
-Deno.test('pauta divide o teto de 8 chamadas com a recuperação', async () => {
+testLegado('pauta divide o teto de 8 chamadas com a recuperação', async () => {
   const mensagem = 'Sugira pautas sobre Soros, Rockefeller e morgan no petróleo'
   const familia = (id: string, nome: string): ChatContextPayload => ({
     raizes: [raiz(id, nome, 'familia')],
@@ -434,7 +439,7 @@ function respostaDocumentada(texto: string, entidade: string, relacao: string, f
   })
 }
 
-Deno.test('Fale sobre soros em caixa mista e em maiúsculas responde', async () => {
+testLegado('Fale sobre soros em caixa mista e em maiúsculas responde', async () => {
   const frases = [FALE_SOROS, 'FALE SOBRE A RELAÇÃO DE SOROS COM O BRASIL']
   for (const mensagem of frases) {
     const store = createMemoryDb({ clock: CLOCK })
@@ -473,7 +478,7 @@ Deno.test('Fale sobre soros em caixa mista e em maiúsculas responde', async () 
   }
 })
 
-Deno.test('maiúsculas não geram ausente; Odebrecht em maiúsculas não debita sem resposta', async () => {
+testLegado('maiúsculas não geram ausente; Odebrecht em maiúsculas não debita sem resposta', async () => {
   const fundacao = recorte(raiz('rf', 'Rockefeller Foundation', 'fundacao'))
   const mista = 'Qual a relação da Odebrecht com a Fundação Rockefeller?'
   const alta = 'QUAL A RELAÇÃO DA ODEBRECHT COM A FUNDAÇÃO ROCKEFELLER?'
@@ -572,7 +577,7 @@ Deno.test('maiúsculas não geram ausente; Odebrecht em maiúsculas não debita 
   }
 })
 
-Deno.test('maiúsculas com outra frase em minúsculas não geram ausente', async () => {
+testLegado('maiúsculas com outra frase em minúsculas não geram ausente', async () => {
   const temas = ['BENS', 'FINS', 'MARKETING', 'PETRÓLEO']
   for (const tema of temas) {
     const alta = `QUAL A RELAÇÃO DE SOROS COM ${tema} NO BRASIL?`
@@ -593,7 +598,7 @@ Deno.test('maiúsculas com outra frase em minúsculas não geram ausente', async
   }
 })
 
-Deno.test('Fale sobre soros e FALE SOBRE SOROS seguem ao modelo sem ausentes', async () => {
+testLegado('Fale sobre soros e FALE SOBRE SOROS seguem ao modelo sem ausentes', async () => {
   for (const mensagem of ['Fale sobre soros', 'FALE SOBRE SOROS']) {
     const store = createMemoryDb({ clock: CLOCK })
     store.setPaid(USER, 4)
@@ -625,7 +630,7 @@ Deno.test('Fale sobre soros e FALE SOBRE SOROS seguem ao modelo sem ausentes', a
   }
 })
 
-Deno.test('Odebrecht em caixa mista com frase em maiúsculas recusa antes do crédito', async () => {
+testLegado('Odebrecht em caixa mista com frase em maiúsculas recusa antes do crédito', async () => {
   const mensagem = 'Fale sobre a Odebrecht no Brasil. OBRIGADO'
   const { store } = banco({})
   const got = await recuperarContexto(store, mensagem, [], false)
