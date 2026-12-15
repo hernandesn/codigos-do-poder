@@ -537,10 +537,13 @@ function prazoDaChamada(parent: AbortSignal, ms: number, motivo: string): {
   const ctrl = new AbortController()
   let estourou = false
   let orcamento = false
-  const timer = setTimeout(() => {
+  const estourar = () => {
     estourou = true
     if (!ctrl.signal.aborted) ctrl.abort(motivo)
-  }, ms)
+  }
+  // Prazo esgotado: aborta já, sem depender de um timer que o cancel() ainda pode apagar.
+  if (ms <= 0) estourar()
+  const timer = ms <= 0 ? undefined : setTimeout(estourar, ms)
   const noPai = () => {
     if (!ctrl.signal.aborted) ctrl.abort(parent.reason ?? 'client')
   }
@@ -549,7 +552,7 @@ function prazoDaChamada(parent: AbortSignal, ms: number, motivo: string): {
   return {
     signal: ctrl.signal,
     cancel: () => {
-      clearTimeout(timer)
+      if (timer !== undefined) clearTimeout(timer)
       parent.removeEventListener('abort', noPai)
     },
     abortar: () => {
