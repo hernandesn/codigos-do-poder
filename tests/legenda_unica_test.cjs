@@ -78,6 +78,7 @@ test('método: a legenda única existe e o pontilhado do mapa-múndi continua ag
   assert.match(metodo, /1\.812 das 2\.744/);
   assert.match(metodo, /13 das 17/);
   assert.match(metodo, /rótulo «fonte única»/);
+  assert.match(metodo, /na ficha a linha fica «baixa · fonte única»/);
   assert.match(metodo, /tooltip da linha, na ficha da ligação, no cartão da ligação e na lista de ligações do tema/);
   assert.match(metodo, /não aparece no mapa-múndi/);
   assert.match(metodo, /nem no canvas do grafo/);
