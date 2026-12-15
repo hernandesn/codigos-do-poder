@@ -404,3 +404,48 @@ Deno.test('cinco perguntas aceitam âncora, hipótese, leitura e lacuna', () => 
   const soCinco = `${resumo}\n\n${cinco}`
   assert(violacoesEnchimento(soCinco, corpus, true).some((v) => v.codigo === 'analise_frases'))
 })
+
+Deno.test('cinco perguntas recusam leitura solta, lacuna com oração e rótulo repetido', () => {
+  const cinco = (ganha: string) =>
+    `Por que agora: o registro entrou na coleta [1]. ${ganha} Quem perde: lacuna. Alianças: lacuna. Próximo movimento: lacuna.`
+  const codigosDe = (texto: string, nFontes = 2) => violacoesCincoPerguntas(texto, nFontes).map((v) => v.codigo)
+  const leituraSolta = 'Quem ganha: o banco fica com o recurso e a leitura confirma o favorecido.'
+  assert(!sentencaCincoIsenta(leituraSolta))
+  assert(codigosDe(cinco(leituraSolta)).includes('cinco_sem_ancora'))
+  assert(!sentencaCincoIsenta('Quem ganha: Leitura: o banco fica com o recurso.'))
+  assert(!sentencaCincoIsenta('Quem ganha: Hipótese (não comprovada): o banco fica com o recurso.'))
+  assert(codigosDe(cinco('Quem ganha: Leitura: o banco fica com o recurso.')).includes('cinco_sem_ancora'))
+  assert(sentencaCincoIsenta('Quem ganha: Hipótese (não comprovada): o banco ganha [1].'))
+  assert(sentencaCincoIsenta('Quem ganha: A hipótese a testar é que o banco ganha [1].'))
+  const comFonte = 'Quem ganha: o banco fica com o recurso e a leitura confirma o favorecido [1].'
+  assert(!sentencaCincoIsenta(comFonte))
+  assert(!codigosDe(cinco(comFonte)).includes('cinco_sem_ancora'))
+  const engole = 'Quem ganha: A base não traz registro sobre o contrato e o banco fica com o ganho'
+  assert(!sentencaCincoIsenta(engole))
+  assert(codigosDe(cinco(engole)).includes('cinco_sem_ancora'))
+  assert(!sentencaCincoIsenta('Quem ganha: A base não traz registro sobre o contrato, o banco fica com o ganho'))
+  assert(!sentencaCincoIsenta('Quem ganha: A base não tem contexto documentado sobre o contrato e o banco fica com o ganho'))
+  assert(!sentencaCincoIsenta('Quem ganha: A base não tem cobertura do contrato e o banco fica com o ganho'))
+  assert(sentencaCincoIsenta('Quem ganha: A base não traz registro sobre o contrato.'))
+  assert(sentencaCincoIsenta('Quem ganha: A base não tem contexto documentado sobre o contrato.'))
+  assert(sentencaCincoIsenta('Quem ganha: A base não tem cobertura do Banco Master, de Daniel Vorcaro nem dos ministros citados.'))
+  assert(sentencaCincoIsenta('Quem ganha: sem registro no insumo.'))
+  assert(!sentencaCincoIsenta('Quem ganha: lacuna e o banco fica com o recurso'))
+  const pura = codigosDe(cinco('Quem ganha: A base não traz registro sobre o contrato.'))
+  assert(!pura.some((c) => c === 'cinco_sem_ancora' || c === 'cinco_repetido' || c === 'cinco_ordem' || c === 'cinco_ausente'), JSON.stringify(pura))
+  assert(codigosDe(cinco('Quem ganha: o banco lucra [3].')).includes('cinco_sem_ancora'))
+  const primeiro = 'A Folha descreveu o fato [1]. Por que agora: o registro entrou na coleta [1]. Quem ganha: lacuna. Quem ganha: o banco fica com o recurso. Quem perde: lacuna. Alianças: lacuna. Próximo movimento: lacuna.'
+  const segundo = 'O banco mudou a posição em 2020 [1]. O deslocamento altera o controle em 2020 [1].'
+  const dup = codigosDe(`${primeiro}\n\n${segundo}`)
+  assert(dup.includes('cinco_sem_ancora'), JSON.stringify(dup))
+  assert(dup.includes('cinco_repetido'), JSON.stringify(dup))
+  const outra = codigosDe(cinco('Quem ganha: lacuna. Quem ganha: o banco fica com o recurso [1].'))
+  assert(outra.includes('cinco_repetido'), JSON.stringify(outra))
+  assert(!outra.includes('cinco_sem_ancora'), JSON.stringify(outra))
+  const igual = codigosDe(cinco('Quem ganha: lacuna. Quem ganha: lacuna.'))
+  assert(!igual.some((c) => c === 'cinco_repetido' || c === 'cinco_sem_ancora'), JSON.stringify(igual))
+  const fora = 'Quem ganha: lacuna. Por que agora: o registro entrou na coleta [1]. Quem perde: lacuna. Alianças: lacuna. Próximo movimento: lacuna.'
+  const ordem = codigosDe(fora, 1)
+  assert(ordem.includes('cinco_ordem'), JSON.stringify(ordem))
+  assert(!ordem.includes('cinco_sem_ancora'), JSON.stringify(ordem))
+})
