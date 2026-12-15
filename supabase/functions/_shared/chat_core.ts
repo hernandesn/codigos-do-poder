@@ -126,7 +126,8 @@ export function chatSpendCeilingUsd(modelo: Modelo, body: Record<string, unknown
 export const ROTEIRO_TETO_USD = 0.137
 /** Menor que CHAT_MODEL_TIMEOUT_MS (60 s). Estouro troca para o modelo básico já mapeado. */
 export const ROTEIRO_TIMEOUT_MS = 20_000
-const ROTEIRO_MAX_TOKENS_PISO = 256
+/** Piso de saída por etapa. Abaixo disso o JSON do roteiro nasce truncado e a fala não sai. */
+const ROTEIRO_MAX_TOKENS_PISO = 1500
 
 /** Prazo da chamada do roteiro. CHAT_ROTEIRO_TIMEOUT_MS só existe para o teste encurtar a espera. */
 export function roteiroTimeoutMs(): number {
@@ -141,7 +142,11 @@ function bytesUtf8(texto: string): number {
   return new TextEncoder().encode(texto).byteLength
 }
 
-/** Custo teórico das cinco etapas, 1 token por byte, no max_price do avançado. */
+/**
+ * Custo teórico das cinco etapas, no mesmo preço e na mesma conta do avançado narrativo:
+ * ceil(bytes/4) na entrada, max_tokens na saída, etapa anterior e FALA_ATUAL no teto
+ * (max_tokens × 4 caracteres). Pessimista: não usa o preço de lista, que é menor.
+ */
 function custoBrutoRoteiro(pergunta: string, recorteJson: string, maxTokens: number, pressaoCrime: boolean): number {
   const preco = CHAT_OUTPUT_USD_PER_TOKEN.avancado
   let anterior = ''
@@ -149,9 +154,10 @@ function custoBrutoRoteiro(pergunta: string, recorteJson: string, maxTokens: num
   for (const etapa of ETAPAS_LLM) {
     const system = systemDaEtapa(etapa, pressaoCrime)
     let user = textoMensagemEtapa(pergunta, recorteJson, anterior || undefined)
-    if (etapa === 'correcao') user += `\n\nPASSAGENS:\n[]\n\nFALA_ATUAL:\n${'x'.repeat(maxTokens)}`
-    soma += (bytesUtf8(system) + bytesUtf8(user) + maxTokens) * preco
-    anterior = 'x'.repeat(maxTokens)
+    if (etapa === 'correcao') user += `\n\nPASSAGENS:\n[]\n\nFALA_ATUAL:\n${'x'.repeat(maxTokens * 4)}`
+    const inputTokens = Math.ceil((bytesUtf8(system) + bytesUtf8(user)) / 4)
+    soma += (inputTokens + maxTokens) * preco
+    anterior = 'x'.repeat(maxTokens * 4)
   }
   return Math.ceil(soma * 1_000_000) / 1_000_000
 }
@@ -168,41 +174,129 @@ function maiorInteiroQueCabe(lo: number, hi: number, cabe: (n: number) => boolea
   return a
 }
 
-/**
- * Reserva das 4 etapas mais a correção. A tarifa é o max_price do avançado.
- * Soma os bytes das mensagens (1 token por byte) e o teto de saída, uma vez por
- * chamada. Não dobra por cache, não multiplica por CHAT_MAX_ATTEMPTS e não usa
- * o stub ROTEIRO_INTERNO. O resultado nunca passa de ROTEIRO_TETO_USD: primeiro
- * desce max_tokens (piso 256); se o recorte sozinho ainda estoura, corta o JSON.
- */
-export function planejarOrcamentoRoteiro(pergunta: string, recorteJson: string, pressaoCrime = false): {
+export interface PlanoOrcamentoRoteiro {
   recorteJson: string
   maxTokens: number
+  /** Nunca passa de ROTEIRO_TETO_USD, mesmo quando `cabe` é false. */
   usd: number
-} {
-  const cabe = (maxTokens: number, recorte: string) => custoBrutoRoteiro(pergunta, recorte, maxTokens, pressaoCrime) <= ROTEIRO_TETO_USD + 1e-9
-  let maxTokens = ROTEIRO_MAX_TOKENS
-  let recorte = recorteJson
-  if (!cabe(maxTokens, recorte)) {
-    if (cabe(ROTEIRO_MAX_TOKENS_PISO, recorte)) {
-      maxTokens = maiorInteiroQueCabe(ROTEIRO_MAX_TOKENS_PISO, maxTokens, (n) => cabe(n, recorte))
-    } else {
-      let a = 0
-      let b = recorte.length
-      const cabePrefixo = (n: number) => cabe(ROTEIRO_MAX_TOKENS_PISO, recorte.slice(0, n))
-      if (cabePrefixo(0)) {
-        while (a < b) {
-          const mid = Math.ceil((a + b) / 2)
-          if (cabePrefixo(mid)) a = mid
-          else b = mid - 1
-        }
-      }
-      recorte = recorte.slice(0, a)
-      maxTokens = maiorInteiroQueCabe(ROTEIRO_MAX_TOKENS_PISO, ROTEIRO_MAX_TOKENS, (n) => cabe(n, recorte))
-    }
+  /** False: nem o recorte mínimo válido cabe no piso de tokens. Não chamar o modelo. */
+  cabe: boolean
+  /** True só quando saíram itens inteiros. Reordenar ou reemitir o mesmo JSON não conta. */
+  reduzido: boolean
+}
+
+function idsDeLista(lista: Array<{ id?: string }> | undefined): Set<string> {
+  const ids = new Set<string>()
+  for (const item of lista ?? []) {
+    if (item && typeof item.id === 'string' && item.id) ids.add(item.id)
   }
-  const usd = Math.min(ROTEIRO_TETO_USD, custoBrutoRoteiro(pergunta, recorte, maxTokens, pressaoCrime))
-  return { recorteJson: recorte, maxTokens, usd }
+  return ids
+}
+
+/**
+ * Tira itens do fim das listas menos relevantes e poda âncoras que apontariam
+ * para o que saiu. O JSON resultante continua objeto de recorte, com os ids
+ * que sobraram ainda presentes nas fontes, evidências e caminhos.
+ */
+function montarRecorteReduzido(payload: ChatContextPayload, nRel: number, nCasos: number): ChatContextPayload {
+  const relacoes = (payload.relacoes ?? []).slice(0, Math.max(0, nRel)).map((rel) => ({ ...rel }))
+  const keptRelIds = idsDeLista(relacoes)
+  const cited = new Set<string>()
+  for (const rel of relacoes) {
+    for (const fid of rel.fontes ?? []) if (fid) cited.add(fid)
+  }
+  const fontes = (payload.fontes ?? []).filter((fonte) => fonte?.id && cited.has(fonte.id)).map((fonte) => ({ ...fonte }))
+  const keptFonteIds = idsDeLista(fontes)
+  for (const rel of relacoes) {
+    if (Array.isArray(rel.fontes)) rel.fontes = rel.fontes.filter((id) => keptFonteIds.has(id))
+  }
+  const raizIds = idsDeLista(payload.raizes)
+  const entIds = new Set<string>(raizIds)
+  for (const rel of relacoes) {
+    if (rel.origem) entIds.add(rel.origem)
+    if (rel.destino) entIds.add(rel.destino)
+  }
+  const entidades = (payload.entidades ?? []).filter((ent) => ent?.id && entIds.has(ent.id) && !raizIds.has(ent.id))
+  const casos = (payload.casos ?? []).slice(0, Math.max(0, nCasos))
+  const saida: ChatContextPayload = {
+    raizes: payload.raizes ?? [],
+    entidades,
+    relacoes,
+    fontes,
+    casos,
+    limites: {
+      relacoes: relacoes.length,
+      fontes: fontes.length,
+      truncado: Boolean(payload.limites?.truncado) || nRel < (payload.relacoes ?? []).length || nCasos < (payload.casos ?? []).length,
+    },
+  }
+  if (Array.isArray(payload.ligacoes_entre_raizes)) {
+    saida.ligacoes_entre_raizes = payload.ligacoes_entre_raizes.filter((link) =>
+      Array.isArray(link?.relacoes) && link.relacoes.length > 0 && link.relacoes.every((id) => keptRelIds.has(id))
+    )
+  }
+  if (Array.isArray(payload.caminhos)) saida.caminhos = payload.caminhos.map((caminho) => ({ ...caminho }))
+  if (Array.isArray(payload.pontes_documentais)) saida.pontes_documentais = payload.pontes_documentais.map((ponte) => ({ ...ponte }))
+  if (Array.isArray(payload.lacunas_entre_raizes)) saida.lacunas_entre_raizes = payload.lacunas_entre_raizes
+  pruneEvidenciasToKeptRelations(saida, keptRelIds)
+  prunePathsAndPontesToKept(saida, keptRelIds, keptFonteIds)
+  return saida
+}
+
+/**
+ * Reserva das 4 etapas mais a correção. A tarifa é o max_price do avançado,
+ * a mesma de estimarOrcamentoAvancadoNarrativo: ceil(bytes/4) + max_tokens.
+ * Não dobra por cache, não multiplica por CHAT_MAX_ATTEMPTS e não usa o stub
+ * ROTEIRO_INTERNO. O resultado nunca passa de ROTEIRO_TETO_USD. O piso de
+ * max_tokens é 1500 e o teto de cada etapa é ROTEIRO_MAX_TOKENS. Se o recorte
+ * inteiro não cabe nesse piso, saem relações, casos, fontes e entidades do
+ * fim das listas, com as âncoras restantes ainda consistentes. Não há corte
+ * no meio do JSON. Se nem o mínimo (raízes e listas vazias) cabe, `cabe` é false.
+ */
+export function planejarOrcamentoRoteiro(pergunta: string, recorteJson: string, pressaoCrime = false): PlanoOrcamentoRoteiro {
+  const cabeEm = (maxTokens: number, recorte: string) =>
+    custoBrutoRoteiro(pergunta, recorte, maxTokens, pressaoCrime) <= ROTEIRO_TETO_USD + 1e-9
+  const fechar = (recorte: string, reduzido: boolean): PlanoOrcamentoRoteiro | null => {
+    if (!cabeEm(ROTEIRO_MAX_TOKENS_PISO, recorte)) return null
+    const maxTokens = cabeEm(ROTEIRO_MAX_TOKENS, recorte)
+      ? ROTEIRO_MAX_TOKENS
+      : maiorInteiroQueCabe(ROTEIRO_MAX_TOKENS_PISO, ROTEIRO_MAX_TOKENS, (n) => cabeEm(n, recorte))
+    const usd = Math.min(ROTEIRO_TETO_USD, custoBrutoRoteiro(pergunta, recorte, maxTokens, pressaoCrime))
+    return { recorteJson: recorte, maxTokens, usd, cabe: true, reduzido }
+  }
+  const recusar = (recorte: string, reduzido: boolean): PlanoOrcamentoRoteiro => ({
+    recorteJson: recorte,
+    maxTokens: ROTEIRO_MAX_TOKENS_PISO,
+    usd: Math.min(ROTEIRO_TETO_USD, custoBrutoRoteiro(pergunta, recorte, ROTEIRO_MAX_TOKENS_PISO, pressaoCrime)),
+    cabe: false,
+    reduzido,
+  })
+
+  const cheio = fechar(recorteJson, false)
+  if (cheio) return cheio
+
+  let payload: ChatContextPayload | null = null
+  try {
+    const cru = JSON.parse(recorteJson) as unknown
+    if (cru && typeof cru === 'object' && !Array.isArray(cru)) payload = cru as ChatContextPayload
+  } catch {
+    payload = null
+  }
+  if (!payload) return recusar(recorteJson, false)
+
+  const totalRel = Array.isArray(payload.relacoes) ? payload.relacoes.length : 0
+  const totalCasos = Array.isArray(payload.casos) ? payload.casos.length : 0
+  const jsonDe = (nRel: number, nCasos: number) => JSON.stringify(montarRecorteReduzido(payload, nRel, nCasos))
+  if (!cabeEm(ROTEIRO_MAX_TOKENS_PISO, jsonDe(0, 0))) return recusar(jsonDe(0, 0), true)
+
+  const nRel = maiorInteiroQueCabe(0, totalRel, (n) => cabeEm(ROTEIRO_MAX_TOKENS_PISO, jsonDe(n, 0)))
+  const nCasos = totalCasos > 0 && cabeEm(ROTEIRO_MAX_TOKENS_PISO, jsonDe(nRel, 1))
+    ? maiorInteiroQueCabe(0, totalCasos, (n) => cabeEm(ROTEIRO_MAX_TOKENS_PISO, jsonDe(nRel, n)))
+    : 0
+  const json = jsonDe(nRel, nCasos)
+  const plano = fechar(json, true)
+  if (!plano) return recusar(json, true)
+  return plano
 }
 
 export function estimarOrcamentoRoteiro(pergunta: string, recorteJson: string, pressaoCrime = false): number {
@@ -222,6 +316,20 @@ function limitarRecorteUsuario(content: string, maxChars: number): string {
   if (fim - inicio <= maxChars) return content
   const corte = Math.max(0, maxChars)
   return content.slice(0, inicio) + content.slice(inicio, inicio + corte) + content.slice(fim)
+}
+
+/** Troca o RECORTE_JSON inteiro. `null` esvazia a seção (fallback sem reenviar o contexto). */
+function substituirRecorteUsuario(content: string, recorteJson: string | null): string {
+  const marca = 'RECORTE_JSON:\n'
+  const ini = content.indexOf(marca)
+  if (ini < 0) return content
+  const inicio = ini + marca.length
+  let fim = content.length
+  for (const separador of ['\n\nETAPA_ANTERIOR_JSON:', '\n\nPASSAGENS:']) {
+    const pos = content.indexOf(separador, inicio)
+    if (pos >= 0) fim = Math.min(fim, pos)
+  }
+  return content.slice(0, inicio) + (recorteJson ?? '') + content.slice(fim)
 }
 
 function prazoRoteiro(parent: AbortSignal, ms: number): { signal: AbortSignal; cancel: () => void; estourou: () => boolean } {
@@ -264,8 +372,8 @@ export const AVANCADO_NARRATIVO_ALVO_USD = 0.4
  * A etapa anterior entra no teto de saída (max_tokens × 4 caracteres). A correção
  * ainda soma a fala atual nesse teto.
  *
- * Não dobra por cache nem por CHAT_MAX_ATTEMPTS. O roteiro conta 1 token por byte
- * porque cinco chamadas de 120 mil ainda cabem em US$ 3. Aqui o alvo é US$ 0,40:
+ * Não dobra por cache nem por CHAT_MAX_ATTEMPTS. O roteiro usa a mesma conta
+ * (ceil(bytes / 4), piso de 1500 tokens) e o mesmo teto de preço. Aqui o alvo é US$ 0,40:
  * 1 token a cada 4 bytes, o piso já citado no comentário de CHAT_CONTEXT_BUDGET.
  * Três chamadas com pergunta curta («Quem segura o cargo?») e recorte de 60 mil
  * caracteres reservam US$ 0,1367 (retorno medido desta função). A fórmula
@@ -7422,11 +7530,19 @@ export async function prepareChat(input: {
       && request.modo !== 'roteiro'
       && !pautaPlan
       && avancadoNarrativoLigado()
-    const estimate = request.modo === 'roteiro'
-      ? estimarOrcamentoRoteiro(request.mensagem, apelidado.json, pressao)
-      : narrativo
-        ? estimarOrcamentoAvancadoNarrativo(request.mensagem, apelidado.json, pressao)
-        : chatSpendCeilingUsd(request.modelo, requestBody)
+    let estimate: number
+    if (request.modo === 'roteiro') {
+      const planoRoteiro = planejarOrcamentoRoteiro(request.mensagem, apelidado.json, pressao)
+      if (!planoRoteiro.cabe) {
+        await releasePair(input.db, reserved, pedidoId)
+        return fail('orcamento_esgotado')
+      }
+      estimate = planoRoteiro.usd
+    } else if (narrativo) {
+      estimate = estimarOrcamentoAvancadoNarrativo(request.mensagem, apelidado.json, pressao)
+    } else {
+      estimate = chatSpendCeilingUsd(request.modelo, requestBody)
+    }
     if (key.remainingUsd < estimate) {
       await releasePair(input.db, reserved, pedidoId)
       return fail('limite_chave', KEY_EXHAUSTED_MESSAGE)
@@ -7562,27 +7678,32 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
     }
     await releasePair(db, prepared.reservation, prepared.reservation.pedidoId)
   }
-  emit({ event: 'meta', data: prepared.meta })
   try {
     input.signal.throwIfAborted()
-    const { gerarRoteiro } = await import('./narrative_engine.ts')
-    const provider = prepared.requestBody.provider
-    const provedor = provider && typeof provider === 'object' && !Array.isArray(provider)
-      ? provider as Record<string, unknown>
-      : undefined
     const plano = planejarOrcamentoRoteiro(
       prepared.mensagem,
       apelidarRecorte(prepared.context, 'roteiro').json,
       !!prepared.pressure,
     )
+    if (!plano.cabe) {
+      await liberar()
+      emit({ event: 'error', data: { code: 'orcamento_esgotado', message: chatErrorMessage('orcamento_esgotado') } })
+      return CHAT_ERROR_STATUS.orcamento_esgotado
+    }
+    emit({ event: 'meta', data: prepared.meta })
+    const { gerarRoteiro } = await import('./narrative_engine.ts')
+    const provider = prepared.requestBody.provider
+    const provedor = provider && typeof provider === 'object' && !Array.isArray(provider)
+      ? provider as Record<string, unknown>
+      : undefined
     let gastoTeto = 0
     const llm = {
       async complete(messages: Array<{ role: 'system' | 'user'; content: string }>, opts?: { maxTokens?: number; temperature?: number }) {
         input.signal.throwIfAborted()
         const maxTokens = Math.min(opts?.maxTokens ?? plano.maxTokens, plano.maxTokens)
-        const enviar = async (modelo: 'avancado' | 'basico', recorteChars: number) => {
+        const enviar = async (modelo: 'avancado' | 'basico', recorteJson: string | null) => {
           const preparadas = messages.map((mensagem) => mensagem.role === 'user'
-            ? { ...mensagem, content: limitarRecorteUsuario(mensagem.content, recorteChars) }
+            ? { ...mensagem, content: substituirRecorteUsuario(mensagem.content, recorteJson) }
             : mensagem)
           const preco = CHAT_OUTPUT_USD_PER_TOKEN[modelo]
           const body: Record<string, unknown> = {
@@ -7638,13 +7759,13 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
           return texto
         }
         try {
-          return await enviar('avancado', plano.recorteJson.length)
+          return await enviar('avancado', plano.recorteJson)
         } catch (err) {
           if (input.signal.aborted) throw err
           const prazoEstourou = err instanceof Error && (err.name === 'AbortError' || err.name === 'TimeoutError')
           if (!prazoEstourou) throw err
           // Segunda tentativa no modelo básico, sem o recorte. Não reenvia o contexto enorme.
-          return await enviar('basico', 0)
+          return await enviar('basico', null)
         }
       },
     }
@@ -7700,6 +7821,7 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
         texto: `removida (${frase.motivos.join(', ')}): ${limpa.slice(0, 160)}`,
       })
     }
+    if (plano.reduzido) avisos.push({ tipo: 'outro', texto: 'Recorte reduzido para caber no teto.' })
     let balances: CreditBalances
     try {
       balances = await db.commitCredits(prepared.reservation)

@@ -1899,21 +1899,28 @@ Deno.test('roteiro reserva as cinco chamadas do recorte e recusa se o dia não c
   const userId = '11111111-1111-4111-8111-111111111111'
   const pergunta = 'Quem segura o cargo?'
   try {
-    const cheio = estimarOrcamentoRoteiro(pergunta, 'x'.repeat(120_000), false)
-    const planoCheio = planejarOrcamentoRoteiro(pergunta, 'x'.repeat(120_000), false)
+    const textoCheio = 'x'.repeat(120_000)
+    const cheio = estimarOrcamentoRoteiro(pergunta, textoCheio, false)
+    const planoCheio = planejarOrcamentoRoteiro(pergunta, textoCheio, false)
     const stub = chatSpendCeilingUsd('avancado', modelRequestBody('avancado', 'ROTEIRO_INTERNO', pergunta))
-    // O recorte de 120 mil não reserva mais o custo cru (> US$ 0,30). O teto nomeado corta max_tokens e o JSON.
+    // O recorte de 120 mil não é JSON: a reserva fica no teto e a chamada é recusada, sem corte no meio.
     assert(cheio <= ROTEIRO_TETO_USD, `estimativa acima do teto: ${cheio}`)
     assert(cheio > 0.05, `teto curto de US$ 0,05 ainda recusa: ${cheio}`)
     assert(cheio < CHAT_DAILY_BUDGET_USD, `um roteiro cheio precisa caber no dia: ${cheio}`)
-    assert(planoCheio.maxTokens >= 256 && planoCheio.maxTokens <= 4000, String(planoCheio.maxTokens))
-    assert(planoCheio.recorteJson.length < 120_000, 'corta o recorte que não cabe')
+    assert(planoCheio.maxTokens >= 1500 && planoCheio.maxTokens <= 4000, String(planoCheio.maxTokens))
+    assert(planoCheio.cabe === false, 'texto opaco não cabe no piso')
+    assert(planoCheio.recorteJson === textoCheio, 'não corta o recorte que não é JSON')
     assert(cheio > stub, `a reserva (${cheio}) não usa o stub (${stub})`)
 
     const ctx = recorteCheio()
     const json = apelidarRecorte(ctx, 'roteiro').json
     assert(json.length > 60_000, `recorte curto ${json.length}`)
-    const direto = estimarOrcamentoRoteiro(pergunta, json, false)
+    const planoJson = planejarOrcamentoRoteiro(pergunta, json, false)
+    const direto = planoJson.usd
+    assert(planoJson.cabe, 'o recorte de relações cabe depois da redução estrutural')
+    assert(planoJson.maxTokens >= 1500 && planoJson.maxTokens <= 4000, String(planoJson.maxTokens))
+    const reduzido = JSON.parse(planoJson.recorteJson) as ChatContextPayload
+    assert(Array.isArray(reduzido.relacoes) && reduzido.relacoes.length > 0, 'sobrou elo')
     assert(direto <= ROTEIRO_TETO_USD && direto > 0.05, String(direto))
 
     const db = createMemoryDb({ clock: () => now })

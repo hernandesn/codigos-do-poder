@@ -1101,12 +1101,21 @@ Deno.test('estimativa do roteiro nunca passa do teto', () => {
     assert(usd <= ROTEIRO_TETO_USD + 1e-9, `${n} caracteres → ${usd}`)
     assert(usd > 0, `${n} zerou`)
   }
-  const plano = planejarOrcamentoRoteiro('Quem segura o cargo?', 'x'.repeat(120_000))
+  const texto = 'x'.repeat(120_000)
+  const plano = planejarOrcamentoRoteiro('Quem segura o cargo?', texto)
   assert(plano.usd <= ROTEIRO_TETO_USD + 1e-9, String(plano.usd))
-  assert(plano.maxTokens >= 256 && plano.maxTokens <= 4000, String(plano.maxTokens))
-  assert(plano.recorteJson.length < 120_000, 'corta o recorte')
+  assert(plano.maxTokens >= 1500 && plano.maxTokens <= 4000, String(plano.maxTokens))
+  // Não é JSON: não há lista para encolher. O plano recusa em vez de cortar no meio.
+  assert(plano.cabe === false, 'não cabe no piso sem cortar')
+  assert(plano.recorteJson === texto, 'não corta o recorte no meio')
+  assert(plano.reduzido === false, 'não marcou redução')
   const medido = estimarOrcamentoRoteiro('Quem segura o cargo?', plano.recorteJson)
   assert(medido <= ROTEIRO_TETO_USD + 1e-9, String(medido))
+  const curto = 'x'.repeat(40)
+  const pequeno = planejarOrcamentoRoteiro('Quem segura o cargo?', curto)
+  assert(pequeno.cabe === true, 'texto curto cabe')
+  assert(pequeno.recorteJson === curto, 'texto curto permanece')
+  assert(pequeno.maxTokens >= 1500 && pequeno.maxTokens <= 4000, String(pequeno.maxTokens))
 })
 
 function jsonDaEtapa(etapa: string): string {
@@ -1274,4 +1283,93 @@ Deno.test('roteiro sem texto não debita crédito', async () => {
   assert(corrida === 200, String(corrida))
   assert(commit === 0, 'sem entrega não debita')
   assert(releaseCredito === 1, 'devolve crédito')
+})
+
+Deno.test('fixture Rockefeller mantém JSON válido, piso de tokens e entrega a fala', async () => {
+  const bruto = await Deno.readTextFile(new URL('../chat/fixtures/ctx_rockefeller_golpe64.json', import.meta.url))
+  const ctx = JSON.parse(bruto) as ChatContextPayload
+  const json = apelidarRecorte(ctx, 'roteiro').json
+  assert(json.length > 70_000, String(json.length))
+  const plano = planejarOrcamentoRoteiro('Qual o papel da família Rockefeller?', json, false)
+  assert(plano.cabe, 'cabe no teto')
+  assert(plano.maxTokens >= 1500 && plano.maxTokens <= 4000, String(plano.maxTokens))
+  assert(plano.usd <= ROTEIRO_TETO_USD + 1e-9 && plano.usd > 0, String(plano.usd))
+  const enviado = JSON.parse(plano.recorteJson) as ChatContextPayload
+  const relIds = new Set((enviado.relacoes ?? []).map((rel) => rel.id))
+  const fonteIds = new Set((enviado.fontes ?? []).map((fonte) => fonte.id))
+  assert(relIds.size > 0, 'sobrou elo')
+  for (const rel of enviado.relacoes ?? []) {
+    for (const fid of rel.fontes ?? []) assert(fonteIds.has(fid), `fonte ${fid} saiu e o elo ficou`)
+    for (const ev of rel.evidencias ?? []) {
+      if (ev?.relationship_id) assert(relIds.has(ev.relationship_id), `evidência órfã ${ev.relationship_id}`)
+    }
+  }
+  for (const fonte of enviado.fontes ?? []) {
+    for (const ev of fonte.evidencias ?? []) {
+      if (ev?.relationship_id) assert(relIds.has(ev.relationship_id), `evidência de fonte órfã ${ev.relationship_id}`)
+    }
+  }
+  assert(plano.reduzido, 'o fixture precisa perder itens')
+  assert(plano.recorteJson.length < json.length, 'encolheu sem cortar no meio')
+
+  const corrida = await correrStream(
+    'Qual o papel da família Rockefeller?',
+    (rel) => `${(rel.afirmacao || 'O elo consta no recorte').replace(/\.\s*$/, '')} ${rel.id}. HIPÓTESE: o coinvestimento empurra a disputa pelo comando ${rel.id}. Curta, siga e encaminhe.`,
+    undefined,
+    false,
+    { context: ctx },
+  )
+  const delta = corrida.eventos.find((evento) => evento.event === 'delta')
+  assert(delta?.event === 'delta', JSON.stringify(corrida.eventos.map((evento) => evento.event)))
+  if (delta?.event !== 'delta') return
+  assert(delta.data.text.includes('HIPÓTESE:'), delta.data.text)
+  assert(corrida.commit === 1, 'entregou e debitou')
+  const final = corrida.eventos.find((evento) => evento.event === 'final')
+  assert(final?.event === 'final', 'final')
+  if (final?.event !== 'final') return
+  assert(final.data.avisos.some((aviso) => aviso.texto === 'Recorte reduzido para caber no teto.'), JSON.stringify(final.data.avisos))
+})
+
+Deno.test('recorte mínimo que não cabe recusa sem modelo e sem débito', async () => {
+  const gigante: ChatContextPayload = {
+    raizes: [{ id: 'raiz_gigante', nome: 'Raiz', nota: 'x'.repeat(80_000) }],
+    entidades: [],
+    relacoes: [],
+    fontes: [],
+  }
+  const json = apelidarRecorte(gigante, 'roteiro').json
+  const plano = planejarOrcamentoRoteiro('Quem segura o cargo?', json, false)
+  assert(plano.cabe === false, `ainda cabe: ${plano.usd} tokens ${plano.maxTokens} chars ${plano.recorteJson.length}`)
+  assert(plano.usd <= ROTEIRO_TETO_USD + 1e-9, String(plano.usd))
+  JSON.parse(plano.recorteJson)
+  let chamadas = 0
+  let commit = 0
+  let releaseCredito = 0
+  const eventos: ChatSseEvent[] = []
+  const status = await streamPrepared({
+    prepared: preparedDe('Quem segura o cargo?', false, gigante),
+    db: {
+      async commitCredits() { commit += 1; return { gratis_restantes: 3, pago: 4 } },
+      async commitBudget() {},
+      async releaseReserve() { releaseCredito += 1; return null },
+      async releaseBudget() {},
+      async releasePaidLease() {},
+      async insertLog() {},
+    } as unknown as ChatDb,
+    signal: new AbortController().signal,
+    emit: (evento) => { eventos.push(evento) },
+    openrouter: {
+      async *stream() {
+        chamadas += 1
+        yield { delta: '{"fala_limpa":"não deveria"}', usage: { cost: 0.01 } }
+      },
+    },
+  })
+  assert(chamadas === 0, 'não chamou o modelo')
+  assert(commit === 0, 'não debitou')
+  assert(releaseCredito === 1, 'devolveu o crédito')
+  const erro = eventos.find((evento) => evento.event === 'error')
+  assert(erro?.event === 'error' && erro.data.code === 'orcamento_esgotado', JSON.stringify(eventos))
+  assert(!eventos.some((evento) => evento.event === 'delta' || evento.event === 'final'), 'não publica')
+  assert(status === 503, String(status))
 })
