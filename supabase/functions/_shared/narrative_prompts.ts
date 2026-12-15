@@ -60,6 +60,30 @@ export const ETAPAS_LLM = ['investigador', 'hipoteses', 'diretor', 'voz', 'corre
 export type EtapaLlm = (typeof ETAPAS_LLM)[number]
 
 /**
+ * Teto mínimo de saída de cada etapa do /roteiro. O plano pode subir até
+ * ROTEIRO_MAX_TOKENS. Não desce daqui: abaixo disso o JSON nasce cortado.
+ *
+ * Medido nos schemas, nos fakes dos testes e nos logs do fix3:
+ * - investigador: chat_logs 187 cortou em 1.648 tokens no teto de ~1.500. 3.000 cabe.
+ * - hipóteses: o prompt pede de três a cinco. Uma hipótese do fake tem ~400 caracteres;
+ *   cinco ficam perto de 800–1.000 tokens. 1.500 cobre.
+ * - diretor: 450–600 palavras, mais cenas e mapa de prints (~1.600–2.500 tokens).
+ *   chat_logs 188 cortou o JSON no teto de ~1.500 (parse_json, 6.069 tokens de saída
+ *   nas quatro chamadas). 3.000 cabe o arco.
+ * - voz: fala_limpa de 450–600 palavras e blocos_falados repetem o texto
+ *   (~1.800 tokens). 3.000.
+ * - correção: só as substituições da passagem, fala_limpa vazio. O fake cabe em
+ *   poucas centenas de tokens. 1.500 não corta.
+ */
+export const ROTEIRO_MAX_TOKENS_POR_ETAPA: Readonly<Record<EtapaLlm, number>> = {
+  investigador: 3000,
+  hipoteses: 1500,
+  diretor: 3000,
+  voz: 3000,
+  correcao: 1500,
+}
+
+/**
  * Trava do chat legado (dados não são instruções; pessoa viva sem fonte; dado pessoal).
  * Não copia a proibição de acusar pessoa do recorte nem o veto de vocabulário.
  */

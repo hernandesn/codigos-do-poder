@@ -24,6 +24,7 @@ import {
 } from './chat_core.ts'
 import { comEnv } from './chat_env_fixture.ts'
 import { contextoEnviado, gerarRoteiro, type LlmMensagem } from './narrative_engine.ts'
+import { ETAPAS_LLM, ROTEIRO_MAX_TOKENS_POR_ETAPA } from './narrative_prompts.ts'
 
 function assert(cond: unknown, message: string): asserts cond {
   if (!cond) throw new Error(message)
@@ -926,6 +927,76 @@ Deno.test('investigador truncado no max_tokens do id 187 entrega por reparo e n�
   assert(gasto > 0 && gasto <= ROTEIRO_TETO_USD + 1e-9, String(gasto))
   assert(gasto <= 0.01 + 1e-9, `passou da reserva do teste: ${gasto}`)
   assert(Math.abs(gasto - esperado) < 1e-9, `gasto ${gasto} != ${esperado}`)
+})
+
+Deno.test('diretor cortado no teto antigo de 1500 entrega pelo teto novo e pelo reparo, dentro de 0,137', async () => {
+  const plano = planejarOrcamentoRoteiro('Quem segura o cargo?', JSON.stringify(contextoPequeno()))
+  assert(plano.cabe, 'contexto pequeno cabe')
+  assert(plano.maxTokensPorEtapa.diretor >= 3000, String(plano.maxTokensPorEtapa.diretor))
+  assert(plano.maxTokensPorEtapa.voz >= 3000, String(plano.maxTokensPorEtapa.voz))
+  assert(plano.usd <= ROTEIRO_TETO_USD + 1e-9, String(plano.usd))
+  let chamadasDiretor = 0
+  const corrida = await correrStream('Quem segura o cargo?', (rel) => falaDoRel(rel, ''), undefined, false, {
+    estimate: ROTEIRO_TETO_USD,
+    injetar: async function* (input) {
+      const messages = input.body.messages as LlmMensagem[]
+      const etapa = messages[0].content.split('\n')[0] ?? ''
+      const teto = Number(input.body.max_tokens)
+      const inteiro = responderMotor(messages, (rel) => falaDoRel(rel, ''))
+      // id 188: o diretor saiu cortado no teto de ~1500 (finish_reason length,
+      // completion_tokens no teto antigo) e o JSON não fechou. O plano agora pede 3000.
+      if (etapa === 'ETAPA: diretor') {
+        chamadasDiretor += 1
+        assert(teto >= ROTEIRO_MAX_TOKENS_POR_ETAPA.diretor, `diretor ainda em ${teto}`)
+        assert(teto > 1500, 'o teto antigo de 1500 voltou')
+        const cortado = inteiro.slice(0, -1)
+        assert(!jsonParseia(cortado), 'o corte do id 188 tem de invalidar')
+        assert(jsonParseia(fecharJsonTruncado(cortado)), 'o reparo fecha o diretor')
+        yield { delta: cortado }
+        yield {
+          finish_reason: 'length',
+          usage: { cost: 0.004, prompt_tokens: 8000, completion_tokens: 1500, total_tokens: 9500 },
+        }
+        return
+      }
+      yield { delta: inteiro, usage: { cost: 0.001, prompt_tokens: 100, completion_tokens: 40, total_tokens: 140 } }
+    },
+  })
+  assert(chamadasDiretor === 1, `diretor repetiu sem precisar: ${chamadasDiretor}`)
+  assert(corrida.commit === 1, `não entregou: ${corrida.eventos.map((evento) => evento.event).join(',')}`)
+  assert(corrida.eventos.some((evento) => evento.event === 'delta'), 'sem fala')
+  const gasto = corrida.orcamentos[0] ?? 0
+  assert(gasto > 0 && gasto <= ROTEIRO_TETO_USD + 1e-9, String(gasto))
+})
+
+Deno.test('diretor irreparável usa a única repetição curta do pedido e não debita se ela também falha', async () => {
+  let corrida: Awaited<ReturnType<typeof correrStream>> | undefined
+  const linhas = await espiarErroRoteiro(async () => {
+    corrida = await correrStream('Quem segura o cargo?', (rel) => falaDoRel(rel, ''), undefined, false, {
+      estimate: ROTEIRO_TETO_USD,
+      injetar: async function* (input) {
+        const messages = input.body.messages as LlmMensagem[]
+        const etapa = messages[0].content.split('\n')[0] ?? ''
+        const teto = Number(input.body.max_tokens)
+        if (etapa === 'ETAPA: diretor' && teto > AVANCADO_NARRATIVO_RETRY_MAX_TOKENS) {
+          assert(teto >= ROTEIRO_MAX_TOKENS_POR_ETAPA.diretor, `primeira saída do diretor em ${teto}`)
+          yield { delta: 'nao-json', usage: USO_FALHA_ROTEIRO }
+          return
+        }
+        if (etapa === 'ETAPA: diretor') {
+          assert(teto === AVANCADO_NARRATIVO_RETRY_MAX_TOKENS, `repetição do diretor em ${teto}`)
+          yield { delta: 'nao-json', usage: USO_FALHA_ROTEIRO }
+          return
+        }
+        yield { delta: responderMotor(messages, (rel) => falaDoRel(rel, '')), usage: USO_FALHA_ROTEIRO }
+      },
+    })
+  })
+  assert(corrida, 'corrida')
+  if (!corrida) return
+  assert(corrida.corpos.filter((corpo) => corpo.max_tokens === AVANCADO_NARRATIVO_RETRY_MAX_TOKENS).length === 1, 'uma repetição no pedido')
+  assert((corrida.orcamentos[0] ?? 1) <= ROTEIRO_TETO_USD + 1e-9, String(corrida.orcamentos[0]))
+  assertFalhaRoteiro(corrida, linhas, 'parse_json', 'diretor', ['Quem segura o cargo?', 'nao-json'])
 })
 
 Deno.test('json irreparável no roteiro repete uma vez dentro de 0,137 e a etapa seguinte não repete', async () => {
@@ -1916,6 +1987,12 @@ Deno.test('fixture Rockefeller mantém JSON válido, piso de tokens e entrega a 
   assert(plano.maxTokensInvestigador >= plano.maxTokens && plano.maxTokensInvestigador <= 4000, String(plano.maxTokensInvestigador))
   assert(plano.usd <= ROTEIRO_TETO_USD + 1e-9 && plano.usd > 0, String(plano.usd))
   const enviado = JSON.parse(plano.recorteJson) as ChatContextPayload
+  for (const etapa of ETAPAS_LLM) {
+    assert(
+      plano.maxTokensPorEtapa[etapa] >= ROTEIRO_MAX_TOKENS_POR_ETAPA[etapa],
+      `${etapa} ${plano.maxTokensPorEtapa[etapa]} abaixo de ${ROTEIRO_MAX_TOKENS_POR_ETAPA[etapa]}`,
+    )
+  }
   const relIds = new Set((enviado.relacoes ?? []).map((rel) => rel.id))
   const fonteIds = new Set((enviado.fontes ?? []).map((fonte) => fonte.id))
   assert(relIds.size > 0, 'sobrou elo')

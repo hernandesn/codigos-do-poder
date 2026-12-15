@@ -2,7 +2,7 @@
 // a Edge Function (UX3c) e o Telegram (UX5) injetam db, modelo e relógio.
 
 import { isPautaRequest, isIllegalPressure, pautaSearchQuery, expandPautaContext, buildPautaAnswer, publicChatText, publicLocator, publicAccessNote, safePublicClaim, sanitizePublicContext, sanitizePublicFonte, isInternalSource, isInternalText, namesCitingFonte, type PautaPlan } from './pauta.ts'
-import { AVANCADO_NARRATIVO_MAX_TOKENS, AVANCADO_NARRATIVO_MAX_TOKENS_CORRECAO, AVANCADO_NARRATIVO_MAX_TOKENS_INVESTIGACAO, AVANCADO_NARRATIVO_MAX_TOKENS_VOZ, ETAPAS_LLM, ROTEIRO_MAX_TOKENS, systemChat, systemDaEtapa, textoMensagemEtapa } from './narrative_prompts.ts'
+import { AVANCADO_NARRATIVO_MAX_TOKENS, AVANCADO_NARRATIVO_MAX_TOKENS_CORRECAO, AVANCADO_NARRATIVO_MAX_TOKENS_INVESTIGACAO, AVANCADO_NARRATIVO_MAX_TOKENS_VOZ, ETAPAS_LLM, ROTEIRO_MAX_TOKENS, ROTEIRO_MAX_TOKENS_POR_ETAPA, systemChat, systemDaEtapa, textoMensagemEtapa, type EtapaLlm } from './narrative_prompts.ts'
 import { dividirAfirmacoes, falaCurtaDemais, juntarFrasesAprovadas, verificarNarrativa } from './narrative_verify.ts'
 import { mensagemRecusaDadosPessoais, pedidoOperacionalIlegal } from './filtro_juridico.ts'
 export { isPautaRequest, isIllegalPressure, pautaSearchQuery } from './pauta.ts'
@@ -169,14 +169,16 @@ export const ROTEIRO_TIMEOUT_MS = 20_000
  * abaixo de CHAT_NARRATIVO_TIMEOUT_MS.
  */
 export const ROTEIRO_TIMEOUT_INVESTIGADOR_MS = 30_000
-/** Piso de saída por etapa. Abaixo disso o JSON do roteiro nasce truncado e a fala não sai. */
-const ROTEIRO_MAX_TOKENS_PISO = 1500
 /**
  * Investigador. O /roteiro Soros (chat_logs 187) morreu com 1648 tokens de saída
- * cortados no teto de ~1500. 3000 cabe esse JSON e continua acima das outras etapas
- * quando o plano precisa descer até o piso de 1500.
+ * cortados no teto de ~1500. O mínimo útil está em ROTEIRO_MAX_TOKENS_POR_ETAPA.
+ * Diretor e voz também: o chat_logs 188 cortou o diretor em ~1500.
  */
-export const ROTEIRO_MAX_TOKENS_INVESTIGADOR = 3000
+export const ROTEIRO_MAX_TOKENS_INVESTIGADOR = ROTEIRO_MAX_TOKENS_POR_ETAPA.investigador
+/** Quanto cada etapa ainda pode subir, a partir do menor piso, até ROTEIRO_MAX_TOKENS. */
+const ROTEIRO_FOLGA_TOKENS_MAX = ROTEIRO_MAX_TOKENS - Math.min(
+  ...ETAPAS_LLM.map((etapa) => ROTEIRO_MAX_TOKENS_POR_ETAPA[etapa]),
+)
 
 /** Prazo da chamada do roteiro. CHAT_ROTEIRO_TIMEOUT_MS só existe para o teste encurtar a espera. */
 export function roteiroTimeoutMs(): number {
@@ -199,27 +201,36 @@ function bytesUtf8(texto: string): number {
   return new TextEncoder().encode(texto).byteLength
 }
 
+/** Pisos de ROTEIRO_MAX_TOKENS_POR_ETAPA, somados a `folga` e travados em ROTEIRO_MAX_TOKENS. */
+function tetosRoteiroComFolga(folga: number): Record<EtapaLlm, number> {
+  const extra = Math.max(0, folga)
+  const tetos = {} as Record<EtapaLlm, number>
+  for (const etapa of ETAPAS_LLM) {
+    tetos[etapa] = Math.min(ROTEIRO_MAX_TOKENS, ROTEIRO_MAX_TOKENS_POR_ETAPA[etapa] + extra)
+  }
+  return tetos
+}
+
 /**
  * Custo teórico das cinco etapas, no mesmo preço e na mesma conta do avançado narrativo:
- * ceil(bytes/4) na entrada, max_tokens na saída, etapa anterior e FALA_ATUAL no teto
- * (max_tokens × 4 caracteres). O investigador pode ter teto próprio. Pessimista:
- * não usa o preço de lista, que é menor.
+ * ceil(bytes/4) na entrada, o teto da etapa na saída, etapa anterior e FALA_ATUAL no teto
+ * da etapa que as produziu (max_tokens × 4 caracteres). Pessimista: não usa o preço
+ * de lista, que é menor. Não desce dos pisos de ROTEIRO_MAX_TOKENS_POR_ETAPA.
  */
 function custoBrutoRoteiro(
   pergunta: string,
   recorteJson: string,
-  maxTokens: number,
+  tetos: Readonly<Record<EtapaLlm, number>>,
   pressaoCrime: boolean,
-  maxTokensInvestigador = maxTokens,
 ): number {
   const preco = CHAT_OUTPUT_USD_PER_TOKEN.avancado
   let anterior = ''
   let soma = 0
   for (const etapa of ETAPAS_LLM) {
-    const teto = etapa === 'investigador' ? maxTokensInvestigador : maxTokens
+    const teto = tetos[etapa]
     const system = systemDaEtapa(etapa, pressaoCrime)
     let user = textoMensagemEtapa(pergunta, recorteJson, anterior || undefined)
-    if (etapa === 'correcao') user += `\n\nPASSAGENS:\n[]\n\nFALA_ATUAL:\n${'x'.repeat(maxTokens * 4)}`
+    if (etapa === 'correcao') user += `\n\nPASSAGENS:\n[]\n\nFALA_ATUAL:\n${'x'.repeat(tetos.voz * 4)}`
     const inputTokens = Math.ceil((bytesUtf8(system) + bytesUtf8(user)) / 4)
     soma += (inputTokens + teto) * preco
     anterior = 'x'.repeat(teto * 4)
@@ -241,16 +252,15 @@ function maiorInteiroQueCabe(lo: number, hi: number, cabe: (n: number) => boolea
 
 export interface PlanoOrcamentoRoteiro {
   recorteJson: string
-  /** Saída das etapas que não são o investigador. */
+  /** Menor teto entre hipóteses, diretor, voz e correção. */
   maxTokens: number
-  /**
-   * Saída do investigador. Alvo 3000, acima das outras quando o teto aperta.
-   * Sobe junto com elas até ROTEIRO_MAX_TOKENS se a reserva inteira couber.
-   */
+  /** Saída do investigador. Não fica abaixo do mínimo útil quando o plano cabe. */
   maxTokensInvestigador: number
+  /** Teto de saída de cada etapa. Nunca abaixo de ROTEIRO_MAX_TOKENS_POR_ETAPA. */
+  maxTokensPorEtapa: Readonly<Record<EtapaLlm, number>>
   /** Nunca passa de ROTEIRO_TETO_USD, mesmo quando `cabe` é false. */
   usd: number
-  /** False: nem o recorte mínimo válido cabe no piso de tokens. Não chamar o modelo. */
+  /** False: nem o recorte mínimo válido cabe nos tetos mínimos. Não chamar o modelo. */
   cabe: boolean
   /** True só quando saíram itens inteiros. Reordenar ou reemitir o mesmo JSON não conta. */
   reduzido: boolean
@@ -385,48 +395,36 @@ function montarRecorteReduzido(payload: ChatContextPayload, nRel: number, nCasos
  * Reserva das 4 etapas mais a correção. A tarifa é o max_price do avançado,
  * a mesma de estimarOrcamentoAvancadoNarrativo: ceil(bytes/4) + max_tokens.
  * Não dobra por cache, não multiplica por CHAT_MAX_ATTEMPTS e não usa o stub
- * ROTEIRO_INTERNO. O resultado nunca passa de ROTEIRO_TETO_USD. O piso de
- * max_tokens é 1500 e o teto de cada etapa é ROTEIRO_MAX_TOKENS. O investigador
- * mira 3000 e não fica abaixo das outras. Se o recorte inteiro não cabe com
- * esse investigador e as outras no piso, saem relações, casos, fontes e entidades
- * do fim das listas, com as âncoras restantes ainda consistentes. Não há corte
- * no meio do JSON. No recorte mínimo, o investigador desce até 1500. Se nem
- * isso cabe, `cabe` é false.
+ * ROTEIRO_INTERNO. O resultado nunca passa de ROTEIRO_TETO_USD. Cada etapa
+ * tem o mínimo de ROTEIRO_MAX_TOKENS_POR_ETAPA (diretor e voz em 3000, não em
+ * 1500) e pode subir até ROTEIRO_MAX_TOKENS se a reserva inteira couber.
+ * O plano não reduz esses tetos: se o recorte inteiro não cabe, saem relações,
+ * casos, fontes e entidades do fim das listas, com as âncoras restantes ainda
+ * consistentes. Não há corte no meio do JSON. Se nem o recorte mínimo cabe
+ * nos tetos mínimos, `cabe` é false e o modelo não é chamado.
  */
 export function planejarOrcamentoRoteiro(pergunta: string, recorteJson: string, pressaoCrime = false): PlanoOrcamentoRoteiro {
-  const invAlvo = Math.min(ROTEIRO_MAX_TOKENS, ROTEIRO_MAX_TOKENS_INVESTIGADOR)
-  const cabeCom = (maxOutros: number, maxInv: number, recorte: string) =>
-    custoBrutoRoteiro(pergunta, recorte, maxOutros, pressaoCrime, maxInv) <= ROTEIRO_TETO_USD + 1e-9
-  const montar = (recorte: string, maxTokens: number, maxInv: number, cabe: boolean, reduzido: boolean): PlanoOrcamentoRoteiro => ({
-    recorteJson: recorte,
-    maxTokens,
-    maxTokensInvestigador: maxInv,
-    usd: Math.min(ROTEIRO_TETO_USD, custoBrutoRoteiro(pergunta, recorte, maxTokens, pressaoCrime, maxInv)),
-    cabe,
-    reduzido,
-  })
+  const cabeCom = (folga: number, recorte: string) =>
+    custoBrutoRoteiro(pergunta, recorte, tetosRoteiroComFolga(folga), pressaoCrime) <= ROTEIRO_TETO_USD + 1e-9
+  const montar = (recorte: string, folga: number, cabe: boolean, reduzido: boolean): PlanoOrcamentoRoteiro => {
+    const tetos = tetosRoteiroComFolga(folga)
+    const outros = ETAPAS_LLM.filter((etapa) => etapa !== 'investigador').map((etapa) => tetos[etapa])
+    return {
+      recorteJson: recorte,
+      maxTokens: Math.min(...outros),
+      maxTokensInvestigador: tetos.investigador,
+      maxTokensPorEtapa: tetos,
+      usd: Math.min(ROTEIRO_TETO_USD, custoBrutoRoteiro(pergunta, recorte, tetos, pressaoCrime)),
+      cabe,
+      reduzido,
+    }
+  }
   const fechar = (recorte: string, reduzido: boolean): PlanoOrcamentoRoteiro | null => {
-    if (!cabeCom(ROTEIRO_MAX_TOKENS_PISO, invAlvo, recorte)) return null
-    const maxTokens = maiorInteiroQueCabe(ROTEIRO_MAX_TOKENS_PISO, ROTEIRO_MAX_TOKENS, (n) => {
-      const inv = Math.min(ROTEIRO_MAX_TOKENS, Math.max(n, invAlvo))
-      return cabeCom(n, inv, recorte)
-    })
-    const maxInv = Math.min(ROTEIRO_MAX_TOKENS, Math.max(maxTokens, invAlvo))
-    if (!cabeCom(maxTokens, maxInv, recorte)) return null
-    return montar(recorte, maxTokens, maxInv, true, reduzido)
+    if (!cabeCom(0, recorte)) return null
+    const folga = maiorInteiroQueCabe(0, ROTEIRO_FOLGA_TOKENS_MAX, (n) => cabeCom(n, recorte))
+    return montar(recorte, folga, true, reduzido)
   }
-  const recusar = (recorte: string, reduzido: boolean): PlanoOrcamentoRoteiro =>
-    montar(recorte, ROTEIRO_MAX_TOKENS_PISO, ROTEIRO_MAX_TOKENS_PISO, false, reduzido)
-  const baixarInvestigador = (recorte: string): PlanoOrcamentoRoteiro => {
-    if (!cabeCom(ROTEIRO_MAX_TOKENS_PISO, ROTEIRO_MAX_TOKENS_PISO, recorte)) return recusar(recorte, true)
-    const maxInv = maiorInteiroQueCabe(
-      ROTEIRO_MAX_TOKENS_PISO,
-      invAlvo,
-      (n) => cabeCom(ROTEIRO_MAX_TOKENS_PISO, n, recorte),
-    )
-    const maxTokens = maiorInteiroQueCabe(ROTEIRO_MAX_TOKENS_PISO, maxInv, (n) => cabeCom(n, maxInv, recorte))
-    return montar(recorte, maxTokens, maxInv, true, true)
-  }
+  const recusar = (recorte: string, reduzido: boolean): PlanoOrcamentoRoteiro => montar(recorte, 0, false, reduzido)
 
   const cheio = fechar(recorteJson, false)
   if (cheio) return cheio
@@ -444,16 +442,21 @@ export function planejarOrcamentoRoteiro(pergunta: string, recorteJson: string, 
   const totalCasos = Array.isArray(payload.casos) ? payload.casos.length : 0
   const jsonDe = (nRel: number, nCasos: number) => JSON.stringify(montarRecorteReduzido(payload, nRel, nCasos))
   const minimo = jsonDe(0, 0)
-  if (!cabeCom(ROTEIRO_MAX_TOKENS_PISO, invAlvo, minimo)) return baixarInvestigador(minimo)
+  if (!cabeCom(0, minimo)) return recusar(minimo, true)
 
-  const nRel = maiorInteiroQueCabe(0, totalRel, (n) => cabeCom(ROTEIRO_MAX_TOKENS_PISO, invAlvo, jsonDe(n, 0)))
-  const nCasos = totalCasos > 0 && cabeCom(ROTEIRO_MAX_TOKENS_PISO, invAlvo, jsonDe(nRel, 1))
-    ? maiorInteiroQueCabe(0, totalCasos, (n) => cabeCom(ROTEIRO_MAX_TOKENS_PISO, invAlvo, jsonDe(nRel, n)))
+  const nRel = maiorInteiroQueCabe(0, totalRel, (n) => cabeCom(0, jsonDe(n, 0)))
+  const nCasos = totalCasos > 0 && cabeCom(0, jsonDe(nRel, 1))
+    ? maiorInteiroQueCabe(0, totalCasos, (n) => cabeCom(0, jsonDe(nRel, n)))
     : 0
   const json = jsonDe(nRel, nCasos)
   const plano = fechar(json, true)
-  if (!plano) return baixarInvestigador(json)
+  if (!plano) return recusar(json, true)
   return plano
+}
+
+function tetoDaEtapaRoteiro(plano: PlanoOrcamentoRoteiro, etapa: string): number {
+  if ((ETAPAS_LLM as readonly string[]).includes(etapa)) return plano.maxTokensPorEtapa[etapa as EtapaLlm]
+  return plano.maxTokens
 }
 
 export function estimarOrcamentoRoteiro(pergunta: string, recorteJson: string, pressaoCrime = false): number {
@@ -583,7 +586,7 @@ export const AVANCADO_NARRATIVO_ALVO_USD = 0.4
  * soma a fala atual no teto da voz, não no da investigação.
  *
  * Não dobra por cache nem por CHAT_MAX_ATTEMPTS. O roteiro usa a mesma conta
- * (ceil(bytes / 4), piso de 1500 tokens) e o mesmo teto de preço. Aqui o alvo é US$ 0,40:
+ * (ceil(bytes / 4), teto mínimo por etapa) e o mesmo teto de preço. Aqui o alvo é US$ 0,40:
  * 1 token a cada 4 bytes, o piso já citado no comentário de CHAT_CONTEXT_BUDGET.
  * Três chamadas com pergunta curta («Quem segura o cargo?») e recorte de 60 mil
  * caracteres reservam US$ 0,146112 (retorno medido desta função com investigação
@@ -8075,7 +8078,8 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
           throw new OrcamentoRoteiroError()
         }
         ultimaEtapa = etapaDoPrompt(messages[0]?.content ?? '')
-        const tetoEtapa = ultimaEtapa === 'investigador' ? plano.maxTokensInvestigador : plano.maxTokens
+        // Diretor e voz não usam o piso de 1500: o id 188 cortou o diretor nesse teto.
+        const tetoEtapa = tetoDaEtapaRoteiro(plano, ultimaEtapa)
         const maxTokens = Math.min(opts?.maxTokens ?? tetoEtapa, tetoEtapa)
         const enviar = async (modelo: 'avancado' | 'basico', recorteJson: string | null, teto: number) => {
           const preparadas = messages.map((mensagem) => mensagem.role === 'user'
@@ -8162,6 +8166,8 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
             || (typeof tokensSaida === 'number' && tokensSaida === teto)
           return { texto, cortou }
         }
+        // Reparo do JSON truncado e uma repetição curta, em qualquer etapa JSON
+        // (investigador, hipóteses, diretor, voz, correção). Uma por pedido.
         const aceitar = (resultado: { texto: string; cortou: boolean }): string | null => {
           if (resultado.cortou || !jsonObjetoFechado(resultado.texto)) return repararTextoJson(resultado.texto)
           return resultado.texto
