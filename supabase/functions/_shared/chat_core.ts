@@ -4,6 +4,7 @@
 import { isPautaRequest, isIllegalPressure, pautaSearchQuery, expandPautaContext, buildPautaAnswer, publicChatText, publicLocator, publicAccessNote, safePublicClaim, sanitizePublicContext, sanitizePublicFonte, isInternalSource, isInternalText, namesCitingFonte, type PautaPlan } from './pauta.ts'
 import { AVANCADO_NARRATIVO_MAX_TOKENS, ETAPAS_LLM, ROTEIRO_MAX_TOKENS, systemChat, systemDaEtapa, textoMensagemEtapa } from './narrative_prompts.ts'
 import { dividirAfirmacoes, falaCurtaDemais, juntarFrasesAprovadas, verificarNarrativa } from './narrative_verify.ts'
+import { pedidoOperacionalIlegal } from './filtro_juridico.ts'
 export { isPautaRequest, isIllegalPressure, pautaSearchQuery } from './pauta.ts'
 
 import type {
@@ -162,9 +163,17 @@ export const AVANCADO_NARRATIVO_ALVO_USD = 0.4
  * Não dobra por cache nem por CHAT_MAX_ATTEMPTS. O roteiro conta 1 token por byte
  * porque cinco chamadas de 120 mil ainda cabem em US$ 3. Aqui o alvo é US$ 0,40:
  * 1 token a cada 4 bytes, o piso já citado no comentário de CHAT_CONTEXT_BUDGET.
- * Três chamadas com pergunta curta e recorte de 60 mil caracteres reservam
- * US$ 0,136174 (retorno medido desta função). Fica sob o alvo de US$ 0,40
+ * Três chamadas com pergunta curta («Quem segura o cargo?») e recorte de 60 mil
+ * caracteres reservam US$ 0,1367 (retorno medido desta função). A fórmula
+ * continua ceil(bytes / 4). A trava jurídica no prompt só aumenta os bytes;
+ * não troca o estimador para 1 token por byte. Fica sob o alvo de US$ 0,40
  * e sob o teto diário de US$ 3. O teste trava o valor, o alvo e o teto.
+ *
+ * Byte-fallback: se o tokenizador cobrar 1 token por byte (o método de
+ * chatSpendCeilingUsd), a chave leva cerca de 4× esta reserva, US$ 0,5468
+ * no recorte de 60 mil. Esta função não adota esse teto. valorCusto no stream
+ * não commita acima da reserva, então o livro diário pode parar em US$ 3
+ * enquanto a chave foi cobrada mais. Uma pergunta ainda cabe no teto diário.
  */
 export function estimarOrcamentoAvancadoNarrativo(pergunta: string, recorteJson: string, pressaoCrime = false): number {
   const preco = CHAT_OUTPUT_USD_PER_TOKEN.avancado
@@ -5113,7 +5122,7 @@ function semCodigosDeFichaSemCitacoes(t: string, ctx?: ChatContextPayload): stri
 }
 
 /**
- * Tira id cru da fala do roteiro e o código de ficha.
+ * Tira id cru da fala do roteiro, o código de ficha e o snake_case que não está no mapa de ids.
  * Mantém o apelido [n]. Não aplica o filtro de vocabulário do chat:
  * esquema, corrupção, secreto e «por baixo dos panos» continuam na prosa.
  */
@@ -5147,6 +5156,11 @@ export function limparFalaRoteiro(texto: string, ctx: ChatContextPayload, apelid
     saida = saida.replace(new RegExp(`(?<![A-Za-z0-9_])${escapeReg(id)}(?![A-Za-z0-9_])`, 'g'), troca)
   }
   saida = semCodigosDeFicha(saida, ctx)
+  const conhecidos = new Set(pares.map((par) => par.id))
+  saida = protegerUrls(saida, (semUrl) => {
+    RE_SNAKE_G.lastIndex = 0
+    return semUrl.replace(RE_SNAKE_G, (token) => (conhecidos.has(token) ? token : ' '))
+  })
   return saida.replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+([,.;:!?])/g, '$1').trim()
 }
 
@@ -7491,12 +7505,21 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
  * (investigação com hipóteses, voz, e uma correção do trecho se a fatia da reserva couber).
  * SSE igual ao avançado que o cliente já lê: meta, um delta, final. O delta é a fala
  * já verificada, não o JSON do modelo, porque a frase só existe depois do verificador.
- * O final não leva a chave `roteiro`. Sem o filtro jurídico do chat: a salvaguarda é o
- * rótulo HIPÓTESE e a âncora. IDs crus saem em limparFalaRoteiro.
+ * O final não leva a chave `roteiro`. Pressão ilegal e pedido operacional
+ * (doxxing, ameaça, instrução de crime) descem ao mesmo filtro do chat legado
+ * antes do motor. Frase operacional na fala sai mesmo com HIPÓTESE e âncora.
+ * IDs crus e snake_case fora do mapa saem em limparFalaRoteiro.
  * Fala vazia, ou o que sobra curto demais depois de tirar frase reprovada, devolve o crédito.
  * Custo ausente em qualquer chamada liquida a reserva inteira, nunca 0.
  */
 async function streamAvancadoNarrativo(input: EntradaStream): Promise<number> {
+  const perguntaIlegal = !!input.prepared.pressure
+    || isIllegalPressure(input.prepared.mensagem)
+    || pedidoOperacionalIlegal(input.prepared.mensagem)
+  if (perguntaIlegal) {
+    const prepared = input.prepared.pressure ? input.prepared : { ...input.prepared, pressure: true }
+    return await streamPreparedInner({ ...input, prepared })
+  }
   const { prepared, db, emit } = input
   const started = input.startedAt ?? Date.now()
   let fechado = false
@@ -7506,6 +7529,7 @@ async function streamAvancadoNarrativo(input: EntradaStream): Promise<number> {
   let custoSoma = 0
   let avisouCustoDesconhecido = false
   const custoDesconhecido = () => chamadasIniciadas > 0 && chamadasSemCusto > 0
+  // Commit não passa da reserva. Byte-fallback (~1 token/byte) pode cobrar ~4× na chave.
   const valorCusto = () => {
     if (custoDesconhecido()) return prepared.estimate
     return custoSoma > prepared.estimate ? prepared.estimate : custoSoma
@@ -7593,7 +7617,14 @@ async function streamAvancadoNarrativo(input: EntradaStream): Promise<number> {
         return custoSoma + prepared.estimate / AVANCADO_NARRATIVO_CHAMADAS <= prepared.estimate
       },
     })
-    const reprovadas = resultado.verificacao.aprovado ? [] : resultado.verificacao.erros
+    const frasesIlegais = dividirAfirmacoes(resultado.fala_limpa).filter((frase) => pedidoOperacionalIlegal(frase))
+    const errosVerificador = resultado.verificacao.aprovado ? [] : resultado.verificacao.erros
+    const jaErro = new Set(errosVerificador.map((erro) => erro.frase))
+    const errosOperacao = frasesIlegais
+      .filter((frase) => !jaErro.has(frase))
+      .map((frase) => ({ frase, motivos: ['operacao_ilegal'] as string[] }))
+    const reprovadas = [...errosVerificador, ...errosOperacao]
+    const operacionais = new Set(frasesIlegais)
     let fala = reprovadas.length
       ? juntarFrasesAprovadas(resultado.fala_limpa, reprovadas)
       : resultado.fala_limpa.trim()
@@ -7625,6 +7656,7 @@ async function streamAvancadoNarrativo(input: EntradaStream): Promise<number> {
     const avisos: ChatAviso[] = []
     const mantidas = new Set(dividirAfirmacoes(reprovadas.length ? juntarFrasesAprovadas(resultado.fala_limpa, reprovadas) : resultado.fala_limpa))
     for (const frase of resultado.verificacao.avisos) {
+      if (operacionais.has(frase.frase)) continue
       if (reprovadas.length && !mantidas.has(frase.frase)) continue
       const limpa = limparFalaRoteiro(frase.frase, prepared.context, prepared.apelidos)
       if (!limpa) continue
@@ -7634,6 +7666,10 @@ async function streamAvancadoNarrativo(input: EntradaStream): Promise<number> {
       })
     }
     for (const frase of reprovadas) {
+      if (operacionais.has(frase.frase) || frase.motivos.includes('operacao_ilegal')) {
+        avisos.push({ tipo: 'outro', texto: 'removida (operacao_ilegal)' })
+        continue
+      }
       const limpa = limparFalaRoteiro(frase.frase, prepared.context, prepared.apelidos)
       avisos.push({
         tipo: 'outro',
