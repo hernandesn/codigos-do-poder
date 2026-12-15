@@ -936,6 +936,55 @@ Deno.test('não colado ao verbo não isenta outra oração que afirma', () => {
   bloqueia('Esteves não tomou posse e tomou posse em 2026 [2].', 'anunciado_como_posse', contexto)
 })
 
+Deno.test('negação só isenta a frase inteira, curta e sem continuação', () => {
+  const comLula = contextoComJantarLula()
+  const bloqueia = (texto: string, motivo: string, base: ContextoNarrativo) => {
+    const relatorio = verificarNarrativa({ texto, contexto: base, apelidos })
+    assert(relatorio.aprovado === false, texto)
+    assert(relatorio.erros.some((frase) => frase.motivos.includes(motivo)), `${texto} ${JSON.stringify(relatorio.erros)}`)
+  }
+  const libera = (texto: string, base: ContextoNarrativo) => {
+    const relatorio = verificarNarrativa({ texto, contexto: base, apelidos })
+    semMotivo(relatorio, 'anunciado_como_posse')
+    semMotivo(relatorio, 'pasta_incompativel')
+    semMotivo(relatorio, 'autoria_encontro_nao_sustentada')
+    assert(relatorio.aprovado === true, `${texto} ${JSON.stringify(relatorio.erros)}`)
+  }
+
+  bloqueia('André Esteves tomou posse no Ministério da Fazenda em 2026, não tomou posse em 2025 [2].', 'anunciado_como_posse', contexto)
+  bloqueia('Trabuco é ministro da Economia, não é ministro da Economia interino [RLBR-F03].', 'pasta_incompativel', contexto)
+  bloqueia('Esteves organizou o jantar exclusivo, não organizou um almoço [1].', 'autoria_encontro_nao_sustentada', comLula)
+  bloqueia('Esteves não tomou posse — tomou posse em 2026 [2].', 'anunciado_como_posse', contexto)
+  bloqueia('Esteves não tomou posse (tomou posse em 2026) [2].', 'anunciado_como_posse', contexto)
+  bloqueia('Esteves não tomou posse: tomou posse em 2026 [2].', 'anunciado_como_posse', contexto)
+  bloqueia('Esteves não tomou posse - tomou posse em 2026 [2].', 'anunciado_como_posse', contexto)
+  bloqueia('Esteves não tomou posse em 2025 e sim em 2026 [2].', 'anunciado_como_posse', contexto)
+  bloqueia('Esteves não tomou posse em 2025, mas em 2026 [2].', 'anunciado_como_posse', contexto)
+  bloqueia('Esteves não tomou posse apenas em 2025, mas também em 2026 [2].', 'anunciado_como_posse', contexto)
+  bloqueia('Trabuco não é ministro da Economia interino e sim o titular [RLBR-F03].', 'pasta_incompativel', contexto)
+  bloqueia('Esteves não organizou um almoço, organizou o jantar exclusivo [1].', 'autoria_encontro_nao_sustentada', comLula)
+  bloqueia('Esteves não organizou um almoço e sim o jantar exclusivo [1].', 'autoria_encontro_nao_sustentada', comLula)
+  bloqueia('Não é verdade que Esteves não tomou posse [2].', 'anunciado_como_posse', contexto)
+  bloqueia('Esteves não tomou posse e tomou posse em 2026 [2].', 'anunciado_como_posse', contexto)
+  bloqueia('Esteves não tomou posse e não é verdade que tomou posse [2].', 'anunciado_como_posse', contexto)
+  bloqueia('Esteves nunca tomou posse, tomou posse em 2026 [2].', 'anunciado_como_posse', contexto)
+  bloqueia('Não, Esteves tomou posse em 2026 [2].', 'anunciado_como_posse', contexto)
+  bloqueia('Esteves não apenas tomou posse, mas também tomou posse em 2026 [2].', 'anunciado_como_posse', contexto)
+  bloqueia('Esteves nem tomou posse [2].', 'anunciado_como_posse', contexto)
+
+  libera('Esteves não tomou posse [2].', contexto)
+  libera('Trabuco não tomou posse no Ministério da Fazenda [2].', contexto)
+  libera('Trabuco não é ministro da Economia [2].', contexto)
+  libera('Esteves não organizou o jantar exclusivo [1].', comLula)
+  libera('Não foi reunião exclusiva de Esteves [1].', comLula)
+  libera('Esteves não tomou posse e não assumiu o Ministério da Fazenda [2].', contexto)
+  libera('Esteves nunca tomou posse [2].', contexto)
+  libera('Esteves jamais tomou posse [2].', contexto)
+  libera('HIPÓTESE: Esteves não tomou posse — tomou posse em 2026 [2].', contexto)
+  libera('Segundo a Folha, Esteves não tomou posse — tomou posse em 2026 [2].', contexto)
+  libera('A PF diz que Esteves não tomou posse — tomou posse em 2026 [2].', contexto)
+})
+
 Deno.test('organizador extraído é o nome logo após por', () => {
   const comLula = contextoComJantarLula()
   const comFonte = (titulo: string): ContextoNarrativo => ({
