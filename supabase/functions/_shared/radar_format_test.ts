@@ -913,6 +913,13 @@ Deno.test('contexto do Master reprova divergência, linha sem fonte e passa com 
   assert(codigos('O contrato entrou em troca dos relatórios [1].').includes('troca'))
   assert(!codigos('O contrato, a favor de Vorcaro, não cita os relatórios [1].').includes('troca'))
   assert(!codigos('O BRB pediu a compra [1].').includes('tamanho'))
+  assert(codigos('Quem ganha: o banco fica com o recurso e a leitura confirma o favorecido.').includes('fato_sem_fonte'))
+  assert(codigos('Quem ganha: Leitura: o banco fica com o recurso.').includes('fato_sem_fonte'))
+  assert(codigos('Quem ganha: A base não traz registro sobre o contrato e o banco fica com o ganho.').includes('fato_sem_fonte'))
+  assert(codigos('Quem ganha: lacuna. Quem ganha: o banco fica com o recurso.').includes('fato_sem_fonte'))
+  assert(!codigos('Quem ganha: lacuna.').includes('fato_sem_fonte'))
+  assert(!codigos('Quem ganha: Leitura: o banco fica com o recurso [1].').includes('fato_sem_fonte'))
+  assert(!codigos('Quem ganha: A base não traz registro sobre o contrato.').includes('fato_sem_fonte'))
 })
 
 Deno.test('v5.3: redir.folha vira só a URL final da Folha', () => {
@@ -1013,4 +1020,18 @@ Deno.test('item brasileiro com análise exige as cinco perguntas ou a lacuna', (
   assert(!exigeCincoPerguntas(fora, base))
   curto._curto = true
   assert(!exigeCincoPerguntas(curto, `${um}\n\n${CINCO_LACUNA}`))
+  const analise = 'Em 2020, a Entidade A ocupou o cargo registrado [1]. O deslocamento muda a posição de Entidade A em 2020 [1].'
+  const miolo = `A Folha descreveu o fato de Entidade A em dezembro [1].\n\n${analise}`
+  const troca = (linha: string) => {
+    const bloco = `Por que agora: o registro do dia entrou na coleta [1]. ${linha} Quem perde: lacuna. Alianças: lacuna. Próximo movimento: lacuna.`
+    const item = itemComProsa('n0', titulo, `${miolo}\n\n${bloco}`)
+    return avaliarRedacao(item, nomesDoItem(item)).map((v) => v.codigo)
+  }
+  const leitura = troca('Quem ganha: o banco fica com o recurso e a leitura confirma o favorecido.')
+  assert(leitura.includes('cinco_sem_ancora'), JSON.stringify(leitura))
+  const engole = troca('Quem ganha: A base não traz registro sobre o contrato e o banco fica com o ganho.')
+  assert(engole.includes('cinco_sem_ancora'), JSON.stringify(engole))
+  const repetido = troca('Quem ganha: lacuna. Quem ganha: o banco fica com o recurso.')
+  assert(repetido.includes('cinco_sem_ancora'), JSON.stringify(repetido))
+  assert(repetido.includes('cinco_repetido'), JSON.stringify(repetido))
 })
