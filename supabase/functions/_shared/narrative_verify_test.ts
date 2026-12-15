@@ -565,7 +565,6 @@ Deno.test('hipótese, atribuição e negação seguem isentas da integridade', (
     'A PF diz que André Esteves organizou o jantar exclusivo em 2026 [BP10].',
     'O convidado não tomou posse no Ministério da Fazenda em 2026.',
     'Não foi reunião exclusiva de André Esteves em 2026.',
-    'André Esteves não convocou uma reunião exclusiva com o ministro da Economia?',
   ]
   for (const texto of casos) {
     const relatorio = verificarNarrativa({ texto, contexto, apelidos })
@@ -574,6 +573,15 @@ Deno.test('hipótese, atribuição e negação seguem isentas da integridade', (
     semMotivo(relatorio, 'pasta_incompativel')
     semMotivo(relatorio, 'autoria_encontro_nao_sustentada')
   }
+
+  const perguntaComPasta = verificarNarrativa({
+    texto: 'André Esteves não convocou uma reunião exclusiva com o ministro da Economia?',
+    contexto,
+    apelidos,
+  })
+  assert(perguntaComPasta.aprovado === false, JSON.stringify(perguntaComPasta.erros))
+  assert(perguntaComPasta.erros.some((frase) => frase.motivos.includes('pasta_incompativel')), JSON.stringify(perguntaComPasta.erros))
+  assert(perguntaComPasta.frases.some((frase) => frase.tipo === 'pergunta'), 'continua pergunta')
 })
 
 Deno.test('fonte que sustenta posse, Economia ou autoria não bloqueia', () => {
@@ -1030,4 +1038,50 @@ Deno.test('Esteves foi o organizador atribui jantar, encontro ou reunião', () =
   bloqueia('Esteves foi o organizador da reunião [1].')
   libera('Esteves foi o organizador do jantar exclusivo [1].', contexto)
   libera('Esteves foi o organizador do banco [1].')
+})
+
+Deno.test('sujeito e complemento não carregam posse, pasta ou autoria', () => {
+  const comLula = contextoComJantarLula()
+  const bloqueia = (texto: string, motivo: string, base: ContextoNarrativo) => {
+    const relatorio = verificarNarrativa({ texto, contexto: base, apelidos })
+    assert(relatorio.aprovado === false, texto)
+    assert(relatorio.erros.some((frase) => frase.motivos.includes(motivo)), `${texto} ${JSON.stringify(relatorio.erros)}`)
+  }
+  const libera = (texto: string, base: ContextoNarrativo) => {
+    const relatorio = verificarNarrativa({ texto, contexto: base, apelidos })
+    semMotivo(relatorio, 'anunciado_como_posse')
+    semMotivo(relatorio, 'pasta_incompativel')
+    semMotivo(relatorio, 'autoria_encontro_nao_sustentada')
+    assert(relatorio.aprovado === true, `${texto} ${JSON.stringify(relatorio.erros)}`)
+  }
+
+  bloqueia('André Esteves tomou posse não tomou posse [2].', 'anunciado_como_posse', contexto)
+  bloqueia('Esteves tomou posse [2] não tomou posse.', 'anunciado_como_posse', contexto)
+  bloqueia('Esteves tomou posse nunca tomou posse [2].', 'anunciado_como_posse', contexto)
+  bloqueia('Esteves tomou posse jamais tomou posse em 2026 [2].', 'anunciado_como_posse', contexto)
+  bloqueia('Já é ministro não tomou posse [2].', 'anunciado_como_posse', contexto)
+  bloqueia('Já assumiu não tomou posse [2].', 'anunciado_como_posse', contexto)
+  bloqueia('Posse consumada não tomou posse [2].', 'anunciado_como_posse', contexto)
+  bloqueia('Assumiu o ministério não tomou posse [2].', 'anunciado_como_posse', contexto)
+  bloqueia('Ministro da Economia não tomou posse [2].', 'anunciado_como_posse', contexto)
+  bloqueia('Ministro da Economia não tomou posse [2].', 'pasta_incompativel', contexto)
+  bloqueia('Esteves organizou o jantar [1] não tomou posse.', 'autoria_encontro_nao_sustentada', comLula)
+  bloqueia('Trabuco não tomou posse no jantar de Esteves [1].', 'autoria_encontro_nao_sustentada', comLula)
+  bloqueia('Esteves não tomou posse e não assumiu no jantar de Esteves [1].', 'autoria_encontro_nao_sustentada', comLula)
+  bloqueia('Esteves não tomou posse [2] em 2026.', 'anunciado_como_posse', contexto)
+  bloqueia('Esteves [2] não tomou posse.', 'anunciado_como_posse', contexto)
+
+  libera('Esteves não tomou posse [2].', contexto)
+  libera('Trabuco não tomou posse no Ministério da Fazenda [2].', contexto)
+  libera('Trabuco não é ministro da Economia [2].', contexto)
+  libera('Esteves não organizou o jantar exclusivo [1].', comLula)
+  libera('Não foi reunião exclusiva de Esteves [1].', comLula)
+  libera('Esteves não tomou posse e não assumiu o Ministério da Fazenda [2].', contexto)
+  libera('O convidado não tomou posse no Ministério da Fazenda em 2026 [2].', contexto)
+  libera('O convidado ainda não foi empossado no Ministério da Fazenda em 2026 [2].', contexto)
+  libera('André Esteves não assumiu o Ministério da Fazenda em 2026 [2].', contexto)
+  libera('Esteves não convocou uma reunião exclusiva [1].', comLula)
+  libera('Não foi uma reunião exclusiva de André Esteves [1].', comLula)
+  libera('Esteves nunca tomou posse [2].', contexto)
+  libera('Esteves jamais tomou posse [2].', contexto)
 })
