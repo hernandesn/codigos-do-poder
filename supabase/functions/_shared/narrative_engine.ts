@@ -4,7 +4,7 @@
 // Aviso não dispara correção e não reprova. Tom acusatório não é erro.
 
 import { apelidarRecorte, boundContextJson, type ChatContextPayload } from './chat_core.ts'
-import { ROTEIRO_MAX_TOKENS, systemDaEtapa, textoMensagemEtapa, type EtapaLlm } from './narrative_prompts.ts'
+import { AVANCADO_NARRATIVO_MAX_TOKENS, ROTEIRO_MAX_TOKENS, systemChat, systemDaEtapa, textoMensagemEtapa, type EtapaLlm } from './narrative_prompts.ts'
 import {
   blocoNarrativo,
   funcaoNarrativa,
@@ -36,6 +36,11 @@ export interface PedidoNarrativa {
   maxCorrecoes?: number
   /** A pergunta pede veredito de crime. Não troca a prosa: a regra é estrutural. */
   pressaoCrime?: boolean
+  /**
+   * Só o chat avançado consulta. False pula a correção mesmo com erro.
+   * O roteiro ignora o campo e corrige uma vez.
+   */
+  cabeCorrecao?: () => boolean
 }
 
 export interface ResultadoNarrativa {
@@ -196,9 +201,13 @@ export function contextoEnviado(jsonApelidado: string, apelidos: Record<string, 
 }
 
 async function pedir(llm: LlmCompleter, etapa: EtapaLlm, user: string, pressaoCrime: boolean): Promise<unknown> {
+  return pedirSistema(llm, systemDaEtapa(etapa, pressaoCrime), user, ROTEIRO_MAX_TOKENS)
+}
+
+async function pedirSistema(llm: LlmCompleter, system: string, user: string, maxTokens: number): Promise<unknown> {
   const bruto = await llm.complete(
-    [{ role: 'system', content: systemDaEtapa(etapa, pressaoCrime) }, { role: 'user', content: user }],
-    { temperature: 0.2, maxTokens: ROTEIRO_MAX_TOKENS },
+    [{ role: 'system', content: system }, { role: 'user', content: user }],
+    { temperature: 0.2, maxTokens },
   )
   return extrairJson(bruto)
 }
@@ -458,6 +467,118 @@ export async function gerarRoteiro(pedido: PedidoNarrativa): Promise<ResultadoNa
   base.ok = verificacao.aprovado
   if (!verificacao.aprovado && !base.motivo) base.motivo = 'verificador_reprovou'
   // O limite do modo entra na medição mesmo quando o apelido cabe inteiro.
+  if (limitado.length && base.recorte_chars > limitado.length) base.recorte_chars = limitado.length
+  return base
+}
+
+/**
+ * Chat avançado, não o roteiro. Duas chamadas (investigação com hipóteses, depois a voz)
+ * e no máximo uma correção da passagem, se `cabeCorrecao` deixar.
+ * O recorte é o do modo avancado (60 mil). O verificador é o mesmo por elo.
+ */
+export async function gerarRespostaChat(pedido: PedidoNarrativa): Promise<ResultadoNarrativa> {
+  const pergunta = pedido.pergunta.trim()
+  if (!pergunta) return resultadoVazio(pergunta, 'pergunta_vazia')
+  const limitado = boundContextJson(pedido.context, 'avancado')
+  const apelidado = apelidarRecorte(pedido.context, 'avancado')
+  if (!apelidado.json || apelidado.json === '{}' || apelidado.json === '0') {
+    return resultadoVazio(pergunta, 'recorte_vazio')
+  }
+  const contexto = contextoEnviado(apelidado.json, apelidado.idPorNumero)
+  const conhecidos = new Set<string>([
+    ...(contexto.relacoes ?? []).map((rel) => rel.id).filter(Boolean),
+    ...(contexto.fontes ?? []).map((fonte) => fonte.id).filter(Boolean),
+    ...(contexto.raizes ?? []).map((raiz) => raiz.id).filter(Boolean),
+    ...(contexto.entidades ?? []).map((entidade) => entidade.id).filter(Boolean),
+  ])
+  const etapas: string[] = []
+  const base = resultadoVazio(pergunta, '')
+  base.recorte_chars = apelidado.json.length
+  base.motivo = undefined
+  const pares = paresDeApelido(apelidado.idPorNumero)
+  const pressao = !!pedido.pressaoCrime
+  const paraLlm = (anterior: unknown) => mensagemUsuario(pergunta, apelidado.json, apelidarParaLlm(anterior, pares))
+  const tetoTokens = AVANCADO_NARRATIVO_MAX_TOKENS
+  try {
+    const investigacao = await pedirSistema(
+      pedido.llm,
+      systemChat('investigacao', pressao),
+      mensagemUsuario(pergunta, apelidado.json, undefined),
+      tetoTokens,
+    )
+    etapas.push('investigacao')
+    const lido = lerFatos(investigacao, apelidado.idPorNumero, conhecidos)
+    base.personagens = lido.personagens
+    base.intermediarios = lido.intermediarios
+    base.fatos = lido.fatos
+    base.lacunas = lido.lacunas
+    try {
+      base.hipoteses = lerHipoteses(investigacao, apelidado.idPorNumero, conhecidos)
+    } catch {
+      base.hipoteses = []
+    }
+
+    const vozBruta = await pedirSistema(
+      pedido.llm,
+      systemChat('voz', pressao),
+      paraLlm({ fatos: lido.fatos, hipoteses: base.hipoteses, lacunas: lido.lacunas }),
+      tetoTokens,
+    )
+    etapas.push('voz')
+    base.fala_limpa = lerVoz(vozBruta)
+    base.roteiro.fala_limpa = base.fala_limpa
+    base.roteiro.palavras = palavras(base.fala_limpa)
+    base.roteiro.tese = base.hipoteses[0]?.enunciado || ''
+  } catch (error) {
+    base.etapas = etapas
+    base.motivo = error instanceof Error ? error.message : 'etapa_invalida'
+    base.ok = false
+    return base
+  }
+
+  let verificacao = verificarNarrativa({
+    texto: base.fala_limpa,
+    contexto,
+    apelidos: apelidado.idPorNumero,
+  })
+  const teto = pedido.maxCorrecoes ?? 1
+  const cabe = pedido.cabeCorrecao ? pedido.cabeCorrecao() : true
+  let correcoes = 0
+  if (!verificacao.aprovado && teto > 0 && base.fala_limpa && cabe) {
+    const passagens = verificacao.erros.map((frase) => ({
+      frase: frase.frase,
+      motivos: frase.motivos,
+    }))
+    try {
+      const correcao = await pedirSistema(
+        pedido.llm,
+        systemDaEtapa('correcao', pressao),
+        [
+          mensagemUsuario(pergunta, apelidado.json, apelidarParaLlm({ fala_limpa: base.fala_limpa }, pares)),
+          `PASSAGENS:\n${JSON.stringify(passagens)}`,
+          `FALA_ATUAL:\n${base.fala_limpa}`,
+        ].join('\n\n'),
+        tetoTokens,
+      )
+      correcoes = 1
+      etapas.push('correcao')
+      base.fala_limpa = aplicarSubstituicoes(base.fala_limpa, correcao)
+      base.roteiro.fala_limpa = base.fala_limpa
+      base.roteiro.palavras = palavras(base.fala_limpa)
+      verificacao = verificarNarrativa({
+        texto: base.fala_limpa,
+        contexto,
+        apelidos: apelidado.idPorNumero,
+      })
+    } catch (error) {
+      base.motivo = error instanceof Error ? error.message : 'correcao_invalida'
+    }
+  }
+  base.verificacao = verificacao
+  base.correcoes = correcoes
+  base.etapas = etapas
+  base.ok = verificacao.aprovado
+  if (!verificacao.aprovado && !base.motivo) base.motivo = 'verificador_reprovou'
   if (limitado.length && base.recorte_chars > limitado.length) base.recorte_chars = limitado.length
   return base
 }
