@@ -14,6 +14,9 @@ import {
 } from './chat_core.ts'
 import { createMemoryDb, type MemoryChatDb } from './memory_db.ts'
 
+// Avançado narrativo é o padrão. Esta suíte cobre o caminho antigo.
+Deno.env.set('CHAT_AVANCADO_NARRATIVO', '0')
+
 const USER = '11111111-1111-4111-8111-111111111111'
 const CLOCK = () => new Date('2026-11-18T12:00:00-03:00')
 const FALE_SOROS = 'Fale sobre a relação de soros com o Brasil'
