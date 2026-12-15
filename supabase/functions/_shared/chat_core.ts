@@ -31,8 +31,10 @@ export const CHAT_ENTITY_MAX = 6
 export const CHAT_MODEL_TIMEOUT_MS = 60_000
 /** Segunda tentativa de qualidade só se o stream ainda não passou deste prazo. */
 export const CHAT_RETRY_DEADLINE_MS = 25_000
-/** Segura a única chamada paga além do aborto de 60s. Um prazo menor liberaria outra chamada com a primeira ainda no provedor. */
+/** Segura a chamada deste usuário além do aborto de 60s. Um prazo menor liberaria outra chamada dele com a primeira ainda no provedor. */
 export const CHAT_LEASE_HOLD_MS = CHAT_MODEL_TIMEOUT_MS + 120_000
+/** Vagas simultâneas no chat pago. Cada usuário ocupa no máximo uma. O teto diário de US$ 3 não muda. */
+export const CHAT_LEASE_SLOTS = 4
 /** Modos de orçamento. `roteiro` só entra no pedido com CHAT_ROTEIRO_HABILITADO (padrão desligado) e não é SKU de crédito. */
 export type ChatContextMode = keyof typeof CHAT_CREDITS | 'roteiro'
 
@@ -811,8 +813,12 @@ export interface ChatDb {
   /** Troca a reserva pelo custo real, mesmo acima da estimativa. O dia é o da reserva. */
   commitBudget(pedidoId: string, actual: number): Promise<void>
   releaseBudget(pedidoId: string): Promise<void>
-  /** Uma chamada paga por vez. `now` decide a recuperação; o prazo tem de cobrir o aborto do modelo. */
-  acquirePaidLease(pedidoId: string, holdMs: number, now: Date): Promise<boolean>
+  /**
+   * Uma chamada paga por usuário, com no máximo CHAT_LEASE_SLOTS ao mesmo tempo.
+   * `userId` ausente usa um sentinela: os testes antigos continuam em série.
+   * `now` decide a recuperação; o prazo tem de cobrir o aborto do modelo.
+   */
+  acquirePaidLease(pedidoId: string, holdMs: number, now: Date, userId?: string): Promise<boolean>
   releasePaidLease(pedidoId: string): Promise<void>
   reserveCredits(userId: string, modelo: Modelo, pedidoId: string, now: Date): Promise<Reservation | ReserveDenied>
   commitCredits(reservation: Reservation): Promise<CreditBalances>
@@ -7323,7 +7329,7 @@ export async function prepareChat(input: {
     }
     let acquired = false
     try {
-      acquired = await input.db.acquirePaidLease(pedidoId, CHAT_LEASE_HOLD_MS, now)
+      acquired = await input.db.acquirePaidLease(pedidoId, CHAT_LEASE_HOLD_MS, now, input.userId)
     } catch {
       await releasePair(input.db, reserved, pedidoId)
       return fail('rede', 'Serviço indisponível.')

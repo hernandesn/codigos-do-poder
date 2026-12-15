@@ -4,6 +4,7 @@
 import {
   CHAT_CREDITS,
   CHAT_FREE_DAILY_BASICO,
+  CHAT_LEASE_SLOTS,
   CHAT_RATE_LIMIT_PER_MINUTE,
   CHAT_RATE_LIMIT_PER_DAY,
   exceedsBudget,
@@ -114,7 +115,8 @@ export class MemoryChatDb implements ChatDb {
   private readonly budgetHolds = new Map<string, BudgetHold>()
   private readonly creditHolds = new Map<string, CreditHold>()
   private readonly orphanBudget = new Set<string>()
-  private paidLease: { pedidoId: string; expiresAt: number } | null = null
+  /** userId → lease. Sem userId o chamador cai no sentinela, e o segundo pedido bloqueia como antes. */
+  private paidLeases = new Map<string, { pedidoId: string; expiresAt: number }>()
   private queue: Promise<void> = Promise.resolve()
 
   constructor(private readonly clock: () => Date) {}
@@ -250,19 +252,27 @@ export class MemoryChatDb implements ChatDb {
     })
   }
 
-  async acquirePaidLease(pedidoId: string, holdMs: number, now: Date): Promise<boolean> {
+  async acquirePaidLease(pedidoId: string, holdMs: number, now: Date, userId?: string): Promise<boolean> {
     return this.enqueue(() => {
       const at = now.getTime()
       if (!(holdMs > 0)) return false
-      if (this.paidLease && this.paidLease.expiresAt > at) return false
-      this.paidLease = { pedidoId, expiresAt: at + holdMs }
+      const user = userId && userId.trim() ? userId : '__global__'
+      for (const [id, lease] of this.paidLeases) {
+        if (lease.expiresAt <= at) this.paidLeases.delete(id)
+      }
+      const atual = this.paidLeases.get(user)
+      if (atual && atual.expiresAt > at) return false
+      if (this.paidLeases.size >= CHAT_LEASE_SLOTS) return false
+      this.paidLeases.set(user, { pedidoId, expiresAt: at + holdMs })
       return true
     })
   }
 
   async releasePaidLease(pedidoId: string): Promise<void> {
     await this.enqueue(() => {
-      if (this.paidLease?.pedidoId === pedidoId) this.paidLease = null
+      for (const [id, lease] of this.paidLeases) {
+        if (lease.pedidoId === pedidoId) this.paidLeases.delete(id)
+      }
     })
   }
 

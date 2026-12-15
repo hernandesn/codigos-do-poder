@@ -3,6 +3,7 @@ import {
   CHAT_COST_ESTIMATE_USD,
   chatSpendCeilingUsd,
   CHAT_LEASE_HOLD_MS,
+  CHAT_LEASE_SLOTS,
   CHAT_MODEL_TIMEOUT_MS,
   CHAT_ERROR_STATUS,
   assessInferenceKey,
@@ -1002,6 +1003,66 @@ testLegado('lease não vence no meio do aborto', async () => {
   assert(await store.acquirePaidLease('pedido-3', CHAT_LEASE_HOLD_MS, start), 'release devolve')
 })
 
+testLegado('lease por usuário: dois seguem, o mesmo bloqueia, a quinta vaga e o vencido', async () => {
+  eq(CHAT_LEASE_SLOTS, 4, 'quatro vagas')
+  const start = CLOCK()
+  const ids = [
+    USER,
+    OTHER,
+    '33333333-3333-4333-8333-333333333333',
+    '44444444-4444-4444-8444-444444444444',
+    '55555555-5555-4555-8555-555555555555',
+  ]
+  const store = db()
+  assert(await store.acquirePaidLease('a', CHAT_LEASE_HOLD_MS, start, ids[0]), 'usuário 1')
+  assert(await store.acquirePaidLease('b', CHAT_LEASE_HOLD_MS, start, ids[1]), 'usuário 2 ao mesmo tempo')
+  assert(!(await store.acquirePaidLease('a2', CHAT_LEASE_HOLD_MS, start, ids[0])), 'o mesmo usuário fica ocupado')
+  assert(await store.acquirePaidLease('c', CHAT_LEASE_HOLD_MS, start, ids[2]), 'usuário 3')
+  assert(await store.acquirePaidLease('d', CHAT_LEASE_HOLD_MS, start, ids[3]), 'usuário 4')
+  assert(!(await store.acquirePaidLease('e', CHAT_LEASE_HOLD_MS, start, ids[4])), 'a quinta vaga não entra')
+  await store.releasePaidLease('b')
+  assert(await store.acquirePaidLease('e', CHAT_LEASE_HOLD_MS, start, ids[4]), 'vaga liberada')
+  const vencido = db()
+  assert(await vencido.acquirePaidLease('velho', CHAT_LEASE_HOLD_MS, start, USER), 'segura')
+  const noPrazo = new Date(start.getTime() + CHAT_LEASE_HOLD_MS)
+  assert(await vencido.acquirePaidLease('novo', CHAT_LEASE_HOLD_MS, noPrazo, USER), 'lease vencido é reutilizado')
+  assert(await vencido.acquirePaidLease('outro', CHAT_LEASE_HOLD_MS, noPrazo, OTHER), 'o outro usuário não herda o bloqueio')
+})
+
+testLegado('dois usuários passam juntos e a quinta vaga recebe ocupado', async () => {
+  const store = db()
+  const key = acceptedKey()
+  let release: (() => void) | undefined
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  const model = scripted(async function* () {
+    yield { delta: answerJson().slice(0, 20) }
+    await gate
+    yield { delta: answerJson().slice(20) }
+    yield { usage: { cost: 0.0002 } }
+  })
+  const primeiro = chat({ database: store, openrouter: model.client, inferenceKey: key, userId: USER })
+  const segundo = chat({ database: store, openrouter: model.client, inferenceKey: key, userId: OTHER })
+  const limite = Date.now() + 2000
+  while (model.calls.length < 2) {
+    if (Date.now() > limite) throw new Error('os dois usuários não chegaram ao modelo')
+    await new Promise((resolve) => setTimeout(resolve, 15))
+  }
+  const u3 = '33333333-3333-4333-8333-333333333333'
+  const u4 = '44444444-4444-4444-8444-444444444444'
+  const u5 = '55555555-5555-4555-8555-555555555555'
+  assert(await store.acquirePaidLease('extra-3', CHAT_LEASE_HOLD_MS, CLOCK(), u3), 'terceira vaga')
+  assert(await store.acquirePaidLease('extra-4', CHAT_LEASE_HOLD_MS, CLOCK(), u4), 'quarta vaga')
+  const quinto = await chat({ database: store, openrouter: model.client, inferenceKey: key, userId: u5 })
+  eq((quinto.events[0].data as { code: string }).code, 'ocupado', 'quinta vaga')
+  eq((quinto.events[0].data as { message: string }).message, chatErrorMessage('ocupado'), 'mensagem oficial')
+  eq(model.calls.length, 2, 'o quinto não chama o modelo')
+  const deNovo = await chat({ database: store, openrouter: model.client, inferenceKey: key, userId: USER })
+  eq((deNovo.events[0].data as { code: string }).code, 'ocupado', 'o mesmo usuário com pedido em curso')
+  release?.()
+  const ambos = await Promise.all([primeiro, segundo])
+  eq(ambos.filter((item) => item.httpStatus === 200).length, 2, 'os dois entregam')
+})
+
 testLegado('402 e 403 de limite não vazam a chave', async () => {
   const secret = 'sk-or-v1-fixture-secret'
   const mock = Deno.serve({ port: 0, hostname: '127.0.0.1' }, async (req) => {
@@ -1861,6 +1922,67 @@ testLegado('CRED1 pg releaseReserve retorna saldos atuais, lança em ok false e 
     eq(released.gratis_restantes, balances.gratis_restantes, 'repassa a cota retornada pelo banco')
     eq(released.pago, balances.pago, 'repassa o saldo pago retornado pelo banco')
   }
+})
+
+testLegado('pg lease cai no singleton quando a função por usuário não existe', async () => {
+  // O runner offline do Node não resolve npm:postgres. O Deno carrega o adaptador sem abrir conexão.
+  if (typeof Deno.version === 'undefined') return
+  const { adapt } = await import('./pg_chat_db.ts')
+  const textoDe = (strings: TemplateStringsArray) => strings.join(' ')
+  const tagDe = (aoVer: (texto: string) => unknown) => {
+    const tag = (strings: TemplateStringsArray, ..._values: unknown[]) => {
+      const saida = aoVer(textoDe(strings))
+      return Promise.resolve(saida)
+    }
+    return tag as never
+  }
+  const ausente = (nome: string, code?: string) => {
+    const err = new Error(`function chat_private.${nome} does not exist`)
+    if (code) (err as { code?: string }).code = code
+    return err
+  }
+  const chamadas: string[] = []
+  const db = adapt(tagDe((texto) => {
+    chamadas.push(texto)
+    if (texto.includes('chat_paid_acquire_usuario')) throw ausente('chat_paid_acquire_usuario', '42883')
+    if (texto.includes('chat_paid_release_usuario')) throw ausente('chat_paid_release_usuario', '42883')
+    if (texto.includes('chat_paid_acquire')) return [{ ok: true }]
+    return []
+  }))
+  assert(await db.acquirePaidLease('pedido', 1500, CLOCK(), USER), 'cai no singleton')
+  assert(chamadas.some((texto) => texto.includes('chat_paid_acquire_usuario')), 'tenta a função nova')
+  assert(chamadas.some((texto) => texto.includes('chat_paid_acquire') && !texto.includes('usuario')), 'usa a antiga')
+  await db.releasePaidLease('pedido')
+  assert(chamadas.some((texto) => texto.includes('chat_paid_release') && !texto.includes('usuario')), 'solta a antiga')
+
+  const porMensagem = adapt(tagDe((texto) => {
+    if (texto.includes('chat_paid_acquire_usuario')) throw new Error('função chat_paid_acquire_usuario não existe')
+    if (texto.includes('chat_paid_acquire')) return [{ ok: true }]
+    return []
+  }))
+  assert(await porMensagem.acquirePaidLease('pedido-2', 1500, CLOCK(), USER), 'mensagem sem código 42883 também cai')
+
+  let estourou = ''
+  try {
+    await adapt(tagDe((texto) => {
+      if (texto.includes('chat_paid_acquire_usuario')) {
+        const err = new Error('unique violation')
+        ;(err as { code?: string }).code = '23505'
+        throw err
+      }
+      return [{ ok: true }]
+    })).acquirePaidLease('pedido-3', 1500, CLOCK(), USER)
+  } catch (err) {
+    estourou = err instanceof Error ? err.message : String(err)
+  }
+  eq(estourou, 'unique violation', 'outro erro do banco não vira fallback')
+
+  const novo = adapt(tagDe((texto) => {
+    if (texto.includes('chat_paid_acquire_usuario')) return [{ ok: true }]
+    if (texto.includes('chat_paid_acquire')) return [{ ok: false }]
+    return []
+  }))
+  assert(await novo.acquirePaidLease('pedido-4', 1500, CLOCK(), USER), 'com a 019 não chama o singleton')
 })
 
 // LAT-FORA: raiz única casada só por palavra genérica vira fora_da_base antes do modelo.
