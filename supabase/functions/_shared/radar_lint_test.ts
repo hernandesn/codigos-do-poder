@@ -487,3 +487,41 @@ Deno.test('ausência nominal curta dispensa [n]; segunda oração exige', () => 
   assert(!semAncora('Quem ganha: sem registro no insumo. Quem perde: lacuna.'))
   assert(!semAncora('Quem ganha: A base não traz registro sobre o contrato. Quem perde: lacuna.'))
 })
+
+Deno.test('cauda com predicado exige [n]; sintagma nominal segue lacuna', () => {
+  const semFonte = (frase: string) =>
+    violacoesAnalise(`Folha informou o fato [1].\n\n${frase}`).some((v) => v.codigo === 'analise_sem_fonte')
+  const cinco = (meio: string) =>
+    `Por que agora: o registro entrou na coleta [1]. ${meio} Alianças: lacuna. Próximo movimento: lacuna.`
+  const semAncora = (meio: string) =>
+    violacoesCincoPerguntas(cinco(meio), 1).some((v) => v.codigo === 'cinco_sem_ancora')
+  const ruins = [
+    'Quem ganha: A base não traz registro sobre o contrato nem o banco é favorecido.',
+    'Quem ganha: A base não traz registro sobre o contrato e o banco é favorecido.',
+    'Quem ganha: A base não traz registro sobre o contrato nem o banco seria o ganhador.',
+    'Quem ganha: A base não traz registro sobre o contrato e os fundos eram os perdedores.',
+  ]
+  for (const frase of ruins) {
+    const corpo = frase.replace(/^Quem ganha:\s*/u, '')
+    assert(!sentencaCincoIsenta(frase), frase)
+    assert(!ausenciaEspecifica(corpo), frase)
+    assert(semAncora(`${frase} Quem perde: lacuna.`), frase)
+    assert(semFonte(corpo), frase)
+  }
+  assert(!ausenciaEspecifica('A base não traz registro sobre o contrato e culpado.'))
+  assert(!ausenciaEspecifica('A base não traz registro sobre o contrato nem o banco seria o dono.'))
+  assert(!ausenciaEspecifica('A base não traz registro sobre o contrato vira alvo.'))
+  assert(!ausenciaEspecifica('A base não traz registro sobre o contrato herda o fundo.'))
+  assert(!ausenciaEspecifica('A base não traz registro sobre o contrato nem o banco era parte.'))
+  assert(sentencaCincoIsenta('Quem ganha: lacuna.'))
+  assert(sentencaCincoIsenta('Quem ganha: sem registro no insumo.'))
+  assert(sentencaCincoIsenta('Quem ganha: A base não traz registro sobre o contrato.'))
+  assert(ausenciaEspecifica('A base não tem cobertura documentada sobre as alianças.'))
+  assert(ausenciaEspecifica('A base não tem cobertura do Banco Master, de Daniel Vorcaro nem dos ministros citados.'))
+  assert(!semFonte('A base não tem cobertura documentada sobre as alianças.'))
+  assert(!semFonte('A base não traz registro sobre o contrato.'))
+  assert(!semAncora('Quem ganha: lacuna. Quem perde: lacuna.'))
+  assert(!semAncora('Quem ganha: sem registro no insumo. Quem perde: lacuna.'))
+  assert(!semAncora('Quem ganha: A base não traz registro sobre o contrato. Quem perde: lacuna.'))
+  assert(!semAncora('Quem ganha: A base não tem cobertura do Banco Master, de Daniel Vorcaro nem dos ministros citados. Quem perde: lacuna.'))
+})
