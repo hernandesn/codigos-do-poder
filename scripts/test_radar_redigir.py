@@ -31,6 +31,9 @@ from radar_redigir import (
     impacto_vago,
     problemas_atribuicao,
     problemas_cinco,
+    _cinco_isenta,
+    _corpo_lacuna,
+    _corpo_leitura,
     prompt_dia,
     segunda_frase_meta,
     prompt_redacao,
@@ -1296,6 +1299,71 @@ class EnchimentoEDescarteTest(unittest.TestCase):
             'não ligue o contrato aos relatórios nem sugira troca',
         )
 
+    def test_cinco_bloqueia_leitura_solta_lacuna_composta_e_rotulo_repetido(self):
+        def cinco(ganha: str) -> str:
+            return (
+                'Por que agora: o registro entrou na coleta [1]. '
+                + ganha + ' '
+                + 'Quem perde: lacuna. Alianças: lacuna. Próximo movimento: lacuna.'
+            )
+
+        solta = 'Quem ganha: o banco fica com o recurso e a leitura confirma o favorecido.'
+        self.assertFalse(_cinco_isenta(solta))
+        self.assertFalse(_corpo_leitura('o banco fica com o recurso e a leitura confirma o favorecido.'))
+        self.assertIn('cinco_sem_ancora', problemas_cinco(cinco(solta), 1))
+        self.assertFalse(_cinco_isenta('Quem ganha: Leitura: o banco fica com o recurso.'))
+        self.assertFalse(_cinco_isenta('Quem ganha: Hipótese (não comprovada): o banco fica com o recurso.'))
+        self.assertIn('cinco_sem_ancora', problemas_cinco(cinco('Quem ganha: Leitura: o banco fica com o recurso.'), 1))
+        self.assertTrue(_cinco_isenta('Quem ganha: Hipótese (não comprovada): o banco ganha [1].'))
+        self.assertTrue(_cinco_isenta('Quem ganha: A hipótese a testar é que o banco ganha [1].'))
+        self.assertTrue(_corpo_leitura('leitura: o banco ganha [1].'))
+        com_fonte = 'Quem ganha: o banco fica com o recurso e a leitura confirma o favorecido [1].'
+        self.assertFalse(_cinco_isenta(com_fonte))
+        self.assertNotIn('cinco_sem_ancora', problemas_cinco(cinco(com_fonte), 1))
+        engole = 'Quem ganha: A base não traz registro sobre o contrato e o banco fica com o ganho'
+        self.assertFalse(_cinco_isenta(engole))
+        self.assertFalse(_corpo_lacuna('a base nao traz registro sobre o contrato e o banco fica com o ganho'))
+        self.assertIn('cinco_sem_ancora', problemas_cinco(cinco(engole), 1))
+        self.assertFalse(_corpo_lacuna('a base nao traz registro sobre o contrato, o banco fica com o ganho'))
+        self.assertFalse(_corpo_lacuna('a base nao tem contexto documentado sobre o contrato e o banco fica com o ganho'))
+        self.assertFalse(_corpo_lacuna('a base nao tem cobertura do contrato e o banco fica com o ganho'))
+        self.assertTrue(_corpo_lacuna('a base nao traz registro sobre o contrato.'))
+        self.assertTrue(_corpo_lacuna('a base nao tem contexto documentado sobre o contrato.'))
+        self.assertTrue(_corpo_lacuna(
+            'a base nao tem cobertura do banco master, de daniel vorcaro nem dos ministros citados.'
+        ))
+        self.assertTrue(_cinco_isenta('Quem ganha: A base não traz registro sobre o contrato.'))
+        self.assertTrue(_cinco_isenta('Quem ganha: sem registro no insumo.'))
+        self.assertFalse(_cinco_isenta('Quem ganha: lacuna e o banco fica com o recurso'))
+        pura = problemas_cinco(cinco('Quem ganha: A base não traz registro sobre o contrato.'), 1)
+        self.assertEqual(pura, [])
+        self.assertIn('cinco_sem_ancora', problemas_cinco(cinco('Quem ganha: o banco lucra [3].'), 2))
+        primeiro = (
+            'A Folha descreveu o fato [1]. Por que agora: o registro entrou na coleta [1]. '
+            'Quem ganha: lacuna. Quem ganha: o banco fica com o recurso. '
+            'Quem perde: lacuna. Alianças: lacuna. Próximo movimento: lacuna.'
+        )
+        segundo = 'O banco mudou a posição em 2020 [1]. O deslocamento altera o controle em 2020 [1].'
+        dup = problemas_cinco(primeiro + '\n\n' + segundo, 1)
+        self.assertIn('cinco_sem_ancora', dup)
+        self.assertIn('cinco_repetido', dup)
+        outra = problemas_cinco(cinco('Quem ganha: lacuna. Quem ganha: o banco fica com o recurso [1].'), 1)
+        self.assertIn('cinco_repetido', outra)
+        self.assertNotIn('cinco_sem_ancora', outra)
+        igual = problemas_cinco(cinco('Quem ganha: lacuna. Quem ganha: lacuna.'), 1)
+        self.assertNotIn('cinco_repetido', igual)
+        self.assertNotIn('cinco_sem_ancora', igual)
+        fora = (
+            'Quem ganha: lacuna. Por que agora: o registro entrou na coleta [1]. '
+            'Quem perde: lacuna. Alianças: lacuna. Próximo movimento: lacuna.'
+        )
+        ordem = problemas_cinco(fora, 1)
+        self.assertIn('cinco_ordem', ordem)
+        self.assertNotIn('cinco_sem_ancora', ordem)
+        self.assertIn('segunda oração', dica_motivos(['R4:cinco_sem_ancora']))
+        self.assertIn('rótulo repetido', dica_motivos(['R4:cinco_repetido']))
+        self.assertIn('nesta ordem', dica_motivos(['R4:cinco_ordem']))
+
     def test_item_derrubado_entra_em_descartes(self):
         bruto = item('nbr')
         bruto['brasileiro'] = True
@@ -1329,6 +1397,8 @@ class FormaRealTest(unittest.TestCase):
         self.assertIn('Alianças:', texto)
         self.assertIn('Próximo movimento:', texto)
         self.assertIn('450 palavras', texto)
+        self.assertIn('40 a 220 palavras', texto)
+        self.assertIn('Palavra solta no meio da frase não dispensa [i].', texto)
         self.assertIn('lacuna', texto)
         junto = montar_redacao_modelo({'resumo': 'Um fato [1].', 'analise': 'Outro fato [1].'}, True)
         self.assertEqual(junto, 'Um fato [1].\n\nOutro fato [1].')
