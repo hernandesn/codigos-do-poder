@@ -136,7 +136,7 @@ test('fontes citadas só por conexão interna não aparecem no público', () => 
   const base = JSON.parse(fs.readFileSync(basePath, 'utf8'));
   const so = fontesSoInternas(base);
   assert.ok(so.length > 0);
-  const arquivos = ['dados-nucleo.json', 'dados-extensao.json', 'mapa/index.html'].map(rel => ler(rel));
+  const arquivos = ['dados-nucleo.json', 'dados-extensao.json', 'mapa/index.html', 'mapa/mapa.css'].map(rel => ler(rel));
   for (const fonte of so) {
     const id = String(fonte.id);
     const marca = new RegExp('(^|[^A-Za-z0-9_-])' + id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '([^A-Za-z0-9_-]|$)');
@@ -160,6 +160,7 @@ test('ids e afirmações internas da base não aparecem no público', () => {
     'mapa-completo/posicoes.json',
     'mapa-mundi/dados-mundo.json',
     'mapa/index.html',
+    'mapa/mapa.css',
   ].map(rel => ler(rel));
   for (const edge of internas) {
     const id = String(edge.id);
