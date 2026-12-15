@@ -354,6 +354,8 @@ function prazoRoteiro(parent: AbortSignal, ms: number): { signal: AbortSignal; c
 
 /** Investigação+hipóteses, voz e uma correção. O roteiro continua com as cinco de ETAPAS_LLM. */
 export const AVANCADO_NARRATIVO_CHAMADAS = 3
+/** Repetição curta de uma etapa cujo JSON veio cortado. Não é uma etapa nova. */
+export const AVANCADO_NARRATIVO_RETRY_MAX_TOKENS = 800
 /**
  * Alvo por pergunta do avançado narrativo. A reserva do contexto cheio (60 mil)
  * tem de ficar neste valor e abaixo de CHAT_DAILY_BUDGET_USD (US$ 3).
@@ -8012,8 +8014,9 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
 }
 
 /**
- * Chat avançado com o motor narrativo. Não é o roteiro: no máximo três chamadas
- * (investigação com hipóteses, voz, e uma correção do trecho se a fatia da reserva couber).
+ * Chat avançado com o motor narrativo. Não é o roteiro: investigação com hipóteses,
+ * voz, e uma correção do trecho se a fatia da reserva couber. JSON cortado tenta
+ * fechar o objeto e, se continuar inválido, uma repetição curta, sem passar da reserva.
  * SSE igual ao avançado que o cliente já lê: meta, um delta, final. O delta é a fala
  * já verificada, não o JSON do modelo, porque a frase só existe depois do verificador.
  * O final não leva a chave `roteiro`. Pressão ilegal e pedido operacional
@@ -8094,44 +8097,64 @@ async function streamAvancadoNarrativo(input: EntradaStream): Promise<number> {
       async complete(messages: Array<{ role: 'system' | 'user'; content: string }>, opts?: { maxTokens?: number; temperature?: number }) {
         input.signal.throwIfAborted()
         ultimaEtapa = etapaDoPrompt(messages[0]?.content ?? '')
-        const body: Record<string, unknown> = {
-          model: MODEL_SLUGS.avancado,
-          messages,
-          temperature: opts?.temperature ?? CHAT_TEMPERATURE,
-          max_tokens: opts?.maxTokens ?? AVANCADO_NARRATIVO_MAX_TOKENS,
-          stream: true,
-          stream_options: { include_usage: true },
-          reasoning: CHAT_REASONING.avancado,
-        }
-        if (provedor) body.provider = provedor
-        chamadasIniciadas += 1
-        let texto = ''
-        let local: OpenRouterUsage | undefined
-        let conheceuCusto = false
-        try {
-          for await (const chunk of input.openrouter.stream({ body, signal: input.signal })) {
-            if (chunk.usage) {
-              local = { ...local, ...chunk.usage }
-              const parte = chunk.usage.cost
-              if (typeof parte === 'number' && Number.isFinite(parte) && parte >= 0) conheceuCusto = true
+        const maxTokens = opts?.maxTokens ?? AVANCADO_NARRATIVO_MAX_TOKENS
+        const pedir = async (teto: number) => {
+          const body: Record<string, unknown> = {
+            model: MODEL_SLUGS.avancado,
+            messages,
+            temperature: opts?.temperature ?? CHAT_TEMPERATURE,
+            max_tokens: teto,
+            stream: true,
+            stream_options: { include_usage: true },
+            reasoning: CHAT_REASONING.avancado,
+          }
+          if (provedor) body.provider = provedor
+          chamadasIniciadas += 1
+          let texto = ''
+          let local: OpenRouterUsage | undefined
+          let conheceuCusto = false
+          try {
+            for await (const chunk of input.openrouter.stream({ body, signal: input.signal })) {
+              if (chunk.usage) {
+                local = { ...local, ...chunk.usage }
+                const parte = chunk.usage.cost
+                if (typeof parte === 'number' && Number.isFinite(parte) && parte >= 0) conheceuCusto = true
+              }
+              if (chunk.delta) texto += chunk.delta
             }
-            if (chunk.delta) texto += chunk.delta
+            ultimoMotivo = null
+          } catch (err) {
+            ultimoMotivo = input.signal.aborted ? 'abortado' : motivoDeErro(err)
+            throw err
+          } finally {
+            if (conheceuCusto && typeof local?.cost === 'number') custoSoma += local.cost
+            else chamadasSemCusto += 1
+            usage = {
+              prompt_tokens: (usage?.prompt_tokens ?? 0) + (local?.prompt_tokens ?? 0),
+              completion_tokens: (usage?.completion_tokens ?? 0) + (local?.completion_tokens ?? 0),
+              total_tokens: (usage?.total_tokens ?? 0) + (local?.total_tokens ?? 0),
+              cost: valorCusto(),
+            }
           }
-          ultimoMotivo = null
-        } catch (err) {
-          ultimoMotivo = input.signal.aborted ? 'abortado' : motivoDeErro(err)
-          throw err
-        } finally {
-          if (conheceuCusto && typeof local?.cost === 'number') custoSoma += local.cost
-          else chamadasSemCusto += 1
-          usage = {
-            prompt_tokens: (usage?.prompt_tokens ?? 0) + (local?.prompt_tokens ?? 0),
-            completion_tokens: (usage?.completion_tokens ?? 0) + (local?.completion_tokens ?? 0),
-            total_tokens: (usage?.total_tokens ?? 0) + (local?.total_tokens ?? 0),
-            cost: valorCusto(),
-          }
+          return texto
         }
-        return texto
+        const primeiro = await pedir(maxTokens)
+        const reparado = repararTextoJson(primeiro)
+        if (reparado !== null) return reparado
+        const cabeRepetir = !input.signal.aborted && (
+          custoDesconhecido()
+            ? chamadasIniciadas < AVANCADO_NARRATIVO_CHAMADAS + 1
+            : custoSoma + prepared.estimate / AVANCADO_NARRATIVO_CHAMADAS <= prepared.estimate + 1e-9
+        )
+        if (!cabeRepetir) {
+          ultimoMotivo = 'parse_json'
+          return primeiro
+        }
+        const segundo = await pedir(Math.min(maxTokens, AVANCADO_NARRATIVO_RETRY_MAX_TOKENS))
+        const deNovo = repararTextoJson(segundo)
+        if (deNovo !== null) return deNovo
+        ultimoMotivo = 'parse_json'
+        return segundo
       },
     }
     const resultado = await gerarRespostaChat({
@@ -8140,7 +8163,7 @@ async function streamAvancadoNarrativo(input: EntradaStream): Promise<number> {
       llm,
       pressaoCrime: !!prepared.pressure,
       cabeCorrecao: () => {
-        if (chamadasIniciadas >= AVANCADO_NARRATIVO_CHAMADAS) return false
+        if (chamadasIniciadas >= AVANCADO_NARRATIVO_CHAMADAS + 1) return false
         if (custoDesconhecido()) return true
         return custoSoma + prepared.estimate / AVANCADO_NARRATIVO_CHAMADAS <= prepared.estimate
       },
@@ -9250,6 +9273,89 @@ function jsonCompleto(text: string): boolean {
 
 function jsonPodeReparar(text: string): boolean {
   try { parseModelJson(repararJsonTruncado(text)); return true } catch { return false }
+}
+
+/**
+ * Fecha chaves e colchetes de um JSON cortado no meio.
+ * Descarta a string que ficou pela metade e a vírgula final. Não inventa valor.
+ */
+export function fecharJsonTruncado(text: string): string {
+  const inicio = text.indexOf('{')
+  if (inicio < 0) throw new Error('sem objeto')
+  let inStr = false
+  let esc = false
+  let abreString = -1
+  let i = inicio
+  const pilha: Array<'}' | ']'> = []
+  for (; i < text.length; i++) {
+    const c = text[i]
+    if (inStr) {
+      if (esc) esc = false
+      else if (c === '\\') esc = true
+      else if (c === '"') { inStr = false; abreString = -1 }
+      continue
+    }
+    if (c === '"') { inStr = true; abreString = i; continue }
+    if (c === '{') pilha.push('}')
+    else if (c === '[') pilha.push(']')
+    else if (c === '}' || c === ']') {
+      if (pilha[pilha.length - 1] !== c) break
+      pilha.pop()
+    }
+  }
+  let corpo = text.slice(inicio, inStr && abreString >= inicio ? abreString : i)
+  corpo = corpo.replace(/,\s*$/, '')
+  const fecha: Array<'}' | ']'> = []
+  inStr = false
+  esc = false
+  for (let k = 0; k < corpo.length; k++) {
+    const c = corpo[k]
+    if (inStr) {
+      if (esc) esc = false
+      else if (c === '\\') esc = true
+      else if (c === '"') inStr = false
+      continue
+    }
+    if (c === '"') inStr = true
+    else if (c === '{') fecha.push('}')
+    else if (c === '[') fecha.push(']')
+    else if ((c === '}' || c === ']') && fecha[fecha.length - 1] === c) fecha.pop()
+  }
+  while (fecha.length) corpo += fecha.pop()
+  return corpo
+}
+
+function jsonObjetoFechado(texto: string): boolean {
+  const limpo = texto.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')
+  const ini = limpo.indexOf('{')
+  const fim = limpo.lastIndexOf('}')
+  if (ini < 0 || fim <= ini) return false
+  try {
+    const valor = JSON.parse(limpo.slice(ini, fim + 1))
+    return !!valor && typeof valor === 'object' && !Array.isArray(valor)
+  } catch {
+    return false
+  }
+}
+
+/** Tenta o texto como está, o reparo legado de blocos e o fechamento genérico. */
+function repararTextoJson(bruto: string): string | null {
+  if (jsonObjetoFechado(bruto)) return bruto
+  if (bruto.includes('"blocos"')) {
+    try {
+      const legado = repararJsonTruncado(bruto)
+      if (jsonObjetoFechado(legado)) return legado
+    } catch {
+      // Sem bloco completo: tenta o fechamento genérico.
+    }
+  }
+  try {
+    const fechado = fecharJsonTruncado(bruto)
+    if (jsonObjetoFechado(fechado)) return fechado
+  } catch {
+    // Sem objeto.
+  }
+  return null
 }
 
 /** Fecha o JSON truncado no último bloco completo de "blocos". */

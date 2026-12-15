@@ -2,6 +2,7 @@
 import {
   AVANCADO_NARRATIVO_ALVO_USD,
   AVANCADO_NARRATIVO_CHAMADAS,
+  AVANCADO_NARRATIVO_RETRY_MAX_TOKENS,
   apelidarRecorte,
   assessInferenceKey,
   avancadoNarrativoLigado,
@@ -11,6 +12,7 @@ import {
   chatSpendCeilingUsd,
   estimarOrcamentoAvancadoNarrativo,
   estimarOrcamentoRoteiro,
+  fecharJsonTruncado,
   limparFalaRoteiro,
   MODEL_SLUGS,
   modelRequestBody,
@@ -670,7 +672,9 @@ Deno.test('json truncado no avançado loga parse_json e grava o custo sem débit
     })
     assert(corrida, 'corrida')
     if (!corrida) return
-    eq(corrida.chamadas, 1, 'uma chamada')
+    eq(corrida.chamadas, 2, 'a reserva cabe uma repetição curta')
+    eq(corrida.corpos[0]?.max_tokens, AVANCADO_NARRATIVO_MAX_TOKENS, 'primeira saída')
+    eq(corrida.corpos[1]?.max_tokens, AVANCADO_NARRATIVO_RETRY_MAX_TOKENS, 'repetição curta')
     assertFalhaAvancado(corrida, linhas, 'parse_json', 'investigacao', [PERGUNTA, 'parcial', 'fala_limpa'])
   })
 })
@@ -740,6 +744,159 @@ Deno.test('timeout no avançado loga timeout e grava o custo sem débito', async
     if (!corrida) return
     eq(corrida.chamadas, 1, 'avançado não cai no básico')
     assertFalhaAvancado(corrida, linhas, 'timeout', 'investigacao', [PERGUNTA])
+  })
+})
+
+function jsonParseia(texto: string): boolean {
+  try {
+    JSON.parse(texto)
+    return true
+  } catch {
+    return false
+  }
+}
+
+Deno.test('fecharJsonTruncado fecha lista cortada e não inventa string pela metade', () => {
+  const lista = fecharJsonTruncado('{"a":1,"b":[2,3]')
+  eq(JSON.parse(lista).b[1], 3, lista)
+  const virgula = fecharJsonTruncado('{"a":1,')
+  eq(JSON.parse(virgula).a, 1, virgula)
+  const cortada = fecharJsonTruncado('{"fala_limpa":"parcial')
+  assert(!jsonParseia(cortada), cortada)
+  assert(!cortada.includes('parcial'), cortada)
+})
+
+Deno.test('json truncado reparável no avançado fecha sem segunda chamada', async () => {
+  await semKillSwitch(async () => {
+    const corrida = await correr(PERGUNTA, (rel) => falaAprovada(rel), {
+      injetar: async function* (input) {
+        const messages = input.body.messages as Array<{ content: string }>
+        const etapa = messages[0].content.split('\n')[0]
+        const inteiro = respostaDaEtapa(messages[0].content, messages[1].content, (rel) => falaAprovada(rel))
+        if (etapa === 'ETAPA: investigacao' && input.body.max_tokens === AVANCADO_NARRATIVO_MAX_TOKENS) {
+          const cortado = inteiro.slice(0, -1)
+          assert(!jsonParseia(cortado), 'o corte tem de invalidar')
+          assert(jsonParseia(fecharJsonTruncado(cortado)), fecharJsonTruncado(cortado))
+          yield { delta: cortado, usage: USO_FALHA }
+          return
+        }
+        yield { delta: inteiro, usage: USO_FALHA }
+      },
+    })
+    eq(corrida.chamadas, 2, 'reparo não repete')
+    eq(corrida.corpos[0]?.max_tokens, AVANCADO_NARRATIVO_MAX_TOKENS, 'sem repetição curta')
+    eq(corrida.corpos[1]?.max_tokens, AVANCADO_NARRATIVO_MAX_TOKENS, 'voz no teto normal')
+    assert(deltaDe(corrida.eventos).includes('HIPÓTESE:'), 'entregou')
+    eq(corrida.commit, 1, 'debitou a entrega')
+    assert((corrida.orcamentos[0] ?? 1) <= 0.2, 'dentro da reserva')
+  })
+})
+
+Deno.test('json truncado irreparável no avançado repete uma vez e entrega', async () => {
+  await semKillSwitch(async () => {
+    const corrida = await correr(PERGUNTA, (rel) => falaAprovada(rel), {
+      estimate: 0.2,
+      injetar: async function* (input) {
+        const messages = input.body.messages as Array<{ content: string }>
+        const etapa = messages[0].content.split('\n')[0]
+        if (etapa === 'ETAPA: investigacao' && input.body.max_tokens === AVANCADO_NARRATIVO_MAX_TOKENS) {
+          yield { delta: '{"fala_limpa":', usage: USO_FALHA }
+          return
+        }
+        yield {
+          delta: respostaDaEtapa(messages[0].content, messages[1].content, (rel) => falaAprovada(rel)),
+          usage: USO_FALHA,
+        }
+      },
+    })
+    eq(corrida.chamadas, 3, 'uma repetição e a voz')
+    eq(corrida.corpos[1]?.max_tokens, AVANCADO_NARRATIVO_RETRY_MAX_TOKENS, 'repetição curta')
+    assert(deltaDe(corrida.eventos).includes('cargo consta'), 'entregou depois da repetição')
+    eq(corrida.commit, 1, 'debitou')
+    assert((corrida.orcamentos[0] ?? 1) <= 0.2, String(corrida.orcamentos[0]))
+    assert(Math.abs((corrida.orcamentos[0] ?? 0) - 0.003) < 1e-9, JSON.stringify(corrida.orcamentos))
+  })
+})
+
+Deno.test('repetição de json truncado não sai quando a reserva não cabe', async () => {
+  await semKillSwitch(async () => {
+    let corrida: Awaited<ReturnType<typeof correr>> | undefined
+    const linhas = await espiarErro(async () => {
+      corrida = await correr(PERGUNTA, (rel) => falaAprovada(rel), {
+        estimate: 0.0005,
+        injetar: async function* () {
+          yield { delta: '{"fala_limpa":', usage: { cost: 0.001, prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }
+        },
+      })
+    })
+    assert(corrida, 'corrida')
+    if (!corrida) return
+    eq(corrida.chamadas, 1, 'não repete acima da reserva')
+    eq(corrida.commit, 0, 'não debita')
+    eq(corrida.releaseCredito, 1, 'devolve crédito')
+    eq(corrida.releaseOrcamento, 0, 'grava o teto da reserva')
+    eq(corrida.orcamentos[0], 0.0005, JSON.stringify(corrida.orcamentos))
+    const erro = corrida.eventos.find((evento) => evento.event === 'error')
+    assert(erro?.event === 'error' && erro.data.code === 'modelo_indisponivel', JSON.stringify(erro))
+    const falha = falhasNarrativas(linhas)[0]
+    eq(falha?.motivo, 'parse_json', linhas.join('\n'))
+    eq(falha?.custo_conhecido, 0.0005, 'custo conhecido é a reserva, não o gasto acima')
+  })
+})
+
+const FRASE_RUIM = 'O banco fechou o acordo no elo [99999].'
+
+function falaComFraseRuim(rel: { id?: string; afirmacao?: string }): string {
+  const fato = (rel.afirmacao || 'O elo consta no recorte').replace(/\.\s*$/, '')
+  return `${fato} ${rel.id}. ${FRASE_RUIM} HIPÓTESE: o coinvestimento empurra a disputa pelo comando ${rel.id}. Curta, siga e encaminhe.`
+}
+
+const CORRECAO_SO_A_RUIM = JSON.stringify({
+  substituicoes: [{ original: FRASE_RUIM, corrigida: '' }],
+  fala_limpa: '',
+})
+
+async function entregarRecorteGrande(nome: string, ctx: ChatContextPayload, pergunta: string) {
+  const json = apelidarRecorte(ctx, 'avancado').json
+  const estimate = estimarOrcamentoAvancadoNarrativo(pergunta, json)
+  assert(estimate > 0 && estimate <= AVANCADO_NARRATIVO_ALVO_USD, `${nome} reserva ${estimate}`)
+  const idsFonte = new Set((ctx.fontes ?? []).map((fonte) => fonte.id).filter(Boolean))
+  const corrida = await correr(pergunta, (rel) => falaComFraseRuim(rel), {
+    context: ctx,
+    estimate,
+    correcao: CORRECAO_SO_A_RUIM,
+  })
+  eq(corrida.chamadas, 3, `${nome} três etapas`)
+  eq(corrida.sistemas[2]?.split('\n')[0], 'ETAPA: correcao', nome)
+  const texto = deltaDe(corrida.eventos)
+  assert(/\[\d+\]/.test(texto), texto)
+  assert(texto.includes('HIPÓTESE:'), texto)
+  assert(!texto.includes('[99999]'), texto)
+  assert(!texto.includes('fechou o acordo'), texto)
+  const final = finalDe(corrida.eventos)
+  assert(final.fontes.length > 0, `${nome} fontes`)
+  for (const id of final.fontes) assert(idsFonte.has(id), `${nome} fonte ${id}`)
+  eq(corrida.commit, 1, nome)
+  assert((corrida.orcamentos[0] ?? estimate + 1) <= estimate + 1e-9, `${nome} ${corrida.orcamentos[0]} > ${estimate}`)
+}
+
+Deno.test('fixture Rockefeller de 78 KB entrega fala com fontes numeradas', async () => {
+  await semKillSwitch(async () => {
+    const bruto = await Deno.readTextFile(new URL('../chat/fixtures/ctx_rockefeller_golpe64.json', import.meta.url))
+    const ctx = JSON.parse(bruto) as ChatContextPayload
+    const roteiro = apelidarRecorte(ctx, 'roteiro').json
+    assert(roteiro.length > 70_000, `fixture ${roteiro.length}`)
+    const avancado = apelidarRecorte(ctx, 'avancado').json
+    assert(avancado.length > 50_000, `recorte avançado ${avancado.length}`)
+    await entregarRecorteGrande('rockefeller', ctx, 'Qual o papel da família Rockefeller?')
+  })
+})
+
+Deno.test('contexto Soros entrega fala com fontes numeradas nas três etapas', async () => {
+  await semKillSwitch(async () => {
+    const bruto = await Deno.readTextFile(new URL('./fixtures_v3_soros_lula.json', import.meta.url))
+    const ctx = JSON.parse(bruto) as ChatContextPayload
+    await entregarRecorteGrande('soros', ctx, 'O que a base mostra sobre Soros e Lula?')
   })
 })
 
