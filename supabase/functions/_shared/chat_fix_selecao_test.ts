@@ -21,8 +21,13 @@ import {
 } from './chat_core.ts'
 import { createMemoryDb, type MemoryChatDb } from './memory_db.ts'
 
-// Avançado narrativo é o padrão. Esta suíte cobre o caminho antigo.
-Deno.env.set('CHAT_AVANCADO_NARRATIVO', '0')
+
+
+import { comLegado } from './chat_env_fixture.ts'
+
+function testLegado(name: string, fn: () => void | Promise<void>): void {
+  Deno.test(name, () => comLegado(fn))
+}
 
 const USER = '11111111-1111-4111-8111-111111111111'
 const CLOCK = () => new Date('2026-11-05T15:00:00-03:00')
@@ -151,7 +156,7 @@ function proibido(texto: string, palavras: string[]) {
   for (const palavra of palavras) assert(!texto.includes(palavra), `não deveria conter ${palavra}`)
 }
 
-Deno.test('1 seleção Soros/Lula ignora febre amarela e aponta Lula ausente', async () => {
+testLegado('1 seleção Soros/Lula ignora febre amarela e aponta Lula ausente', async () => {
   const calls: string[] = []
   const db = lookupDb(FIXTURE, calls)
   const got = await recuperarContexto(db, SOROS_LULA, ['sfa', 'minas1941'], false)
@@ -178,7 +183,7 @@ Deno.test('1 seleção Soros/Lula ignora febre amarela e aponta Lula ausente', a
   ]), 'meta sem origem nem apelidos')
 })
 
-Deno.test('2 bloco com apelido [n] vira fonte e entidade reais', async () => {
+testLegado('2 bloco com apelido [n] vira fonte e entidade reais', async () => {
   const { store } = memoryFrom(FIXTURE)
   const prepared = await preparar(store, SOROS_LULA, ['sfa', 'minas1941'])
   const numero = (id: string) => {
@@ -207,7 +212,7 @@ Deno.test('2 bloco com apelido [n] vira fonte e entidade reais', async () => {
   proibido(doc.entidades.join(',') + doc.fontes.join(','), ['[', '#'])
 })
 
-Deno.test('3 seleção sem nome próprio mantém a origem selecao', async () => {
+testLegado('3 seleção sem nome próprio mantém a origem selecao', async () => {
   const { store, calls } = memoryFrom(FIXTURE)
   const prepared = await preparar(store, 'o que é isso?', ['sfa', 'minas1941'])
   eq(prepared.origem, 'selecao', 'origem selecao')
@@ -216,7 +221,7 @@ Deno.test('3 seleção sem nome próprio mantém a origem selecao', async () => 
   assert(calls[0].startsWith('|'), 'consultou o texto antes')
 })
 
-Deno.test('4 perguntaDeLigacao ignora em relação a e mantém relação e ligação', () => {
+testLegado('4 perguntaDeLigacao ignora em relação a e mantém relação e ligação', () => {
   eq(perguntaDeLigacao('O que a Fundação Rockefeller fez no Brasil em 1916 em relação à ancilostomíase?'), false, 'em relação à')
   eq(perguntaDeLigacao('Qual foi a posição do IPES em relação ao golpe?'), false, 'em relação ao')
   eq(perguntaDeLigacao('Qual a relação entre X e Y?'), true, 'relação entre')
@@ -225,7 +230,7 @@ Deno.test('4 perguntaDeLigacao ignora em relação a e mantém relação e liga�
   eq(perguntaDeLigacao('Há vínculo entre as casas?'), true, 'vínculo')
 })
 
-Deno.test('5 fallbackSemLigacao não roda com seleção nem sem pergunta de ligação', async () => {
+testLegado('5 fallbackSemLigacao não roda com seleção nem sem pergunta de ligação', async () => {
   const temas = doisTemas()
   assert(fallbackSemLigacao(temas), 'o recorte sozinho acionaria o fallback')
   const selecao = memoryFrom({ 'tema_a,tema_b|': temas })
@@ -245,7 +250,7 @@ Deno.test('5 fallbackSemLigacao não roda com seleção nem sem pergunta de liga
   proibido(JSON.stringify(fluxoLivre.emitted), ['Resposta montada direto da base', 'Tema Alfa'])
 })
 
-Deno.test('6 apelidos [n] no prompt e tradução n/#n/campo errado', () => {
+testLegado('6 apelidos [n] no prompt e tradução n/#n/campo errado', () => {
   const ctx: ChatContextPayload = {
     raizes: [raiz('zz_alpha', 'Alfa Distinto', 'organizacao')],
     entidades: [raiz('zz_alpha', 'Alfa Distinto', 'organizacao')],
@@ -282,7 +287,7 @@ Deno.test('6 apelidos [n] no prompt e tradução n/#n/campo errado', () => {
   eq(JSON.stringify(real.answer.blocos[0].tipo === 'documentado' && real.answer.blocos[0].fontes), JSON.stringify(['zz_fonte_01']), 'id real aceito')
 })
 
-Deno.test('7 reatribuição por nome mantém a relação; texto sem nome é sem_id_valido', async () => {
+testLegado('7 reatribuição por nome mantém a relação; texto sem nome é sem_id_valido', async () => {
   const ctx: ChatContextPayload = {
     raizes: [raiz('alpha_org', 'Alpha Org'), raiz('beta_org', 'Beta Org')],
     entidades: [raiz('alpha_org', 'Alpha Org'), raiz('beta_org', 'Beta Org')],
@@ -342,7 +347,7 @@ Deno.test('7 reatribuição por nome mantém a relação; texto sem nome é sem_
   }
 })
 
-Deno.test('8 ids crus saem do texto visível e a entidade vira o nome', () => {
+testLegado('8 ids crus saem do texto visível e a entidade vira o nome', () => {
   const ctx: ChatContextPayload = {
     raizes: [{ id: 'walther_ms', nome: 'Walther Moreira Salles · banqueiro', tipo: 'pessoa' }],
     entidades: [
@@ -370,7 +375,7 @@ Deno.test('8 ids crus saem do texto visível e a entidade vira o nome', () => {
   proibido(doc.texto, ['AP_E39', '[2]', 'walther_ms'])
 })
 
-Deno.test('id minúsculo comum não sai do texto visível', () => {
+testLegado('id minúsculo comum não sai do texto visível', () => {
   const ctx: ChatContextPayload = {
     raizes: [{ id: 'soros', nome: 'Soros · índice familiar', tipo: 'familia' }],
     entidades: [
@@ -390,7 +395,7 @@ Deno.test('id minúsculo comum não sai do texto visível', () => {
   eq(ocultarIdsVisiveis(outras, ctx), outras, 'outras palavras comuns intactas')
 })
 
-Deno.test('AP_E39 e walther_ms saem; maiúsculas e dígito também', () => {
+testLegado('AP_E39 e walther_ms saem; maiúsculas e dígito também', () => {
   const ctx: ChatContextPayload = {
     raizes: [{ id: 'walther_ms', nome: 'Walther Moreira Salles · banqueiro', tipo: 'pessoa' }],
     entidades: [
@@ -406,7 +411,7 @@ Deno.test('AP_E39 e walther_ms saem; maiúsculas e dígito também', () => {
   proibido(saida, ['AP_E39', 'walther_ms', 'BP02', 'IPES'])
 })
 
-Deno.test('troca de id cru é uma passada só', () => {
+testLegado('troca de id cru é uma passada só', () => {
   const ctx: ChatContextPayload = {
     raizes: [
       { id: 'aa_outer', nome: 'Casa bb_inner', tipo: 'organizacao' },
@@ -423,7 +428,7 @@ Deno.test('troca de id cru é uma passada só', () => {
   eq(ocultarIdsVisiveis('bb_inner sozinho', ctx), 'Nome Interno sozinho', 'o id interno ainda sai do texto original')
 })
 
-Deno.test('9 em_aberto não é anexado ao último bloco', async () => {
+testLegado('9 em_aberto não é anexado ao último bloco', async () => {
   const store = createMemoryDb({ clock: CLOCK })
   const prepared = await preparar(store, 'Quais as conexões documentadas de Mauá e suas fontes?', ['maua'])
   const fluxo = await fluir(store, prepared, JSON.stringify({
@@ -450,7 +455,7 @@ Deno.test('9 em_aberto não é anexado ao último bloco', async () => {
   assert(!ultimo.texto.includes('Que documento detalharia'), 'sem pergunta estrutural')
 })
 
-Deno.test('10 Fundação X troca para foundation só com raiz do tipo fundacao', async () => {
+testLegado('10 Fundação X troca para foundation só com raiz do tipo fundacao', async () => {
   const familia = recorte([raiz('rockefeller', 'Família Rockefeller', 'familia')])
   const foundation = recorte([raiz('rf', 'Rockefeller Foundation', 'fundacao')])
   const fgv = recorte([raiz('fgv', 'Fundação Getulio Vargas', 'instituicao')])
@@ -472,7 +477,7 @@ Deno.test('10 Fundação X troca para foundation só com raiz do tipo fundacao',
   assert(!getulio.context.raizes.some((item) => item.id === 'getulio_foundation_errada'), 'não adota nó sem tipo fundacao')
 })
 
-Deno.test('11 extrator de nomes próprios', () => {
+testLegado('11 extrator de nomes próprios', () => {
   eq(JSON.stringify(nomesProprios('Operação Brother Sam')), JSON.stringify(['brother sam']), 'Brother Sam')
   eq(JSON.stringify(nomesProprios('Soros e Lula')), JSON.stringify(['soros', 'lula']), 'Soros e Lula')
   eq(JSON.stringify(nomesProprios('Jorge Paulo Lemann, a 3G Capital e o BTG Pactual no caso Americanas')), JSON.stringify([
@@ -486,7 +491,7 @@ Deno.test('11 extrator de nomes próprios', () => {
   eq(JSON.stringify(nomesProprios('Lula')), JSON.stringify(['lula']), 'Lula')
 })
 
-Deno.test('12 no máximo 8 chamadas chatContext', async () => {
+testLegado('12 no máximo 8 chamadas chatContext', async () => {
   const texto = recorte([raiz('txt', 'Texto Avulso', 'evento')])
   const rf = recorte([raiz('rf_extra', 'Rockefeller Foundation', 'fundacao')])
   const jpl = recorte([raiz('jpl', 'Jorge Paulo Lemann', 'pessoa')])
@@ -507,7 +512,7 @@ Deno.test('12 no máximo 8 chamadas chatContext', async () => {
   eq(calls.length, got.chamadas, 'contador bate com o banco')
 })
 
-Deno.test('nomes corrigem Rothschild, Brother Sam e não trocam Lemann por BTG', async () => {
+testLegado('nomes corrigem Rothschild, Brother Sam e não trocam Lemann por BTG', async () => {
   const rothQuery = 'qual foi o papel da casa rothschild nos emprestimos do brasil no seculo xix?'
   const erradas = recorte([
     raiz('house_frankfurt', 'Casa Rothschild · Frankfurt · parceria de 1810', 'familia'),
@@ -588,7 +593,7 @@ Deno.test('nomes corrigem Rothschild, Brother Sam e não trocam Lemann por BTG',
   }), 'não refetch com BTG no lugar')
 })
 
-Deno.test('pauta com apelido [n] usa o id real da relação pedida', async () => {
+testLegado('pauta com apelido [n] usa o id real da relação pedida', async () => {
   const ctx: ChatContextPayload = {
     raizes: [raiz('alfa_org', 'Alfa Org')],
     entidades: [
@@ -627,7 +632,7 @@ Deno.test('pauta com apelido [n] usa o id real da relação pedida', async () =>
   eq(primeiro.relacoes[0], 'zz_rel_pedida', 'relação pedida aparece primeiro')
 })
 
-Deno.test('tamanho do system prompt não cresce no sintético nem em Soros', () => {
+testLegado('tamanho do system prompt não cresce no sintético nem em Soros', () => {
   const mini: ChatContextPayload = {
     raizes: [
       { id: 'walther_ms', nome: 'Walther Moreira Salles · banqueiro', tipo: 'pessoa' },
