@@ -636,6 +636,35 @@ export function chatPartialSpendUsd(
   const arred = Math.ceil(bruto * 1_000_000) / 1_000_000
   return Math.min(teto, arred)
 }
+
+export type ChamadaGastoLista = {
+  modelo: Modelo
+  body: Record<string, unknown>
+  /** Caracteres já recebidos nesta chamada. Saída vazia ainda cobra a entrada. */
+  caracteres: number
+  /** null quando o provedor não mandou usage.cost. */
+  custo: number | null
+}
+
+/**
+ * Falha sem entrega. Soma o usage.cost que veio e, nas chamadas sem ele,
+ * o preço de lista: ceil(bytes do body / 4) × prompt, ceil(caracteres / 3) × completion.
+ * Sobe ao quantum de 1e-6 e nunca passa da reserva. Não usa a reserva inteira no lugar do gasto.
+ */
+export function custoFalhaSemEntregaUsd(chamadas: readonly ChamadaGastoLista[], reserva: number): number {
+  let soma = 0
+  for (const chamada of chamadas) {
+    if (chamada.custo !== null && Number.isFinite(chamada.custo) && chamada.custo >= 0) {
+      soma += chamada.custo
+      continue
+    }
+    const restante = Math.max(0, reserva - soma)
+    soma += chatPartialSpendUsd(chamada.modelo, chamada.body, 1, chamada.caracteres, restante)
+  }
+  if (!Number.isFinite(soma) || soma <= 0) return 0
+  const arred = Math.ceil(soma * 1_000_000 - 1e-9) / 1_000_000
+  return Math.min(reserva, arred)
+}
 export function resolveDailyBudgetUsd(raw: string | undefined): number | null {
   if (raw === undefined || raw.trim() === '') return CHAT_DAILY_BUDGET_USD
   const value = Number(raw)
@@ -7908,8 +7937,10 @@ type EntradaStream = {
  * Não passa pela trava jurídica do chat: a salvaguarda é o verificador por elo.
  * Fala vazia, ou o que sobra curto demais depois de tirar frase reprovada, devolve o crédito
  * e não debita. O orçamento diário recebe o custo conhecido, nunca acima da reserva.
- * Se alguma chamada não trouxe custo, commitBudget fica com a reserva inteira, nunca 0.
- * Sem chamada, crédito e orçamento voltam. Sem erro, a fala sai inteira.
+ * Entrega com alguma chamada sem usage.cost liquida a reserva inteira, nunca 0.
+ * Falha sem entrega (aborta, parse, teto) estima pelo preço de lista o que já foi
+ * enviado e recebido, sobe a 1e-6 e não passa da reserva. Sem chamada, crédito e
+ * orçamento voltam. Sem erro, a fala sai inteira.
  * O teto de US$ 0,137 é duro: ao estourar, o AbortController da chamada é abortado,
  * o texto parcial não volta e a etapa seguinte não abre. Sem usage.cost a conta
  * soma o prompt (bytes/4 × preço de entrada) antes de aceitar o delta.
@@ -7926,13 +7957,16 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
   let ultimaEtapa = 'inicio'
   let ultimoMotivo: string | null = null
   let estouroTeto = false
+  const chamadasGasto: ChamadaGastoLista[] = []
   const custoDesconhecido = () => chamadasIniciadas > 0 && chamadasSemCusto > 0
   const valorCusto = () => {
     if (custoDesconhecido()) return prepared.estimate
     return custoSoma > prepared.estimate ? prepared.estimate : custoSoma
   }
+  const custoDaFalha = () => custoFalhaSemEntregaUsd(chamadasGasto, prepared.estimate)
   const custoParaLog = () => {
     if (chamadasIniciadas === 0) return 0
+    if (custoDesconhecido()) return custoDaFalha()
     return valorCusto()
   }
   const custoConhecido = (): number | null => (custoDesconhecido() || chamadasIniciadas === 0) ? null : valorCusto()
@@ -7948,10 +7982,10 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
       await releasePair(db, prepared.reservation, prepared.reservation.pedidoId)
       return
     }
-    // Sem usage.cost: não solta o orçamento e não grava 0.
+    // Sem usage.cost na falha: preço de lista do que já correu, nunca a reserva inteira e nunca 0.
     if (custoDesconhecido()) {
       registrarCustoDesconhecido()
-      await soltarCreditoEGravarOrcamento(db, prepared, prepared.estimate)
+      await soltarCreditoEGravarOrcamento(db, prepared, custoDaFalha())
       return
     }
     await soltarCreditoEGravarOrcamento(db, prepared, valorCusto())
@@ -8055,14 +8089,16 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
             throw err
           } finally {
             prazo.cancel()
-            if (conheceuCusto && typeof local?.cost === 'number') {
-              custoSoma += local.cost
-              gastoTeto += local.cost
+            const custo = conheceuCusto && typeof local?.cost === 'number' ? local.cost : null
+            if (custo !== null) {
+              custoSoma += custo
+              gastoTeto += custo
             } else {
               chamadasSemCusto += 1
               if (!promptNaConta) gastoTeto += promptUsd
               gastoTeto += saidaUsd
             }
+            chamadasGasto.push({ modelo, body, caracteres: texto.length, custo })
             usage = {
               prompt_tokens: (usage?.prompt_tokens ?? 0) + (local?.prompt_tokens ?? 0),
               completion_tokens: (usage?.completion_tokens ?? 0) + (local?.completion_tokens ?? 0),
@@ -8260,7 +8296,8 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
  * IDs crus e snake_case fora do mapa saem em limparFalaRoteiro.
  * Fala vazia, ou o que sobra curto demais depois de tirar frase reprovada, devolve o crédito
  * e não debita. O orçamento diário recebe o custo conhecido, nunca acima da reserva.
- * Custo ausente em qualquer chamada liquida a reserva inteira, nunca 0.
+ * Entrega com custo ausente liquida a reserva inteira, nunca 0. Falha sem entrega
+ * (prazo, usuário, JSON) estima pelo preço de lista e não lança a reserva inteira.
  */
 async function streamAvancadoNarrativo(input: EntradaStream): Promise<number> {
   const perguntaIlegal = !!input.prepared.pressure
@@ -8280,14 +8317,17 @@ async function streamAvancadoNarrativo(input: EntradaStream): Promise<number> {
   let avisouCustoDesconhecido = false
   let ultimaEtapa = 'inicio'
   let ultimoMotivo: string | null = null
+  const chamadasGasto: ChamadaGastoLista[] = []
   const custoDesconhecido = () => chamadasIniciadas > 0 && chamadasSemCusto > 0
-  // Commit não passa da reserva. Byte-fallback (~1 token/byte) pode cobrar ~4× na chave.
+  // Entrega com custo ausente liquida a reserva. Falha usa custoDaFalha, no preço de lista.
   const valorCusto = () => {
     if (custoDesconhecido()) return prepared.estimate
     return custoSoma > prepared.estimate ? prepared.estimate : custoSoma
   }
+  const custoDaFalha = () => custoFalhaSemEntregaUsd(chamadasGasto, prepared.estimate)
   const custoParaLog = () => {
     if (chamadasIniciadas === 0) return 0
+    if (custoDesconhecido()) return custoDaFalha()
     return valorCusto()
   }
   const custoConhecido = (): number | null => (custoDesconhecido() || chamadasIniciadas === 0) ? null : valorCusto()
@@ -8305,7 +8345,7 @@ async function streamAvancadoNarrativo(input: EntradaStream): Promise<number> {
     }
     if (custoDesconhecido()) {
       registrarCustoDesconhecido()
-      await soltarCreditoEGravarOrcamento(db, prepared, prepared.estimate)
+      await soltarCreditoEGravarOrcamento(db, prepared, custoDaFalha())
       return
     }
     await soltarCreditoEGravarOrcamento(db, prepared, valorCusto())
@@ -8365,8 +8405,10 @@ async function streamAvancadoNarrativo(input: EntradaStream): Promise<number> {
             ultimoMotivo = input.signal.aborted ? 'abortado' : motivoDeErro(err)
             throw err
           } finally {
-            if (conheceuCusto && typeof local?.cost === 'number') custoSoma += local.cost
+            const custo = conheceuCusto && typeof local?.cost === 'number' ? local.cost : null
+            if (custo !== null) custoSoma += custo
             else chamadasSemCusto += 1
+            chamadasGasto.push({ modelo: 'avancado', body, caracteres: texto.length, custo })
             usage = {
               prompt_tokens: (usage?.prompt_tokens ?? 0) + (local?.prompt_tokens ?? 0),
               completion_tokens: (usage?.completion_tokens ?? 0) + (local?.completion_tokens ?? 0),

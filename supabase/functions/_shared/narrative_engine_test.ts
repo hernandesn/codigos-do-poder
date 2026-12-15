@@ -11,6 +11,7 @@ import {
   limparFalaRoteiro,
   perguntaSemComandoRoteiro,
   OpenRouterError,
+  custoFalhaSemEntregaUsd,
   planejarOrcamentoRoteiro,
   roteiroHabilitado,
   streamPrepared,
@@ -677,6 +678,8 @@ async function correrStream(
   const orcamentos: number[] = []
   const logs: Array<{ custo_usd: number | null; status: string }> = []
   const sistemas: string[] = []
+  const corpos: Record<string, unknown>[] = []
+  const caracteres: number[] = []
   const db = {
     async commitCredits() {
       if (opcoes?.falharCredito) throw new Error('credito')
@@ -699,23 +702,33 @@ async function correrStream(
     openrouter: {
       async *stream(input: { body: Record<string, unknown> }) {
         chamadas += 1
+        corpos.push(input.body)
+        let recebidos = 0
         const usage = usoDaChamada(opcoes, chamadas)
         if (opcoes?.quebrar) {
+          recebidos += 'sem-json'.length
+          caracteres.push(recebidos)
           yield { delta: 'sem-json', usage }
           return
         }
         const messages = input.body.messages as LlmMensagem[]
         sistemas.push(messages[0].content)
         if (opcoes?.injetar) {
-          yield* opcoes.injetar(input, chamadas)
+          for await (const chunk of opcoes.injetar(input, chamadas)) {
+            recebidos += chunk.delta?.length ?? 0
+            yield chunk
+          }
+          caracteres.push(recebidos)
           return
         }
         const texto = responderMotor(messages, montarFala, correcao, opcoes?.tese)
+        recebidos += texto.length
+        caracteres.push(recebidos)
         yield { delta: texto, usage }
       },
     },
   })
-  return { status, eventos, commit, releaseCredito, releaseOrcamento, sistemas, orcamentos, logs, chamadas }
+  return { status, eventos, commit, releaseCredito, releaseOrcamento, sistemas, orcamentos, logs, chamadas, corpos, caracteres }
 }
 
 const CORRECAO_QUE_NAO_CASA = JSON.stringify({
@@ -1128,10 +1141,17 @@ Deno.test('erro depois de chamada sem custo mantém a reserva', async () => {
   assert(valor.releaseCredito === 1, 'devolve crédito')
   assert(valor.releaseOrcamento === 0, 'não solta o orçamento')
   assert(valor.orcamentos.length === 1, JSON.stringify(valor.orcamentos))
-  assert(valor.orcamentos[0] === 0.01, JSON.stringify(valor.orcamentos))
+  const lista = custoFalhaSemEntregaUsd(valor.corpos.map((corpo, indice) => ({
+    modelo: 'avancado' as const,
+    body: corpo,
+    caracteres: valor.caracteres[indice] ?? 0,
+    custo: null,
+  })), 0.01)
+  assert(valor.orcamentos[0] === lista, JSON.stringify(valor.orcamentos))
+  assert(lista > 0 && lista < 0.01, `lista ${lista} não pode ser a reserva`)
   assert(valor.orcamentos.every((item) => item !== 0), 'nunca zero')
   assert(!valor.eventos.some((evento) => evento.event === 'delta'), 'não entrega')
-  assert(valor.logs[0]?.custo_usd === 0.01, String(valor.logs[0]?.custo_usd))
+  assert(valor.logs[0]?.custo_usd === lista, String(valor.logs[0]?.custo_usd))
   assert(info.some((linha) => linha.includes('roteiro_custo_desconhecido')), info.join('\n'))
 
   const credito = await comInfo(() => correrStream(
@@ -1143,9 +1163,16 @@ Deno.test('erro depois de chamada sem custo mantém a reserva', async () => {
   ))
   assert(credito.valor.commit === 0, 'commit de crédito falhou')
   assert(credito.valor.releaseCredito === 1, 'devolve crédito')
-  assert(credito.valor.releaseOrcamento === 0, 'mantém a reserva')
+  assert(credito.valor.releaseOrcamento === 0, 'grava o estimado, não solta')
   assert(credito.valor.orcamentos.length === 1, JSON.stringify(credito.valor.orcamentos))
-  assert(credito.valor.orcamentos[0] === 0.01, JSON.stringify(credito.valor.orcamentos))
+  const listaCredito = custoFalhaSemEntregaUsd(credito.valor.corpos.map((corpo, indice) => ({
+    modelo: 'avancado' as const,
+    body: corpo,
+    caracteres: credito.valor.caracteres[indice] ?? 0,
+    custo: null,
+  })), 0.01)
+  assert(credito.valor.orcamentos[0] === listaCredito, JSON.stringify(credito.valor.orcamentos))
+  assert(listaCredito > 0 && listaCredito < 0.01, `lista ${listaCredito} não pode ser a reserva`)
   assert(credito.valor.orcamentos.every((item) => item !== 0), 'nunca zero')
   assert(credito.info.some((linha) => linha.includes('roteiro_custo_desconhecido')), credito.info.join('\n'))
 })
@@ -1468,6 +1495,8 @@ Deno.test('sem usage.cost o prompt entra na conta e o teto aborta o stream', asy
   let commit = 0
   const orcamentos: number[] = []
   const eventos: ChatSseEvent[] = []
+  const logs: Array<{ custo_usd?: number | null; status?: string }> = []
+  let corpo: Record<string, unknown> | undefined
   const linhas = await espiarErroRoteiro(async () => {
     await streamPrepared({
       prepared: preparedNoTeto('Quem segura o cargo?'),
@@ -1477,13 +1506,14 @@ Deno.test('sem usage.cost o prompt entra na conta e o teto aborta o stream', asy
         async releaseReserve() { return null },
         async releaseBudget() {},
         async releasePaidLease() {},
-        async insertLog() {},
+        async insertLog(row: { custo_usd?: number | null; status?: string }) { logs.push(row) },
       } as unknown as ChatDb,
       signal: new AbortController().signal,
       emit: (evento) => { eventos.push(evento) },
       openrouter: {
         async *stream(input: { body: Record<string, unknown>; signal: AbortSignal }) {
           chamadas += 1
+          corpo = input.body
           const mensagens = input.body.messages as Array<{ content: string }>
           const bytes = mensagens.reduce((n, mensagem) => n + new TextEncoder().encode(mensagem.content).byteLength, 0)
           const promptUsd = Math.ceil(bytes / 4) * CHAT_MODEL_PRICE_USD_PER_TOKEN.avancado.prompt
@@ -1507,7 +1537,11 @@ Deno.test('sem usage.cost o prompt entra na conta e o teto aborta o stream', asy
   assert(abortou, 'não cancelou o fetch')
   assert(commit === 0, 'não debita')
   assert(!eventos.some((evento) => evento.event === 'delta'), 'não publica')
-  assert(Math.abs((orcamentos[0] ?? 0) - ROTEIRO_TETO_USD) < 1e-9, JSON.stringify(orcamentos))
+  assert(corpo, 'body')
+  const lista = custoFalhaSemEntregaUsd([{ modelo: 'avancado', body: corpo ?? {}, caracteres: 0, custo: null }], ROTEIRO_TETO_USD)
+  assert(Math.abs((orcamentos[0] ?? 0) - lista) < 1e-9, JSON.stringify(orcamentos))
+  assert(lista > 0 && lista < ROTEIRO_TETO_USD, `lista ${lista} não pode ser o teto`)
+  assert(logs[0]?.custo_usd === orcamentos[0], String(logs[0]?.custo_usd))
   const falha = falhasNarrativasRoteiro(linhas)[0]
   assert(falha?.motivo === 'orcamento', JSON.stringify(falha))
   assert(falha?.custo_conhecido === null, 'sem usage.cost o log não inventa custo conhecido')

@@ -10,9 +10,14 @@ import {
   CHAT_CREDITS,
   CHAT_DAILY_BUDGET_USD,
   CHAT_LEASE_HOLD_MS,
+  CHAT_MODEL_PRICE_USD_PER_TOKEN,
   CHAT_MODEL_TIMEOUT_MS,
   CHAT_NARRATIVO_TIMEOUT_MS,
+  CHAT_REASONING,
+  CHAT_TEMPERATURE,
+  chatPartialSpendUsd,
   chatSpendCeilingUsd,
+  custoFalhaSemEntregaUsd,
   estimarOrcamentoAvancadoNarrativo,
   estimarOrcamentoRoteiro,
   fecharJsonTruncado,
@@ -38,7 +43,7 @@ import { mensagemRecusaDadosPessoais } from './filtro_juridico.ts'
 import { collectChatFinal, finalPlainParts } from './chat_final.ts'
 import { handleChatRequest, memoryDbForTests, resetMemoryForTests } from '../chat/handler.ts'
 import { fixtureEnv, fixtureRequest } from './sec_http_fixture.ts'
-import { AVANCADO_NARRATIVO_MAX_TOKENS_INVESTIGACAO, AVANCADO_NARRATIVO_MAX_TOKENS_VOZ } from './narrative_prompts.ts'
+import { AVANCADO_NARRATIVO_MAX_TOKENS_INVESTIGACAO, AVANCADO_NARRATIVO_MAX_TOKENS_VOZ, systemChat, textoMensagemEtapa } from './narrative_prompts.ts'
 import { parseOpenRouterBlock } from './openrouter_stream.ts'
 import { createMemoryDb } from './memory_db.ts'
 
@@ -611,8 +616,18 @@ Deno.test('sobra curta devolve o crédito; sem custo, a reserva fica', async () 
     })
     eq(semCusto.releaseCredito, 1, 'devolve crédito')
     eq(semCusto.releaseOrcamento, 0, 'não solta orçamento sem custo')
-    eq(semCusto.orcamentos[0], 0.2, 'grava a reserva')
-    eq(semCusto.logs[0]?.custo_usd, 0.2, 'log da reserva')
+    const lista = custoFalhaSemEntregaUsd(semCusto.corpos.map((corpo) => {
+      const messages = corpo.messages as Array<{ content: string }>
+      return {
+        modelo: 'avancado' as const,
+        body: corpo,
+        caracteres: respostaDaEtapa(messages[0].content, messages[1].content, curta, CORRECAO_SOLTA).length,
+        custo: null,
+      }
+    }), 0.2)
+    eq(semCusto.orcamentos[0], lista, 'grava o preço de lista, não a reserva')
+    assert(lista > 0 && lista < 0.2, String(lista))
+    eq(semCusto.logs[0]?.custo_usd, lista, 'log do preço de lista')
     assert(semCusto.logs[0]?.custo_usd !== 0, 'nunca zero')
   })
 })
@@ -924,10 +939,198 @@ Deno.test('sem custo conhecido o avançado não repete o json truncado', async (
     if (!corrida) return
     eq(corrida.chamadas, 1, 'sem custo não há segunda chamada')
     eq(corrida.commit, 0, 'não debita')
-    eq(corrida.orcamentos[0], estimate, 'grava a reserva, não zero')
-    assert((corrida.orcamentos[0] ?? estimate + 1) <= estimate + 1e-9, 'não passa da reserva')
+    const lista = custoFalhaSemEntregaUsd([{
+      modelo: 'avancado',
+      body: corrida.corpos[0],
+      caracteres: '{"fala_limpa":'.length,
+      custo: null,
+    }], estimate)
+    eq(corrida.orcamentos[0], lista, 'grava o preço de lista, não a reserva')
+    assert(lista > 0 && lista < estimate, String(lista))
+    eq(corrida.logs[0]?.custo_usd, lista, 'log do preço de lista')
     eq(falhasNarrativas(linhas)[0]?.motivo, 'parse_json', linhas.join('\n'))
     eq(falhasNarrativas(linhas)[0]?.custo_conhecido, null, 'custo desconhecido')
+  })
+})
+
+/** Bytes do body ÷ 4, a mesma conta de chatPartialSpendUsd. */
+function tokensDeEntrada(body: Record<string, unknown>): number {
+  return Math.ceil(new TextEncoder().encode(JSON.stringify(body)).byteLength / 4)
+}
+
+function corpoComoPedido(system: string, user: string, maxTokens: number): Record<string, unknown> {
+  return {
+    model: MODEL_SLUGS.avancado,
+    messages: [
+      { role: 'system', content: system },
+      { role: 'user', content: user },
+    ],
+    temperature: CHAT_TEMPERATURE,
+    max_tokens: maxTokens,
+    stream: true,
+    stream_options: { include_usage: true },
+    reasoning: CHAT_REASONING.avancado,
+    provider: { max_price: { prompt: 1, completion: 1, request: 0 } },
+  }
+}
+
+Deno.test('abortado sem usage.cost grava o preço de lista do id 186, não a reserva de 0,141845', async () => {
+  await semKillSwitch(async () => {
+    const reserva = 0.141845
+    const ctx = contextoPequeno()
+    const afirmacao = 'André Esteves consta como acionista controlador em 2024. '
+    let recorte = ''
+    let melhorN = 0
+    for (let n = 8_000; n <= 70_000; n += 1_000) {
+      ctx.relacoes[0].afirmacao = `${afirmacao}${'a'.repeat(n)}`
+      const json = apelidarRecorte(ctx, 'avancado').json
+      if (json.length > 60_000 || (recorte && json.length < recorte.length)) break
+      recorte = json
+      melhorN = n
+    }
+    ctx.relacoes[0].afirmacao = `${afirmacao}${'a'.repeat(melhorN)}`
+    recorte = apelidarRecorte(ctx, 'avancado').json
+    assert(recorte.length > 40_000, `recorte curto: ${recorte.length}`)
+    const system = systemChat('investigacao', false)
+    let pergunta = PERGUNTA
+    let lo = 0
+    let hi = 40_000
+    while (lo < hi) {
+      const meio = Math.ceil((lo + hi) / 2)
+      const user = textoMensagemEtapa(`${PERGUNTA} ${'b'.repeat(meio)}`, recorte)
+      const tokens = tokensDeEntrada(corpoComoPedido(system, user, AVANCADO_NARRATIVO_MAX_TOKENS_INVESTIGACAO))
+      if (tokens < 18_796) lo = meio
+      else hi = meio - 1
+    }
+    pergunta = `${PERGUNTA} ${'b'.repeat(lo)}`
+    const previsto = tokensDeEntrada(corpoComoPedido(
+      system,
+      textoMensagemEtapa(pergunta, recorte),
+      AVANCADO_NARRATIVO_MAX_TOKENS_INVESTIGACAO,
+    ))
+    assert(Math.abs(previsto - 18_796) <= 1, `tamanho da entrada ${previsto}`)
+
+    const jsonInv = investigacaoDe({
+      id: 'BR26_B01',
+      fontes: ['BP10'],
+      periodo: '2024',
+      afirmacao: 'André Esteves consta como acionista controlador em 2024.',
+      origem: 'andre_esteves',
+      destino: 'btg_pactual',
+      estado: 'retrato_documental',
+    })
+    const tokensSaidaInv = Math.ceil(jsonInv.length / 3)
+    const charsVoz = (2_970 - tokensSaidaInv) * 3
+    assert(charsVoz > 0, `investigação já passou de 2970 tokens: ${tokensSaidaInv}`)
+    const ctrl = new AbortController()
+    const eventos: ChatSseEvent[] = []
+    const orcamentos: number[] = []
+    const logs: Array<{ custo_usd: number | null; status: string }> = []
+    const corpos: Record<string, unknown>[] = []
+    let commit = 0
+    let releaseCredito = 0
+    let releaseOrcamento = 0
+    const linhas = await espiarErro(async () => {
+      await streamPrepared({
+        prepared: preparedDe(pergunta, ctx, reserva),
+        db: {
+          async commitCredits() { commit += 1; return { gratis_restantes: 3, pago: 4 } },
+          async commitBudget(_pedido: string, actual: number) { orcamentos.push(actual) },
+          async releaseReserve() { releaseCredito += 1; return null },
+          async releaseBudget() { releaseOrcamento += 1 },
+          async releasePaidLease() {},
+          async insertLog(row: { custo_usd?: number | null; status?: string }) {
+            logs.push({ custo_usd: row.custo_usd ?? null, status: row.status ?? '' })
+          },
+        } as unknown as ChatDb,
+        signal: ctrl.signal,
+        emit: (evento) => { eventos.push(evento) },
+        openrouter: {
+          async *stream(input: { body: Record<string, unknown> }) {
+            corpos.push(input.body)
+            const messages = input.body.messages as Array<{ content: string }>
+            const etapa = messages[0].content.split('\n')[0]
+            if (etapa === 'ETAPA: investigacao') {
+              yield { delta: jsonInv, usage: { prompt_tokens: 18_796, completion_tokens: tokensSaidaInv, total_tokens: 18_796 + tokensSaidaInv } }
+              return
+            }
+            yield { delta: 'x'.repeat(charsVoz) }
+            ctrl.abort('timeout')
+            throw erroAbortado()
+          },
+        },
+      })
+    })
+    eq(corpos.length, 2, 'duas chamadas, como o id 186')
+    for (const corpo of corpos) {
+      const tokens = tokensDeEntrada(corpo)
+      assert(Math.abs(tokens - 18_796) <= 1_500, `entrada ${tokens} longe de 18796`)
+    }
+    eq(commit, 0, 'sem entrega não debita crédito')
+    eq(releaseCredito, 1, 'devolve o crédito')
+    eq(releaseOrcamento, 0, 'não devolve o orçamento: grava o estimado')
+    const lista = custoFalhaSemEntregaUsd(corpos.map((corpo, indice) => ({
+      modelo: 'avancado' as const,
+      body: corpo,
+      caracteres: indice === 0 ? jsonInv.length : charsVoz,
+      custo: null,
+    })), reserva)
+    eq(orcamentos.length, 1, JSON.stringify(orcamentos))
+    eq(orcamentos[0], lista, 'budget_daily recebe a lista')
+    assert(lista >= 0.005 && lista <= 0.02, `fora da faixa do gasto real: ${lista}`)
+    assert(lista < 0.141845 && lista <= reserva && lista !== reserva, String(lista))
+    const preco = CHAT_MODEL_PRICE_USD_PER_TOKEN.avancado
+    const manual = corpos.reduce((soma, corpo) => soma + tokensDeEntrada(corpo) * preco.prompt, 0) + 2_970 * preco.completion
+    assert(Math.abs(lista - manual) <= 0.000003, `lista ${lista} manual ${manual}`)
+    eq(logs[0]?.custo_usd, lista, 'chat_logs recebe a lista')
+    eq(logs[0]?.status, 'abortado', logs[0]?.status ?? '')
+    const erro = eventos.find((evento) => evento.event === 'error')
+    assert(erro?.event === 'error' && erro.data.code === 'abortado', JSON.stringify(erro))
+    assert(!eventos.some((evento) => evento.event === 'delta' || evento.event === 'final'), 'não entrega')
+    const falha = falhasNarrativas(linhas)[0]
+    eq(falha?.etapa, 'voz', 'morre na voz')
+    eq(falha?.motivo, 'abortado', 'motivo')
+    eq(falha?.chamadas, 2, 'chamadas')
+    eq(falha?.custo_conhecido, null, 'o provedor não mandou usage.cost')
+  })
+})
+
+Deno.test('falha sem custo não passa da reserva mesmo quando a lista seria maior', async () => {
+  await semKillSwitch(async () => {
+    const reserva = 0.000001
+    const ctrl = new AbortController()
+    const orcamentos: number[] = []
+    let commit = 0
+    let releaseCredito = 0
+    const linhas = await espiarErro(async () => {
+      await streamPrepared({
+        prepared: preparedDe(PERGUNTA, contextoPequeno(), reserva),
+        db: {
+          async commitCredits() { commit += 1; return { gratis_restantes: 3, pago: 4 } },
+          async commitBudget(_pedido: string, actual: number) { orcamentos.push(actual) },
+          async releaseReserve() { releaseCredito += 1; return null },
+          async releaseBudget() {},
+          async releasePaidLease() {},
+          async insertLog() {},
+        } as unknown as ChatDb,
+        signal: ctrl.signal,
+        emit: () => {},
+        openrouter: {
+          async *stream() {
+            yield { delta: 'x'.repeat(4000) }
+            ctrl.abort('timeout')
+            throw erroAbortado()
+          },
+        },
+      })
+    })
+    eq(commit, 0, 'não debita')
+    eq(releaseCredito, 1, 'devolve crédito')
+    eq(orcamentos[0], reserva, JSON.stringify(orcamentos))
+    assert((orcamentos[0] ?? 1) <= reserva + 1e-12, 'não passa da reserva')
+    eq(falhasNarrativas(linhas)[0]?.custo_conhecido, null, 'custo desconhecido')
+    const solto = chatPartialSpendUsd('avancado', { model: MODEL_SLUGS.avancado, messages: [] }, 1, 4000, 1)
+    assert(solto > reserva, `a lista sem teto ${solto} tinha de passar da reserva`)
   })
 })
 
