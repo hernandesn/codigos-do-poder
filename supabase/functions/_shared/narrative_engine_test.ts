@@ -2084,3 +2084,15 @@ Deno.test('recorte mínimo que não cabe recusa sem modelo e sem débito', async
   assert(!eventos.some((evento) => evento.event === 'delta' || evento.event === 'final'), 'não publica')
   assert(status === 503, String(status))
 })
+
+Deno.test('roteiro com usage.cost 0 não grava zero: cai no preço de lista', async () => {
+  const { valor } = await comInfo(() => correrStream(
+    'Quem segura o cargo?',
+    (rel) => falaDoRel(rel, ''),
+    undefined,
+    false,
+    { usage: { cost: 0, prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 } },
+  ))
+  assert(valor.commit === 1, 'entregou')
+  assert(valor.orcamentos.length === 1 && (valor.orcamentos[0] ?? 0) > 0 && (valor.orcamentos[0] ?? 1) < 0.01, JSON.stringify(valor.orcamentos))
+})

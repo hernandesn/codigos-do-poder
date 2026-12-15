@@ -659,8 +659,8 @@ export const AVANCADO_NARRATIVO_ALVO_USD = 0.4
  * (ceil(bytes / 4), teto mínimo por etapa) e o mesmo teto de preço. Aqui o alvo é US$ 0,40:
  * 1 token a cada 4 bytes, o piso já citado no comentário de CHAT_CONTEXT_BUDGET.
  * Três chamadas com pergunta curta («Quem segura o cargo?») e recorte de 60 mil
- * caracteres reservam US$ 0,146112 (retorno medido desta função com investigação
- * em 4500 tokens e voz/correção em 2400). A fórmula continua ceil(bytes / 4).
+ * caracteres reservam US$ 0,152778 (retorno medido desta função com investigação
+ * em 6000 tokens e voz/correção em 2400). A fórmula continua ceil(bytes / 4).
  * A trava jurídica e o pedido de listas curtas só aumentam os bytes do system;
  * não trocam o estimador para 1 token por byte. Fica sob o alvo de US$ 0,40
  * e sob o teto diário de US$ 3. O teste trava o valor, o alvo e o teto.
@@ -1089,7 +1089,7 @@ export interface ChatFinal {
    * Se o verificador reprovar, as frases reprovadas saem da fala e entram em avisos.
    * aprovado fica false. Fala curta demais devolve o crédito.
    * Sem entrega, o crédito volta. O orçamento diário fica com o custo conhecido,
-   * nunca acima da reserva. Custo ausente liquida a reserva inteira, nunca 0.
+   * nunca acima da reserva. Custo ausente (roteiro): preço de lista do que correu; avançado: ver streamAvancadoNarrativo.
    */
   roteiro?: { tese: string; aprovado: boolean; correcoes: number }
 }
@@ -8060,7 +8060,7 @@ type EntradaStream = {
  * Não passa pela trava jurídica do chat: a salvaguarda é o verificador por elo.
  * Fala vazia, ou o que sobra curto demais depois de tirar frase reprovada, devolve o crédito
  * e não debita. O orçamento diário recebe o custo conhecido, nunca acima da reserva.
- * Entrega com alguma chamada sem usage.cost liquida a reserva inteira, nunca 0.
+ * Chamada sem usage.cost (ou com cost 0, que não é custo) entra pelo preço de lista do que correu, limitada à reserva, nunca 0.
  * Falha sem entrega (aborta, parse, teto) estima pelo preço de lista o que já foi
  * enviado e recebido, sobe a 1e-6 e não passa da reserva. Sem chamada, crédito e
  * orçamento voltam. Sem erro, a fala sai inteira.
@@ -8140,7 +8140,7 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
       if (!repeticao) return Math.min(base, restante)
       let seguintes = 0
       for (const e of ETAPAS_LLM.slice((ETAPAS_LLM as readonly string[]).indexOf(etapa) + 1)) seguintes += roteiroTimeoutDaEtapa(e)
-      return Math.min(base, restante - seguintes)
+      return Math.max(0, Math.min(base, restante - seguintes))
     }
     const prazoRepeticaoServe = (etapa: string, prazoMs: number): boolean =>
       prazoMs >= Math.min(ROTEIRO_PRAZO_MIN_REPETICAO_MS, roteiroTimeoutDaEtapa(etapa))
@@ -8163,6 +8163,8 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
             : mensagem)
           const preco = CHAT_OUTPUT_USD_PER_TOKEN[modelo]
           const promptUsd = custoPromptSemUsage(modelo, preparadas)
+          // Guard do teto duro: entrada e saída no preço teto do plano (max_price), não no de lista.
+          const promptGuardUsd = Math.ceil(preparadas.reduce((n, m) => n + bytesUtf8(m.content), 0) / 4) * CHAT_OUTPUT_USD_PER_TOKEN[modelo]
           const body: Record<string, unknown> = {
             model: MODEL_SLUGS[modelo],
             messages: preparadas,
@@ -8195,7 +8197,7 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
               if (chunk.usage) {
                 local = { ...local, ...chunk.usage }
                 const parte = chunk.usage.cost
-                if (typeof parte === 'number' && Number.isFinite(parte) && parte >= 0) conheceuCusto = true
+                if (typeof parte === 'number' && Number.isFinite(parte) && parte > 0) conheceuCusto = true
               }
               if (typeof chunk.finish_reason === 'string' && chunk.finish_reason) finishReason = chunk.finish_reason
               if (conheceuCusto && typeof local?.cost === 'number' && gastoTeto + local.cost > ROTEIRO_TETO_USD + 1e-9) {
@@ -8207,7 +8209,7 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
                   // ~3 bytes por token de saída, no preço teto do plano (antes: 1 token por byte).
                   const bytesNovos = bytesSaida + bytesUtf8(chunk.delta)
                   const saidaNova = Math.ceil(bytesNovos / 3) * preco
-                  if (gastoTeto + promptUsd + saidaNova > ROTEIRO_TETO_USD + 1e-9) {
+                  if (gastoTeto + promptGuardUsd + saidaNova > ROTEIRO_TETO_USD + 1e-9) {
                     caracteresGasto += chunk.delta.length
                     estourar()
                   }
@@ -8232,7 +8234,7 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
               gastoTeto += custo
             } else {
               chamadasSemCusto += 1
-              gastoTeto += promptUsd + saidaUsd
+              gastoTeto += promptGuardUsd + saidaUsd
               custoEstimadoSoma += chatPartialSpendUsd(modelo, body, 1, caracteresGasto, Math.max(0, prepared.estimate - custoSoma - custoEstimadoSoma))
             }
             chamadasGasto.push({ modelo, body, caracteres: caracteresGasto, custo })
@@ -8255,6 +8257,7 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
           if (resultado.cortou || !jsonObjetoFechado(resultado.texto)) return repararTextoJson(resultado.texto)
           return resultado.texto
         }
+        let repetiuJson = false
         try {
           const primeiro = await enviar('avancado', plano.recorteJson, maxTokens, prazoEtapa(ultimaEtapa, false))
           const reparado = aceitar(primeiro)
@@ -8279,6 +8282,7 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
             return primeiro.texto
           }
           repeticoesPedido += 1
+          repetiuJson = true
           const segundo = await enviar('avancado', plano.recorteJson, tetoRetry, prazoRetry, providerComIgnore(provedor, provedorVisto))
           const deNovo = aceitar(segundo)
           if (deNovo !== null) {
@@ -8298,7 +8302,8 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
             throw err
           }
           const prazoEstourou = err instanceof Error && (err.name === 'AbortError' || err.name === 'TimeoutError')
-          if (!prazoEstourou) {
+          // A repetição de JSON já foi a repetição desta etapa: não abre o básico por cima dela.
+          if (!prazoEstourou || repetiuJson) {
             ultimoMotivo = motivoDeErro(err)
             throw err
           }
@@ -8594,7 +8599,7 @@ async function streamAvancadoNarrativo(input: EntradaStream): Promise<number> {
               if (chunk.usage) {
                 local = { ...local, ...chunk.usage }
                 const parte = chunk.usage.cost
-                if (typeof parte === 'number' && Number.isFinite(parte) && parte >= 0) conheceuCusto = true
+                if (typeof parte === 'number' && Number.isFinite(parte) && parte > 0) conheceuCusto = true
               }
               if (typeof chunk.finish_reason === 'string' && chunk.finish_reason) finishReason = chunk.finish_reason
               if (chunk.delta) texto += chunk.delta
