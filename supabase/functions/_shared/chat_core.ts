@@ -2,7 +2,7 @@
 // a Edge Function (UX3c) e o Telegram (UX5) injetam db, modelo e relógio.
 
 import { isPautaRequest, isIllegalPressure, pautaSearchQuery, expandPautaContext, buildPautaAnswer, publicChatText, publicLocator, publicAccessNote, safePublicClaim, sanitizePublicContext, sanitizePublicFonte, isInternalSource, isInternalText, namesCitingFonte, type PautaPlan } from './pauta.ts'
-import { ETAPAS_LLM, ROTEIRO_MAX_TOKENS, systemDaEtapa, textoMensagemEtapa } from './narrative_prompts.ts'
+import { AVANCADO_NARRATIVO_MAX_TOKENS, ETAPAS_LLM, ROTEIRO_MAX_TOKENS, systemChat, systemDaEtapa, textoMensagemEtapa } from './narrative_prompts.ts'
 import { dividirAfirmacoes, falaCurtaDemais, juntarFrasesAprovadas, verificarNarrativa } from './narrative_verify.ts'
 export { isPautaRequest, isIllegalPressure, pautaSearchQuery } from './pauta.ts'
 
@@ -135,6 +135,57 @@ export function estimarOrcamentoRoteiro(pergunta: string, recorteJson: string, p
     const mensagens = new TextEncoder().encode(system).byteLength + new TextEncoder().encode(user).byteLength
     soma += (mensagens + maxTokens) * preco
     anterior = 'x'.repeat(maxTokens)
+  }
+  return Math.ceil(soma * 1_000_000) / 1_000_000
+}
+
+/** Investigação+hipóteses, voz e uma correção. O roteiro continua com as cinco de ETAPAS_LLM. */
+export const AVANCADO_NARRATIVO_CHAMADAS = 3
+/**
+ * Alvo por pergunta do avançado narrativo. A reserva do contexto cheio (60 mil)
+ * tem de ficar neste valor e abaixo de CHAT_DAILY_BUDGET_USD (US$ 3).
+ */
+export const AVANCADO_NARRATIVO_ALVO_USD = 0.4
+
+/**
+ * Reserva do chat avançado com o motor narrativo ligado.
+ *
+ * Preço: `CHAT_OUTPUT_USD_PER_TOKEN.avancado`, o teto `max_price` do slug
+ * `MODEL_SLUGS.avancado` (GLM 5.3). Não é o preço de lista.
+ * Chamadas: 3 (investigação com hipóteses, voz, correção do trecho).
+ * Por chamada: (ceil(bytes do system e do user / 4) + AVANCADO_NARRATIVO_MAX_TOKENS) × preço.
+ * O contexto entra no user. No pior caso o recorte apelidado tem 60 mil caracteres
+ * (CHAT_CONTEXT_BUDGET.avancado), cerca de 15 mil tokens a 4 caracteres por token.
+ * A etapa anterior entra no teto de saída (max_tokens × 4 caracteres). A correção
+ * ainda soma a fala atual nesse teto.
+ *
+ * Não dobra por cache nem por CHAT_MAX_ATTEMPTS. O roteiro conta 1 token por byte
+ * porque cinco chamadas de 120 mil ainda cabem em US$ 3. Aqui o alvo é US$ 0,40:
+ * 1 token a cada 4 bytes, o piso já citado no comentário de CHAT_CONTEXT_BUDGET.
+ * Três chamadas com pergunta curta e recorte de 60 mil caracteres reservam
+ * US$ 0,136174 (retorno medido desta função). Fica sob o alvo de US$ 0,40
+ * e sob o teto diário de US$ 3. O teste trava o valor, o alvo e o teto.
+ */
+export function estimarOrcamentoAvancadoNarrativo(pergunta: string, recorteJson: string, pressaoCrime = false): number {
+  const preco = CHAT_OUTPUT_USD_PER_TOKEN.avancado
+  const maxTokens = AVANCADO_NARRATIVO_MAX_TOKENS
+  const sistemas = [
+    systemChat('investigacao', pressaoCrime),
+    systemChat('voz', pressaoCrime),
+    systemDaEtapa('correcao', pressaoCrime),
+  ]
+  if (sistemas.length !== AVANCADO_NARRATIVO_CHAMADAS) {
+    throw new Error('avancado_narrativo_chamadas')
+  }
+  let anterior = ''
+  let soma = 0
+  for (let i = 0; i < sistemas.length; i++) {
+    let user = textoMensagemEtapa(pergunta, recorteJson, anterior || undefined)
+    if (i === sistemas.length - 1) user += `\n\nPASSAGENS:\n[]\n\nFALA_ATUAL:\n${'x'.repeat(maxTokens * 4)}`
+    const bytes = new TextEncoder().encode(sistemas[i]).byteLength + new TextEncoder().encode(user).byteLength
+    const inputTokens = Math.ceil(bytes / 4)
+    soma += (inputTokens + maxTokens) * preco
+    anterior = 'x'.repeat(maxTokens * 4)
   }
   return Math.ceil(soma * 1_000_000) / 1_000_000
 }
@@ -6700,6 +6751,19 @@ export function roteiroHabilitado(): boolean {
   return valor === '1' || valor === 'true' || valor === 'on' || valor === 'sim' || valor === 'yes' || valor === 'ligado'
 }
 
+const AVANCADO_NARRATIVO_DESLIGA = new Set(['0', 'false', 'off', 'nao', 'não', 'desligado'])
+
+/**
+ * Motor narrativo no chat avançado. Ligado se a env não existir ou estiver vazia.
+ * Só estes valores desligam e devolvem o avançado antigo: 0, false, off, nao, não, desligado.
+ * Não lê flag de produção além desta env.
+ */
+export function avancadoNarrativoLigado(): boolean {
+  const valor = lerEnv('CHAT_AVANCADO_NARRATIVO').trim().toLowerCase()
+  if (!valor) return true
+  return !AVANCADO_NARRATIVO_DESLIGA.has(valor)
+}
+
 export function perguntaSemComandoRoteiro(mensagem: string): string {
   return mensagem.replace(/^\/roteiro\b\s*/i, '').trim()
 }
@@ -6933,8 +6997,11 @@ export interface PreparedReady {
   ausentes: string[]
   /** Número do apelido → id real. Não vai ao cliente nem ao log. */
   apelidos: Record<string, string>
-  /** Só quando o pedido entrou no motor narrativo. Ausente nos demais modos. */
-  modoContexto?: 'roteiro'
+  /**
+   * `roteiro`: /roteiro. `avancado_narrativo`: chat avançado com o kill switch ligado.
+   * Ausente no básico, na pauta e no avançado legado.
+   */
+  modoContexto?: 'roteiro' | 'avancado_narrativo'
 }
 
 export interface PreparedError {
@@ -7113,9 +7180,17 @@ export async function prepareChat(input: {
       ? 'ROTEIRO_INTERNO'
       : buildSystemPrompt(request.modelo, context, !!pautaPlan, recovered.ausentes)
     const requestBody = modelRequestBody(request.modelo, system, request.mensagem)
+    // Pauta fica no caminho antigo: a resposta é montada do recorte, não pela voz.
+    // O requestBody legado continua montado para o kill switch e para a pauta.
+    const narrativo = request.modelo === 'avancado'
+      && request.modo !== 'roteiro'
+      && !pautaPlan
+      && avancadoNarrativoLigado()
     const estimate = request.modo === 'roteiro'
       ? estimarOrcamentoRoteiro(request.mensagem, apelidado.json, pressao)
-      : chatSpendCeilingUsd(request.modelo, requestBody)
+      : narrativo
+        ? estimarOrcamentoAvancadoNarrativo(request.mensagem, apelidado.json, pressao)
+        : chatSpendCeilingUsd(request.modelo, requestBody)
     if (key.remainingUsd < estimate) {
       await releasePair(input.db, reserved, pedidoId)
       return fail('limite_chave', KEY_EXHAUSTED_MESSAGE)
@@ -7151,7 +7226,11 @@ export async function prepareChat(input: {
       origem: recovered.origem,
       ausentes: recovered.ausentes,
       apelidos,
-      ...(request.modo === 'roteiro' ? { modoContexto: 'roteiro' as const } : {}),
+      ...(request.modo === 'roteiro'
+        ? { modoContexto: 'roteiro' as const }
+        : narrativo
+          ? { modoContexto: 'avancado_narrativo' as const }
+          : {}),
       estimate,
       entityIds,
       meta: metaBeforeDebit(conversaId, request.modelo, estimate, context, reserved),
@@ -7407,6 +7486,210 @@ async function streamRoteiroPrepared(input: EntradaStream): Promise<number> {
   }
 }
 
+/**
+ * Chat avançado com o motor narrativo. Não é o roteiro: no máximo três chamadas
+ * (investigação com hipóteses, voz, e uma correção do trecho se a fatia da reserva couber).
+ * SSE igual ao avançado que o cliente já lê: meta, um delta, final. O delta é a fala
+ * já verificada, não o JSON do modelo, porque a frase só existe depois do verificador.
+ * O final não leva a chave `roteiro`. Sem o filtro jurídico do chat: a salvaguarda é o
+ * rótulo HIPÓTESE e a âncora. IDs crus saem em limparFalaRoteiro.
+ * Fala vazia, ou o que sobra curto demais depois de tirar frase reprovada, devolve o crédito.
+ * Custo ausente em qualquer chamada liquida a reserva inteira, nunca 0.
+ */
+async function streamAvancadoNarrativo(input: EntradaStream): Promise<number> {
+  const { prepared, db, emit } = input
+  const started = input.startedAt ?? Date.now()
+  let fechado = false
+  let usage: OpenRouterUsage | undefined
+  let chamadasIniciadas = 0
+  let chamadasSemCusto = 0
+  let custoSoma = 0
+  let avisouCustoDesconhecido = false
+  const custoDesconhecido = () => chamadasIniciadas > 0 && chamadasSemCusto > 0
+  const valorCusto = () => {
+    if (custoDesconhecido()) return prepared.estimate
+    return custoSoma > prepared.estimate ? prepared.estimate : custoSoma
+  }
+  const registrarCustoDesconhecido = () => {
+    if (!custoDesconhecido() || avisouCustoDesconhecido) return
+    avisouCustoDesconhecido = true
+    console.info(JSON.stringify({ evento: 'avancado_narrativo_custo_desconhecido', reserva: prepared.estimate }))
+  }
+  const liberar = async () => {
+    if (fechado) return
+    fechado = true
+    if (custoDesconhecido()) {
+      registrarCustoDesconhecido()
+      await runIsolated([
+        {
+          run: async () => { await db.releaseReserve(prepared.reservation) },
+          label: 'chat_release_failed',
+          detail: releaseFailureDetail(prepared.reservation),
+        },
+        {
+          run: () => db.commitBudget(prepared.reservation.pedidoId, prepared.estimate),
+          label: 'chat_budget_commit_failed',
+        },
+      ])
+      return
+    }
+    await releasePair(db, prepared.reservation, prepared.reservation.pedidoId)
+  }
+  emit({ event: 'meta', data: prepared.meta })
+  try {
+    input.signal.throwIfAborted()
+    const { gerarRespostaChat } = await import('./narrative_engine.ts')
+    const provider = prepared.requestBody.provider
+    const provedor = provider && typeof provider === 'object' && !Array.isArray(provider)
+      ? provider as Record<string, unknown>
+      : undefined
+    const llm = {
+      async complete(messages: Array<{ role: 'system' | 'user'; content: string }>, opts?: { maxTokens?: number; temperature?: number }) {
+        input.signal.throwIfAborted()
+        const body: Record<string, unknown> = {
+          model: MODEL_SLUGS.avancado,
+          messages,
+          temperature: opts?.temperature ?? CHAT_TEMPERATURE,
+          max_tokens: opts?.maxTokens ?? AVANCADO_NARRATIVO_MAX_TOKENS,
+          stream: true,
+          stream_options: { include_usage: true },
+          reasoning: CHAT_REASONING.avancado,
+        }
+        if (provedor) body.provider = provedor
+        chamadasIniciadas += 1
+        let texto = ''
+        let local: OpenRouterUsage | undefined
+        let conheceuCusto = false
+        try {
+          for await (const chunk of input.openrouter.stream({ body, signal: input.signal })) {
+            if (chunk.usage) {
+              local = { ...local, ...chunk.usage }
+              const parte = chunk.usage.cost
+              if (typeof parte === 'number' && Number.isFinite(parte) && parte >= 0) conheceuCusto = true
+            }
+            if (chunk.delta) texto += chunk.delta
+          }
+        } finally {
+          if (conheceuCusto && typeof local?.cost === 'number') custoSoma += local.cost
+          else chamadasSemCusto += 1
+          usage = {
+            prompt_tokens: (usage?.prompt_tokens ?? 0) + (local?.prompt_tokens ?? 0),
+            completion_tokens: (usage?.completion_tokens ?? 0) + (local?.completion_tokens ?? 0),
+            total_tokens: (usage?.total_tokens ?? 0) + (local?.total_tokens ?? 0),
+            cost: valorCusto(),
+          }
+        }
+        return texto
+      },
+    }
+    const resultado = await gerarRespostaChat({
+      pergunta: prepared.mensagem,
+      context: prepared.context,
+      llm,
+      pressaoCrime: !!prepared.pressure,
+      cabeCorrecao: () => {
+        if (chamadasIniciadas >= AVANCADO_NARRATIVO_CHAMADAS) return false
+        if (custoDesconhecido()) return true
+        return custoSoma + prepared.estimate / AVANCADO_NARRATIVO_CHAMADAS <= prepared.estimate
+      },
+    })
+    const reprovadas = resultado.verificacao.aprovado ? [] : resultado.verificacao.erros
+    let fala = reprovadas.length
+      ? juntarFrasesAprovadas(resultado.fala_limpa, reprovadas)
+      : resultado.fala_limpa.trim()
+    fala = limparFalaRoteiro(fala, prepared.context, prepared.apelidos)
+    if (!fala || (reprovadas.length > 0 && falaCurtaDemais(fala))) {
+      const custoLog = custoDesconhecido() ? prepared.estimate : 0
+      await liberar()
+      emit({ event: 'error', data: { code: 'modelo_indisponivel', message: chatErrorMessage('modelo_indisponivel') } })
+      await safeLog(db, logRow(prepared, { ...usage, cost: custoLog }, 'modelo_indisponivel', started))
+      return 200
+    }
+    const relConhecidos = new Set((prepared.context.relacoes ?? []).map((rel) => rel.id).filter(Boolean))
+    const fonteConhecidos = new Set((prepared.context.fontes ?? []).map((fonte) => fonte.id).filter(Boolean))
+    const relIds = resultado.fatos.map((fato) => fato.id).filter((id) => relConhecidos.has(id))
+    const fonteIds = resultado.fatos.flatMap((fato) => fato.fontes).filter((id) => fonteConhecidos.has(id))
+    const fontesUnicas = [...new Set(fonteIds)]
+    const fontesDetalhe: Record<string, FonteDetalhe> = {}
+    for (const id of fontesUnicas) {
+      const fonte = prepared.context.fontes?.find((item) => item.id === id)
+      if (fonte) fontesDetalhe[id] = fonteDetalhe(fonte)
+    }
+    const entidades: EntidadeChat[] = []
+    const vistos = new Set<string>()
+    for (const item of [...(prepared.context.raizes ?? []), ...(prepared.context.entidades ?? [])]) {
+      if (!item?.id || vistos.has(item.id)) continue
+      vistos.add(item.id)
+      entidades.push({ id: item.id, nome: (item.nome || item.id).trim() })
+    }
+    const avisos: ChatAviso[] = []
+    const mantidas = new Set(dividirAfirmacoes(reprovadas.length ? juntarFrasesAprovadas(resultado.fala_limpa, reprovadas) : resultado.fala_limpa))
+    for (const frase of resultado.verificacao.avisos) {
+      if (reprovadas.length && !mantidas.has(frase.frase)) continue
+      const limpa = limparFalaRoteiro(frase.frase, prepared.context, prepared.apelidos)
+      if (!limpa) continue
+      avisos.push({
+        tipo: 'outro',
+        texto: `${frase.motivos.join(', ')}: ${limpa.slice(0, 160)}`,
+      })
+    }
+    for (const frase of reprovadas) {
+      const limpa = limparFalaRoteiro(frase.frase, prepared.context, prepared.apelidos)
+      avisos.push({
+        tipo: 'outro',
+        texto: `removida (${frase.motivos.join(', ')}): ${limpa.slice(0, 160)}`,
+      })
+    }
+    let balances: CreditBalances
+    try {
+      balances = await db.commitCredits(prepared.reservation)
+      fechado = true
+    } catch {
+      await liberar()
+      emit({ event: 'error', data: { code: 'modelo_indisponivel', message: chatErrorMessage('modelo_indisponivel') } })
+      return 200
+    }
+    const custo = valorCusto()
+    if (custoDesconhecido()) registrarCustoDesconhecido()
+    try {
+      await db.commitBudget(prepared.reservation.pedidoId, custo)
+    } catch {
+      console.error(JSON.stringify({ evento: 'chat_budget_commit_failed' }))
+    }
+    emit({ event: 'delta', data: { text: fala } })
+    const final: ChatFinal = {
+      conversa_id: prepared.conversaId,
+      blocos: [{
+        tipo: 'documentado',
+        texto: fala,
+        entidades: entidades.map((item) => item.id).slice(0, MAX_IDS_BLOCO),
+        relacoes: [...new Set(relIds)].slice(0, MAX_IDS_BLOCO),
+        fontes: fontesUnicas.slice(0, MAX_IDS_BLOCO),
+      }],
+      entidades: entidades.slice(0, 12),
+      fontes: fontesUnicas,
+      fontes_detalhe: fontesDetalhe,
+      avisos,
+      usage,
+      custo_real: custo,
+      gratis_restantes: balances.gratis_restantes,
+      saldo_pago: balances.pago,
+    }
+    emit({ event: 'final', data: final })
+    const statusLog = custoDesconhecido() ? 'ok_custo_desconhecido' : 'ok'
+    await safeLog(db, logRow(prepared, { ...usage, cost: custo }, statusLog, started))
+    return 200
+  } catch (err) {
+    const custoLog = custoDesconhecido() ? prepared.estimate : 0
+    if (!fechado) await liberar()
+    const userAbort = isAbortError(err, input.signal) && (input.isUserAbort ? input.isUserAbort() : true)
+    const code: ChatErrorCode = userAbort ? 'abortado' : 'rede'
+    emit({ event: 'error', data: { code, message: chatErrorMessage(code) } })
+    await safeLog(db, logRow(prepared, { ...usage, cost: custoLog }, code, started))
+    return 200
+  }
+}
+
 export async function streamPrepared(input: {
   prepared: PreparedReady
   db: ChatDb
@@ -7425,6 +7708,9 @@ export async function streamPrepared(input: {
 }): Promise<number> {
   try {
     if (input.prepared.modoContexto === 'roteiro') return await streamRoteiroPrepared(input)
+    if (input.prepared.modoContexto === 'avancado_narrativo' && avancadoNarrativoLigado()) {
+      return await streamAvancadoNarrativo(input)
+    }
     return await streamPreparedInner(input)
   } finally {
     try {
