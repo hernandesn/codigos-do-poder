@@ -765,3 +765,139 @@ Deno.test('autoria vê o jantar de Lula em outro elo, sem token em comum', () =>
     assert(sem.aprovado === true, `${texto} sem jantar ${JSON.stringify(sem.erros)}`)
   }
 })
+
+Deno.test('não só isenta quando nega o enunciado de posse, pasta ou autoria', () => {
+  const comLula = contextoComJantarLula()
+  const bloqueia = (texto: string, motivo: string, base: ContextoNarrativo) => {
+    const relatorio = verificarNarrativa({ texto, contexto: base, apelidos })
+    assert(relatorio.aprovado === false, texto)
+    assert(relatorio.erros.some((frase) => frase.motivos.includes(motivo)), `${texto} ${JSON.stringify(relatorio.erros)}`)
+  }
+  const libera = (texto: string, base: ContextoNarrativo) => {
+    const relatorio = verificarNarrativa({ texto, contexto: base, apelidos })
+    semMotivo(relatorio, 'anunciado_como_posse')
+    semMotivo(relatorio, 'pasta_incompativel')
+    semMotivo(relatorio, 'autoria_encontro_nao_sustentada')
+    assert(relatorio.aprovado === true, `${texto} ${JSON.stringify(relatorio.erros)}`)
+  }
+
+  bloqueia('André Esteves tomou posse no Ministério da Fazenda em 2026, não em 2025 [2].', 'anunciado_como_posse', contexto)
+  bloqueia('Trabuco é ministro da Economia, não interino [RLBR-F03].', 'pasta_incompativel', contexto)
+  bloqueia('Esteves organizou o jantar exclusivo, não um almoço [1].', 'autoria_encontro_nao_sustentada', comLula)
+
+  libera('O convidado não tomou posse no Ministério da Fazenda em 2026 [2].', contexto)
+  libera('O convidado ainda não foi empossado no Ministério da Fazenda em 2026 [2].', contexto)
+  libera('André Esteves não assumiu o Ministério da Fazenda em 2026 [2].', contexto)
+  libera('Trabuco não é ministro da Economia em 2026 [RLBR-F03].', contexto)
+  libera('Esteves não organizou o jantar exclusivo [1].', comLula)
+  libera('Não foi uma reunião exclusiva de André Esteves [1].', comLula)
+  libera('Não foi reunião exclusiva de André Esteves [1].', comLula)
+  libera('Esteves não convocou uma reunião exclusiva [1].', comLula)
+})
+
+Deno.test('citar o jantar de Lula não sustenta autoria de Esteves', () => {
+  const comLula = contextoComJantarLula()
+  const bloqueia = (texto: string, base: ContextoNarrativo = comLula) => {
+    const relatorio = verificarNarrativa({ texto, contexto: base, apelidos: {} })
+    assert(relatorio.aprovado === false, texto)
+    assert(relatorio.erros.some((frase) => frase.motivos.includes('autoria_encontro_nao_sustentada')), `${texto} ${JSON.stringify(relatorio.erros)}`)
+  }
+  const libera = (texto: string, base: ContextoNarrativo) => {
+    const relatorio = verificarNarrativa({ texto, contexto: base, apelidos: {} })
+    semMotivo(relatorio, 'autoria_encontro_nao_sustentada')
+    assert(relatorio.aprovado === true, `${texto} ${JSON.stringify(relatorio.erros)}`)
+  }
+
+  bloqueia('Esteves organizou o jantar de Lula [JL318].')
+  bloqueia('Esteves organizou o jantar exclusivo de Lula [JL-F01].')
+  bloqueia('Esteves organizou o jantar de Haddad [HD1].', {
+    ...contexto,
+    raizes: [...contexto.raizes, { id: 'haddad', nome: 'Fernando Haddad' }, { id: 'luiz_inacio_lula_da_silva', nome: 'Luiz Inácio Lula da Silva' }],
+    relacoes: [...contexto.relacoes, {
+      id: 'HD1',
+      origem: 'haddad',
+      destino: 'luiz_inacio_lula_da_silva',
+      tipo: 'encontro',
+      afirmacao: 'Haddad organizou o jantar com Lula em 31/8.',
+      periodo: '31/8',
+      estado: 'retrato_documental',
+      fontes: [],
+    }],
+  })
+  libera('Esteves organizou o jantar de Lula [BP10].', {
+    ...comLula,
+    fontes: [
+      { id: 'BP10', titulo: 'André Esteves organizou o jantar exclusivo', localizador: 'Convocação' },
+      { id: 'RLBR-F03', titulo: 'Nota da Presidência' },
+      { id: 'JL-F01', titulo: 'Jantar de empresários e banqueiros organizado por Lula em 31/8', localizador: 'Lula anfitrião' },
+    ],
+  })
+})
+
+Deno.test('jantar de Lula exige Lula e data ou papel', () => {
+  const comLula = contextoComJantarLula()
+  const bloqueia = (base: ContextoNarrativo) => {
+    const relatorio = verificarNarrativa({
+      texto: 'Esteves organizou o jantar exclusivo [1].',
+      contexto: base,
+      apelidos,
+    })
+    assert(relatorio.aprovado === false, JSON.stringify(relatorio.erros))
+    assert(relatorio.erros.some((frase) => frase.motivos.includes('autoria_encontro_nao_sustentada')), JSON.stringify(relatorio.erros))
+  }
+  const libera = (base: ContextoNarrativo) => {
+    const relatorio = verificarNarrativa({
+      texto: 'Esteves organizou o jantar exclusivo [1].',
+      contexto: base,
+      apelidos,
+    })
+    semMotivo(relatorio, 'autoria_encontro_nao_sustentada')
+    assert(relatorio.aprovado === true, JSON.stringify(relatorio.erros))
+  }
+  const comElo = (id: string, afirmacao: string, periodo: string, origem = 'grupo_empresarial', destino = 'bancos'): ContextoNarrativo => ({
+    ...contexto,
+    raizes: [
+      ...contexto.raizes,
+      { id: origem, nome: 'Grupo empresarial' },
+      { id: destino, nome: 'Bancos associados' },
+    ],
+    relacoes: [...contexto.relacoes, {
+      id,
+      origem,
+      destino,
+      tipo: 'encontro',
+      afirmacao,
+      periodo,
+      estado: 'retrato_documental',
+      fontes: ['BP10'],
+    }],
+  })
+
+  libera(comElo('EL01', 'Reunião de empresários com Lula debateu o câmbio.', ''))
+  libera(comElo('EL02', 'Reunião de empresários e banqueiros ficou marcada em 31/8.', '31/8'))
+  bloqueia(comElo('EL03', 'Lula organizou o jantar no planalto.', '', 'luiz_inacio_lula_da_silva', 'andre_esteves'))
+  bloqueia(comElo('EL04', 'Reunião com Lula ficou marcada em 31 de agosto.', '31 de agosto', 'luiz_inacio_lula_da_silva', 'andre_esteves'))
+  bloqueia(comLula)
+})
+
+Deno.test('portas fechadas exige reunião e a voz passiva atribui a Esteves', () => {
+  const comLula = contextoComJantarLula()
+  const bloqueia = (texto: string) => {
+    const relatorio = verificarNarrativa({ texto, contexto: comLula, apelidos })
+    assert(relatorio.aprovado === false, texto)
+    assert(relatorio.erros.some((frase) => frase.motivos.includes('autoria_encontro_nao_sustentada')), `${texto} ${JSON.stringify(relatorio.erros)}`)
+  }
+  const libera = (texto: string) => {
+    const relatorio = verificarNarrativa({ texto, contexto: comLula, apelidos })
+    semMotivo(relatorio, 'autoria_encontro_nao_sustentada')
+    assert(relatorio.aprovado === true, `${texto} ${JSON.stringify(relatorio.erros)}`)
+  }
+
+  libera('Esteves fez um comentário lateral sobre as portas fechadas [1].')
+  bloqueia('Esteves fez uma reunião interna de portas fechadas [1].')
+  bloqueia('Esteves fez hoje uma reunião de portas fechadas [1].')
+  bloqueia('O jantar exclusivo foi organizado por Esteves no salão [1].')
+  bloqueia('O jantar foi organizado por Esteves no salão [1].')
+  bloqueia('A reunião plenária foi organizada por Esteves [1].')
+  bloqueia('A reunião plenária foi convocada por Esteves [1].')
+})
