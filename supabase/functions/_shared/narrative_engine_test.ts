@@ -1658,6 +1658,123 @@ Deno.test('roteiro sem texto não debita crédito', async () => {
   assert(releaseCredito === 1, 'devolve crédito')
 })
 
+function idsQueFicaram(enviado: ChatContextPayload): { ent: Set<string>; rel: Set<string>; fonte: Set<string> } {
+  const ent = new Set<string>()
+  for (const item of [...(enviado.raizes ?? []), ...(enviado.entidades ?? [])]) {
+    if (item?.id) ent.add(item.id)
+  }
+  for (const rel of enviado.relacoes ?? []) {
+    if (rel.origem) ent.add(rel.origem)
+    if (rel.destino) ent.add(rel.destino)
+  }
+  return {
+    ent,
+    rel: new Set((enviado.relacoes ?? []).map((rel) => rel.id).filter(Boolean)),
+    fonte: new Set((enviado.fontes ?? []).map((fonte) => fonte.id).filter(Boolean)),
+  }
+}
+
+function assertAncorasConsistentes(enviado: ChatContextPayload, rotulo: string): void {
+  const { ent, rel, fonte } = idsQueFicaram(enviado)
+  for (const caso of enviado.casos ?? []) {
+    for (const id of caso.atores ?? []) assert(ent.has(id), `${rotulo} ator ${id}`)
+    for (const id of caso.beneficiarios ?? []) assert(ent.has(id), `${rotulo} beneficiario ${id}`)
+  }
+  for (const link of enviado.ligacoes_entre_raizes ?? []) {
+    assert(ent.has(link.de) && ent.has(link.para), `${rotulo} ligacao ${link.de}`)
+    if (typeof link.via === 'string' && link.via) assert(ent.has(link.via), `${rotulo} via ${link.via}`)
+    for (const id of link.relacoes ?? []) assert(rel.has(id), `${rotulo} rel da ligacao ${id}`)
+  }
+  for (const lacuna of enviado.lacunas_entre_raizes ?? []) {
+    assert(ent.has(lacuna.de) && ent.has(lacuna.para), `${rotulo} lacuna ${lacuna.de}->${lacuna.para}`)
+    for (const id of lacuna.via ?? []) assert(ent.has(id), `${rotulo} via da lacuna ${id}`)
+  }
+  for (const caminho of enviado.caminhos ?? []) {
+    for (const id of caminho.nos ?? []) assert(ent.has(id), `${rotulo} no ${id}`)
+    for (const id of caminho.par ?? []) assert(ent.has(id), `${rotulo} par ${id}`)
+    for (const id of caminho.elos ?? []) assert(rel.has(id), `${rotulo} elo ${id}`)
+    for (const item of caminho.intermediarios ?? []) {
+      if (item?.id) assert(ent.has(item.id), `${rotulo} intermediario ${item.id}`)
+    }
+  }
+  for (const ponte of enviado.pontes_documentais ?? []) {
+    if (ponte.relationship_id) assert(rel.has(ponte.relationship_id), `${rotulo} ponte ${ponte.relationship_id}`)
+    if (ponte.source_id) assert(fonte.has(ponte.source_id), `${rotulo} fonte da ponte ${ponte.source_id}`)
+    if (ponte.via?.id) assert(ent.has(ponte.via.id), `${rotulo} via da ponte ${ponte.via.id}`)
+    for (const id of ponte.par ?? []) assert(ent.has(id), `${rotulo} par da ponte ${id}`)
+  }
+  for (const relacao of enviado.relacoes ?? []) {
+    for (const id of relacao.fontes ?? []) assert(fonte.has(id), `${rotulo} fonte ${id}`)
+  }
+}
+
+Deno.test('recorte reduzido do fixture de 78 KB só guarda ids que ficaram', async () => {
+  const bruto = await Deno.readTextFile(new URL('../chat/fixtures/ctx_rockefeller_golpe64.json', import.meta.url))
+  const ctx = JSON.parse(bruto) as ChatContextPayload
+  const json = apelidarRecorte(ctx, 'roteiro').json
+  assert(json.length > 70_000, String(json.length))
+  const plano = planejarOrcamentoRoteiro('Qual o papel da família Rockefeller?', json, false)
+  assert(plano.reduzido, 'o fixture perde itens')
+  const enviado = JSON.parse(plano.recorteJson) as ChatContextPayload
+  assertAncorasConsistentes(enviado, 'fixture')
+
+  const cru = JSON.parse(json) as ChatContextPayload
+  const ficou = idsQueFicaram(enviado)
+  let idFora = ''
+  for (const rel of cru.relacoes ?? []) {
+    for (const id of [rel.origem, rel.destino]) {
+      if (id && !ficou.ent.has(id)) idFora = id
+    }
+  }
+  const fantasma = 'id_fora_do_recorte_x9'
+  const raiz = cru.raizes[0]?.id
+  assert(raiz, 'raiz')
+  const relMantida = enviado.relacoes?.[0]?.id
+  assert(relMantida, 'elo mantido')
+  cru.casos = [
+    {
+      id: 'CX',
+      titulo: 'caso com ator que sai',
+      atores: [fantasma, idFora || fantasma, raiz],
+      beneficiarios: [fantasma],
+    },
+    ...(cru.casos ?? []),
+  ]
+  cru.ligacoes_entre_raizes = [
+    { de: raiz, para: raiz, via: fantasma, relacoes: [relMantida] },
+    { de: raiz, para: raiz, via: null, relacoes: [relMantida] },
+    { de: raiz, para: raiz, via: null, relacoes: [fantasma] },
+  ]
+  cru.lacunas_entre_raizes = [
+    { de: raiz, para: fantasma, marcador: 'sem ligação direta documentada', via: [fantasma] },
+    { de: raiz, para: raiz, marcador: 'sem ligação direta documentada', via: [fantasma, raiz] },
+  ]
+  cru.caminhos = [{
+    par: [raiz, fantasma],
+    saltos: 1,
+    pontuacao: 1,
+    nos: [raiz, fantasma],
+    elos: [relMantida],
+    intermediarios: [{ id: fantasma, nome: 'Fantasma', tipo: 'pessoa' }],
+    confianca_minima: 'baixa',
+    periodo: { inicio: null, fim: null },
+    fontes_independentes: 0,
+  }]
+  const deNovo = planejarOrcamentoRoteiro('Qual o papel da família Rockefeller?', JSON.stringify(cru), false)
+  const reduzido = JSON.parse(deNovo.recorteJson) as ChatContextPayload
+  assertAncorasConsistentes(reduzido, 'injetado')
+  assert(!JSON.stringify(reduzido).includes(fantasma), 'id que saiu continua no recorte')
+  const ficou2 = idsQueFicaram(reduzido)
+  if (idFora && !ficou2.ent.has(idFora)) {
+    const atores = (reduzido.casos ?? []).flatMap((caso) => caso.atores ?? [])
+    assert(!atores.includes(idFora), `ator de elo podado ficou: ${idFora}`)
+  }
+  const viaNula = (reduzido.ligacoes_entre_raizes ?? []).filter((link) => link.via === null)
+  assert(viaNula.every((link) => link.relacoes.every((id) => ficou.rel.has(id) || (reduzido.relacoes ?? []).some((rel) => rel.id === id))), 'via nula não segura elo podado')
+  const lacunaRaiz = (reduzido.lacunas_entre_raizes ?? []).find((lacuna) => lacuna.de === raiz && lacuna.para === raiz)
+  if (lacunaRaiz?.via) assert(!lacunaRaiz.via.includes(fantasma), JSON.stringify(lacunaRaiz.via))
+})
+
 Deno.test('fixture Rockefeller mantém JSON válido, piso de tokens e entrega a fala', async () => {
   const bruto = await Deno.readTextFile(new URL('../chat/fixtures/ctx_rockefeller_golpe64.json', import.meta.url))
   const ctx = JSON.parse(bruto) as ChatContextPayload

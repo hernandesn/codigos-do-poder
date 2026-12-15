@@ -193,10 +193,76 @@ function idsDeLista(lista: Array<{ id?: string }> | undefined): Set<string> {
   return ids
 }
 
+function soIdsPresentes(lista: unknown, kept: ReadonlySet<string>): string[] {
+  if (!Array.isArray(lista)) return []
+  return lista.filter((id): id is string => typeof id === 'string' && id.length > 0 && kept.has(id))
+}
+
+/**
+ * Depois da poda, referência (ator, beneficiário, via, caso, lacuna, caminho)
+ * só pode citar id que ainda está no recorte.
+ */
+function filtrarRefsQueFicaram(
+  saida: ChatContextPayload,
+  entIds: ReadonlySet<string>,
+  keptRelIds: ReadonlySet<string>,
+  keptFonteIds: ReadonlySet<string>,
+): void {
+  if (Array.isArray(saida.casos)) {
+    saida.casos = saida.casos.map((caso) => {
+      const copia = { ...caso }
+      if (Array.isArray(copia.atores)) copia.atores = soIdsPresentes(copia.atores, entIds)
+      if (Array.isArray(copia.beneficiarios)) copia.beneficiarios = soIdsPresentes(copia.beneficiarios, entIds)
+      return copia
+    })
+  }
+  if (Array.isArray(saida.ligacoes_entre_raizes)) {
+    saida.ligacoes_entre_raizes = saida.ligacoes_entre_raizes.filter((link) => {
+      if (!link?.de || !link.para || !entIds.has(link.de) || !entIds.has(link.para)) return false
+      if (typeof link.via === 'string' && link.via && !entIds.has(link.via)) return false
+      return Array.isArray(link.relacoes) && link.relacoes.length > 0 && link.relacoes.every((id) => keptRelIds.has(id))
+    })
+  }
+  if (Array.isArray(saida.lacunas_entre_raizes)) {
+    const lacunas: LacunaEntreRaizes[] = []
+    for (const lacuna of saida.lacunas_entre_raizes) {
+      if (!lacuna?.de || !lacuna.para || !entIds.has(lacuna.de) || !entIds.has(lacuna.para)) continue
+      if (!Array.isArray(lacuna.via)) {
+        lacunas.push(lacuna)
+        continue
+      }
+      const via = soIdsPresentes(lacuna.via, entIds)
+      lacunas.push(via.length ? { ...lacuna, via } : { ...lacuna, via: undefined })
+    }
+    saida.lacunas_entre_raizes = lacunas
+  }
+  if (Array.isArray(saida.caminhos)) {
+    saida.caminhos = saida.caminhos.flatMap((caminho) => {
+      if (!caminho) return []
+      if ((caminho.nos ?? []).some((id) => !entIds.has(id))) return []
+      if ((caminho.par ?? []).some((id) => !entIds.has(id))) return []
+      if ((caminho.elos ?? []).some((id) => !keptRelIds.has(id))) return []
+      return [{
+        ...caminho,
+        intermediarios: (caminho.intermediarios ?? []).filter((item) => !!item?.id && entIds.has(item.id)),
+      }]
+    })
+  }
+  if (Array.isArray(saida.pontes_documentais)) {
+    saida.pontes_documentais = saida.pontes_documentais.filter((ponte) => {
+      if (!ponte?.relationship_id || !keptRelIds.has(ponte.relationship_id)) return false
+      if (ponte.source_id && !keptFonteIds.has(ponte.source_id)) return false
+      if (ponte.via?.id && !entIds.has(ponte.via.id)) return false
+      if ((ponte.par ?? []).some((id) => !entIds.has(id))) return false
+      return true
+    })
+  }
+}
+
 /**
  * Tira itens do fim das listas menos relevantes e poda âncoras que apontariam
  * para o que saiu. O JSON resultante continua objeto de recorte, com os ids
- * que sobraram ainda presentes nas fontes, evidências e caminhos.
+ * que sobraram ainda presentes nas fontes, evidências, caminhos, casos e lacunas.
  */
 function montarRecorteReduzido(payload: ChatContextPayload, nRel: number, nCasos: number): ChatContextPayload {
   const relacoes = (payload.relacoes ?? []).slice(0, Math.max(0, nRel)).map((rel) => ({ ...rel }))
@@ -240,6 +306,7 @@ function montarRecorteReduzido(payload: ChatContextPayload, nRel: number, nCasos
   if (Array.isArray(payload.lacunas_entre_raizes)) saida.lacunas_entre_raizes = payload.lacunas_entre_raizes
   pruneEvidenciasToKeptRelations(saida, keptRelIds)
   prunePathsAndPontesToKept(saida, keptRelIds, keptFonteIds)
+  filtrarRefsQueFicaram(saida, entIds, keptRelIds, keptFonteIds)
   return saida
 }
 
