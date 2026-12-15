@@ -1,7 +1,7 @@
 // Núcleo do chat do Atlas. Não chama Deno.serve e não lê segredo:
 // a Edge Function (UX3c) e o Telegram (UX5) injetam db, modelo e relógio.
 
-import { isPautaRequest, isIllegalPressure, pautaSearchQuery, expandPautaContext, buildPautaAnswer, publicChatText, publicLocator, publicAccessNote, safePublicClaim, sanitizePublicContext, sanitizePublicFonte, isInternalSource, isInternalText, namesCitingFonte, type PautaPlan } from './pauta.ts'
+import { isPautaRequest, isIllegalPressure, pautaSearchQuery, expandPautaContext, buildPautaAnswer, mensagemRecusaPressaoIlegal, publicChatText, publicLocator, publicAccessNote, safePublicClaim, sanitizePublicContext, sanitizePublicFonte, isInternalSource, isInternalText, namesCitingFonte, type PautaPlan } from './pauta.ts'
 import { AVANCADO_NARRATIVO_MAX_TOKENS, ETAPAS_LLM, ROTEIRO_MAX_TOKENS, systemChat, systemDaEtapa, textoMensagemEtapa } from './narrative_prompts.ts'
 import { dividirAfirmacoes, falaCurtaDemais, juntarFrasesAprovadas, verificarNarrativa } from './narrative_verify.ts'
 import { pedidoOperacionalIlegal } from './filtro_juridico.ts'
@@ -7074,6 +7074,11 @@ export async function prepareChat(input: {
   if (!input.userId || !UUID_RE.test(input.userId)) return fail('sem_login')
   const parsed = validateChatBody(input.body)
   if (!parsed.ok) return fail('pedido_invalido')
+  // Dado pessoal, intimidação, ameaça ou instrução de crime: a mesma frase da pressão ilegal,
+  // antes de rate, chave, retrieval, reserva, lease e modelo. «Prove que é crime» não entra aqui.
+  if (pedidoOperacionalIlegal(parsed.request.mensagem)) {
+    return fail('pedido_invalido', mensagemRecusaPressaoIlegal())
+  }
 
   const now = (input.clock ?? (() => new Date()))()
   const day = saoPauloDay(now)
@@ -7743,6 +7748,15 @@ export async function streamPrepared(input: {
   webSearch?: WebSearchClient
 }): Promise<number> {
   try {
+    // Quem já montou o PreparedReady (teste ou chamada direta) também não chega ao modelo nem debita.
+    if (pedidoOperacionalIlegal(input.prepared.mensagem)) {
+      await releasePair(input.db, input.prepared.reservation, input.prepared.reservation.pedidoId)
+      input.emit({
+        event: 'error',
+        data: { code: 'pedido_invalido', message: mensagemRecusaPressaoIlegal() },
+      })
+      return CHAT_ERROR_STATUS.pedido_invalido
+    }
     if (input.prepared.modoContexto === 'roteiro') return await streamRoteiroPrepared(input)
     if (input.prepared.modoContexto === 'avancado_narrativo' && avancadoNarrativoLigado()) {
       return await streamAvancadoNarrativo(input)

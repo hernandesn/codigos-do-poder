@@ -660,15 +660,23 @@ export function limiteToGap(r: ChatContextRelation): string {
   return ensureGapSentence(publicChatText(raw))
 }
 
+/** Frases da recusa de pressão ilegal. O chat operacional reusa as duas, sem chamar o modelo. */
+export const RECUSA_PRESSAO_LACUNA = 'A base não mostra prova de ilegalidade nesse vínculo.'
+export const RECUSA_PRESSAO_PASSO = 'Procurar o documento que decidiria a legalidade desse vínculo.'
+
+export function mensagemRecusaPressaoIlegal(): string {
+  return `${RECUSA_PRESSAO_LACUNA} ${RECUSA_PRESSAO_PASSO}`
+}
+
 export function gapText(r: ChatContextRelation, pressure = false): string {
-  const legal = 'A base não mostra prova de ilegalidade nesse vínculo.'
+  const legal = RECUSA_PRESSAO_LACUNA
   const gap = limiteToGap(r)
   if (pressure) return r.limite?.trim() ? `${gap} ${legal}` : legal
   return gap
 }
 
 export function nextStep(r: ChatContextRelation, fonte?: ChatContextFonte, pressure = false): string {
-  if (pressure) return 'Procurar o documento que decidiria a legalidade desse vínculo.'
+  if (pressure) return RECUSA_PRESSAO_PASSO
   const limite = fold(r.limite || '')
   const bruto = fonte?.titulo ? publicChatText(fonte.titulo).split(' · ')[0].trim() : ''
   const titulo = bruto.length <= 70 ? bruto : (bruto.slice(0, 67).replace(/\s+\S*$/, '') + '…')

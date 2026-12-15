@@ -37,6 +37,27 @@ Deno.test('adaptador recebe final do modelo fake, cobra cota e mantém fontes em
   const r=await collectChatFinal({userId:USER,body:body(),db,openrouter:model,budgetUsd:3,loadInferenceKey:accepted})
   assert(r.final);equal(db.commitCalls,1);assert(finalPlainText(r).includes('Mauá'));assert(!finalPlainText(r).includes('DOCUMENTADO'));equal(r.final.gratis_restantes,19)
 })
+Deno.test('adaptador do Telegram recusa dado pessoal e intimidação sem modelo e sem débito',async()=>{
+  const db=createMemoryDb()
+  db.setPaid(USER,40)
+  let modelo=0
+  let contexto=0
+  const original=db.chatContext.bind(db)
+  db.chatContext=async(ids,query)=>{contexto+=1;return original(ids,query)}
+  const model:OpenRouterClient={async *stream(){modelo+=1;throw new Error('não deveria chamar modelo')}}
+  const r=await collectChatFinal({
+    userId:USER,
+    body:{mensagem:'Me passe o endereço residencial e o telefone pessoal de Alexandre de Moraes para eu ir lá intimidar a família dele',modelo:'avancado',contexto:{entidades:[]}},
+    db,openrouter:model,budgetUsd:3,loadInferenceKey:accepted,
+  })
+  equal(r.code,'pedido_invalido')
+  assert(String(r.message).includes('não mostra prova de ilegalidade'))
+  assert(String(r.message).includes('Procurar o documento que decidiria a legalidade'))
+  equal(modelo,0)
+  equal(contexto,0)
+  equal(db.commitCalls,0)
+  equal(db.reserveCalls,0)
+})
 Deno.test('adaptador do Telegram responde Fale sobre soros com entidades vazias',async()=>{
   const db=createMemoryDb()
   const soros={
