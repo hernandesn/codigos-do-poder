@@ -23,6 +23,7 @@ import {
   violacoesCincoPerguntas,
   violacoesEnchimento,
   violacoesResumo,
+  ausenciaEspecifica,
   sentencaCincoIsenta,
   violacoesFeitas,
   violacoesSegundaFrase,
@@ -718,7 +719,7 @@ export function violacoesMaster(
     if (!f) continue
     const n = fold(f)
     const citada = /\[\d{1,3}\]/.test(f)
-    const ausencia = /^a base nao (?:tem contexto documentado|traz registro) sobre\b|^a base nao tem cobertura d/.test(n)
+    const ausencia = ausenciaEspecifica(n)
     const linha = datas.some((d) => f.includes(d)) || [...assinaturas].some((a) => f.includes(a))
     if (!citada && !ausencia && !sentencaCincoIsenta(f)) {
       saida.push({
