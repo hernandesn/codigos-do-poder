@@ -10,8 +10,8 @@ class TelegramPagesTest(unittest.TestCase):
         expected = {
             'index.html': INDEX_SHA,
             'mapa/index.html': MAPA_SHA,
-            'dados-extensao.json': 'c47bfd910de34d1c1d8ed525d66b965015f3396c5465706fb7cf0afcf558a0ea',
-            'dados-nucleo.json': '862da727691d1fdfe3038fed6640dd11315c087b4a02daeab9aece55d640cddf',
+            'dados-extensao.json': '31e365e307e73a07f65315bb5de18166970665278db55517d1e134ff0ddcb826',
+            'dados-nucleo.json': 'a922dce53ffa276ebf75ea72ee22fd54dba59257c117dd386b6fe460947de65d',
             'config.js': 'e80fe3275cabe130387a5f2fc96023f0337c6104d13259418861314bb61c65af',
         }
         for name, sha in expected.items():
