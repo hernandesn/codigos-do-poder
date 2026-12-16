@@ -34,7 +34,8 @@ const META_INDEX_BYTES = 360_000;
 const MAX_CSS_BYTES = 100_000;
 const MAX_CSS_GZIP_BYTES = 25_000;
 const MAX_DATA_BYTES = 2_600_000;
-const MAX_DATA_GZIP_BYTES = 520_000;
+// A base cresceu para 2082 nós: extensão ~604 KB gzip. Folga ~15%.
+const MAX_DATA_GZIP_BYTES = 700_000;
 const gz = buffer => zlib.gzipSync(buffer, { level: 9 }).length;
 
 function cssUrls(text) {
