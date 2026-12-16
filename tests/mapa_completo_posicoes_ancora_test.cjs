@@ -27,8 +27,8 @@ test('os 1784 ids publicados ficam nas coordenadas da âncora', () => {
   assert.equal(ids.length, 1784);
   assert.equal(pos.algoritmo, 'ancoras-30b1386+dependencia');
   assert.equal(pos.ref_ancora, '30b1386');
-  assert.equal(pos.nos, 1833);
-  assert.equal(Object.keys(pos.pos).length, 1833);
+  assert.equal(pos.nos, 2082);
+  assert.equal(Object.keys(pos.pos).length, 2082);
   for (const id of ids) {
     assert.deepEqual(pos.pos[id], ancora.pos[id], id);
     assert.equal(JSON.stringify(pos.pos[id]), JSON.stringify(ancora.pos[id]), id);
@@ -43,7 +43,7 @@ test('os ids novos respeitam o piso e o conjunto é o do núcleo', () => {
   assert.deepEqual(Object.keys(pos.pos).slice().sort(), idsNucleo.slice().sort());
   assert.equal(pos.nos, idsNucleo.length);
   const novos = idsNucleo.filter(id => !Object.hasOwn(ancora.pos, id));
-  assert.equal(novos.length, 49);
+  assert.equal(novos.length, 298); // núcleo com 2082 nós; a âncora tem 1784
   assert.equal(pos.percentil_nn, 5);
   assert.ok(pos.distancia_nn_p5 > 0.004 && pos.distancia_nn_p5 < 0.02);
   assert.ok(pos.piso >= 0.005 && pos.piso < 0.05);
@@ -107,8 +107,8 @@ test('sem o arquivo de âncoras o gerador mantém o spring_layout', { timeout: 1
   ], { cwd: dir, encoding: 'utf8' });
   const livre = ler(saida);
   assert.equal(livre.algoritmo, 'networkx.spring_layout');
-  assert.equal(livre.nos, 1833);
-  assert.equal(Object.keys(livre.pos).length, 1833);
+  assert.equal(livre.nos, 2082);
+  assert.equal(Object.keys(livre.pos).length, 2082);
   assert.equal(Object.hasOwn(livre, 'piso'), false);
   const nucleo = ler(nucleoPath);
   assert.deepEqual(Object.keys(livre.pos).slice().sort(), nucleo.nos.map(no => no.id).sort());
