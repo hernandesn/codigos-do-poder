@@ -76,7 +76,7 @@ test('mural: a função e os rótulos estão no HTML, o mapa-múndi e o canvas n
   assert.equal(read('mapa-completo/grafo.js').includes('rotuloFonteUnica'), false);
 });
 
-test('rotuloFonteUnica na base mesclada: 1812, 13 baixas, zero nas demais', () => {
+test('rotuloFonteUnica na base mesclada: 2070, 16 baixas, zero nas demais', () => {
   const rotulo = carregarRotulo(read('mapa/index.html'));
   const base = mergeParts(
     JSON.parse(read('dados-nucleo.json')),
@@ -105,10 +105,10 @@ test('rotuloFonteUnica na base mesclada: 1812, 13 baixas, zero nas demais', () =
       assert.equal(r.classe.includes('fonte-unica-baixa'), false, e.id);
     } else indevido++;
   }
-  assert.equal(base.conexoes.length, 2744);
-  assert.equal(unica, 1812);
-  assert.equal(baixa, 13);
-  assert.equal(baixaMais, 4);
+  assert.equal(base.conexoes.length, 3256);
+  assert.equal(unica, 2070);
+  assert.equal(baixa, 16);
+  assert.equal(baixaMais, 27);
   assert.equal(indevido, 0);
   // O objeto nasce no vm: compara os campos, não o protótipo.
   const naoVerificada = rotulo({ fontes: ['s1'], confianca: 'não verificada' });
